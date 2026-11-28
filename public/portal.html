@@ -820,8 +820,8 @@
   .modal-overlay {
     position: fixed;
     top: 0; left: 0; right: 0; bottom: 0;
-    background: rgba(15, 23, 42, 0.45);
-    z-index: 100;
+    background: rgba(15, 23, 42, 0.65);
+    z-index: 99999 !important;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -6460,31 +6460,43 @@ function renderFlows(flows) {
 
 function openAddFlowModal() {
   const idEl = document.getElementById('mf-id'); if (idEl) idEl.value = '';
-  document.getElementById('mf-trigger').value = '';
-  document.getElementById('mf-match').value = 'contains';
-  document.getElementById('mf-response').value = '';
+  const trEl = document.getElementById('mf-trigger'); if (trEl) trEl.value = '';
+  const mEl = document.getElementById('mf-match'); if (mEl) mEl.value = 'contains';
+  const rEl = document.getElementById('mf-response'); if (rEl) rEl.value = '';
   const actEl = document.getElementById('mf-active'); if (actEl) actEl.checked = true;
   const titleEl = document.getElementById('mf-modal-title'); if (titleEl) titleEl.textContent = 'Add Automated Keyword Flow';
   const btnEl = document.getElementById('mf-submit-btn'); if (btnEl) btnEl.textContent = 'Save Flow';
-  document.getElementById('modal-add-flow').classList.remove('hidden');
+  const modal = document.getElementById('modal-add-flow');
+  if (modal) {
+    modal.classList.remove('hidden');
+    modal.style.display = 'flex';
+  }
 }
 
 function openEditFlowModal(id) {
   const flow = (allFlows || []).find(f => f.id === id);
   if (!flow) return;
-  document.getElementById('mf-id').value = flow.id;
-  document.getElementById('mf-trigger').value = flow.trigger || '';
-  document.getElementById('mf-match').value = flow.matchType || 'contains';
-  document.getElementById('mf-response').value = flow.response || '';
+  const idEl = document.getElementById('mf-id'); if (idEl) idEl.value = flow.id;
+  const trEl = document.getElementById('mf-trigger'); if (trEl) trEl.value = flow.trigger || '';
+  const mEl = document.getElementById('mf-match'); if (mEl) mEl.value = flow.matchType || 'contains';
+  const rEl = document.getElementById('mf-response'); if (rEl) rEl.value = flow.response || '';
   const actEl = document.getElementById('mf-active'); if (actEl) actEl.checked = (flow.isActive !== false);
   const titleEl = document.getElementById('mf-modal-title'); if (titleEl) titleEl.textContent = '✏️ Edit Automated Keyword Flow';
   const btnEl = document.getElementById('mf-submit-btn'); if (btnEl) btnEl.textContent = '💾 Update Flow';
-  document.getElementById('modal-add-flow').classList.remove('hidden');
+  const modal = document.getElementById('modal-add-flow');
+  if (modal) {
+    modal.classList.remove('hidden');
+    modal.style.display = 'flex';
+  }
 }
 
 function closeAddFlowModal() {
   const idEl = document.getElementById('mf-id'); if (idEl) idEl.value = '';
-  document.getElementById('modal-add-flow').classList.add('hidden');
+  const modal = document.getElementById('modal-add-flow');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.style.display = '';
+  }
 }
 
 async function submitNewFlow(e) {
