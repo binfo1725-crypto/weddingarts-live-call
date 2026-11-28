@@ -3086,9 +3086,15 @@ app.post('/api/broadcasts', requireSessionAuth, async (req, res) => {
 
 // ─── 🧪 A/B Testing for Auto-Replies ────────────────────────────────────────────
 app.get('/api/ab-tests', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
-  const isAdmin = isAdminReq(req);
-  res.json({ ok: true, tests: db.getAbTests(isAdmin ? null : bId) });
+  try {
+    const bId = resolveReqBusinessId(req);
+    const isAdmin = isAdminReq(req);
+    const tests = typeof db.getAbTests === 'function' ? db.getAbTests(isAdmin ? null : bId) : [];
+    res.json({ ok: true, tests: Array.isArray(tests) ? tests : [] });
+  } catch (err) {
+    console.error('[api/ab-tests] Error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 app.post('/api/ab-tests', requireSessionAuth, (req, res) => {

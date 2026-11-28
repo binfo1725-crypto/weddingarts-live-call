@@ -2348,6 +2348,222 @@ class Database {
     return entry;
   }
 
+  // ─── A/B Testing for Auto-Replies ────────────────────────────────────────────
+  createAbTest(test) {
+    this.initDefaults();
+    const id = test.id || ('ab_' + Date.now());
+    const entry = {
+      id,
+      name: test.name || 'Unnamed Test',
+      businessId: test.businessId || 'weddingarts',
+      trigger: test.trigger || 'general', // keyword/intent that triggers this test
+      variantA: test.variantA || { name: 'A', text: '', weight: 50 },
+      variantB: test.variantB || { name: 'B', text: '', weight: 50 },
+      status: test.status || 'draft', // draft, running, paused, completed
+      metric: test.metric || 'conversion', // conversion, reply_rate, order_rate
+      startDate: test.startDate || new Date().toISOString(),
+      endDate: test.endDate || null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    this.data.abTests.push(entry);
+    this.save();
+    return entry;
+  }
+
+  getAbTests(businessId = null) {
+    this.initDefaults();
+    if (!Array.isArray(this.data.abTests)) this.data.abTests = [];
+    if (!businessId || businessId === 'all') return this.data.abTests;
+    return this.data.abTests.filter(t => t.businessId === businessId);
+  }
+
+  getAbTest(id) {
+    this.initDefaults();
+    return this.data.abTests.find(t => t.id === id);
+  }
+
+  updateAbTest(id, updates) {
+    this.initDefaults();
+    const idx = this.data.abTests.findIndex(t => t.id === id);
+    if (idx >= 0) {
+      this.data.abTests[idx] = { ...this.data.abTests[idx], ...updates, updatedAt: new Date().toISOString() };
+      this.save();
+      return this.data.abTests[idx];
+    }
+    return null;
+  }
+
+  deleteAbTest(id) {
+    this.initDefaults();
+    this.data.abTests = this.data.abTests.filter(t => t.id !== id);
+    this.save();
+    return { ok: true };
+  }
+
+  // Select variant for a user (consistent hashing for sticky assignment)
+  selectAbVariant(testId, userId) {
+    const test = this.getAbTest(testId);
+    if (!test || test.status !== 'running') return null;
+
+    // Consistent assignment based on userId + testId
+    const hash = (testId + userId).split('').reduce((a, b) => a + b.charCodeAt(0), 0);
+    const bucket = hash % 100;
+
+    const weightA = test.variantA.weight || 50;
+    return bucket < weightA ? 'A' : 'B';
+  }
+
+  recordAbTestResult(testId, userId, variant, event, metadata = {}) {
+    this.initDefaults();
+    const entry = {
+      id: 'abr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      testId,
+      userId,
+      variant,
+      event, // 'impression', 'reply', 'order', 'conversion'
+      metadata,
+      timestamp: new Date().toISOString()
+    };
+    this.data.abTestResults.unshift(entry);
+    if (this.data.abTestResults.length > 10000) this.data.abTestResults.length = 10000;
+    this.save();
+    return entry;
+  }
+
+  getAbTestResults(testId, limit = 100) {
+    this.initDefaults();
+    return this.data.abTestResults
+      .filter(r => r.testId === testId)
+      .slice(0, limit);
+  }
+
+  getAbTestStats(testId) {
+    this.initDefaults();
+    const results = this.data.abTestResults.filter(r => r.testId === testId);
+    const stats = { A: { impressions: 0, replies: 0, orders: 0, conversions: 0 }, B: { impressions: 0, replies: 0, orders: 0, conversions: 0 } };
+
+    for (const r of results) {
+      const v = stats[r.variant];
+      if (!v) continue;
+      v.impressions++;
+      if (r.event === 'reply') v.replies++;
+      if (r.event === 'order') v.orders++;
+      if (r.event === 'conversion') v.conversions++;
+    }
+
+    return {
+      testId,
+      variants: {
+        A: { ...stats.A, replyRate: stats.A.impressions ? (stats.A.replies / stats.A.impressions * 100).toFixed(2) : 0, conversionRate: stats.A.impressions ? (stats.A.conversions / stats.A.impressions * 100).toFixed(2) : 0 },
+        B: { ...stats.B, replyRate: stats.B.impressions ? (stats.B.replies / stats.B.impressions * 100).toFixed(2) : 0, conversionRate: stats.B.impressions ? (stats.B.conversions / stats.B.impressions * 100).toFixed(2) : 0 }
+      },
+      winner: this.calculateWinner(stats.A, stats.B)
+    };
+  }
+
+  calculateWinner(a, b) {
+    const aRate = a.impressions ? a.conversions / a.impressions : 0;
+    const bRate = b.impressions ? b.conversions / b.impressions : 0;
+    if (aRate > bRate && a.impressions > 30) return 'A';
+    if (bRate > aRate && b.impressions > 30) return 'B';
+    return 'inconclusive';
+  }
+
+  // ─── Campaign Optimizer ─────────────────────────────────────────────────────
+  analyzeEngagementPatterns(businessId) {
+    this.initDefaults();
+    const chats = this.getChats(businessId);
+    const broadcasts = this.getBroadcasts(businessId);
+
+    const patterns = { hourly: {}, daily: {}, monthly: {} };
+
+    // Analyze chat activity by hour
+    for (const chat of chats) {
+      for (const msg of chat.messages || []) {
+        if (msg.sender === 'customer' && msg.timestamp) {
+          const date = new Date(msg.timestamp);
+          const hour = date.getHours();
+          const day = date.getDay(); // 0=Sun, 6=Sat
+          const month = date.getMonth();
+
+          patterns.hourly[hour] = (patterns.hourly[hour] || 0) + 1;
+          patterns.daily[day] = (patterns.daily[day] || 0) + 1;
+          patterns.monthly[month] = (patterns.monthly[month] || 0) + 1;
+        }
+      }
+    }
+
+    // Analyze broadcast performance by send time
+    for (const bc of broadcasts) {
+      if (bc.sentCount > 0 && bc.createdAt) {
+        const date = new Date(bc.createdAt);
+        const hour = date.getHours();
+        const day = date.getDay();
+        const engagementRate = bc.sentCount ? (bc.failedCount / bc.sentCount) : 0;
+
+        if (!patterns.hourly[hour]) patterns.hourly[hour] = 0;
+        patterns.hourly[hour] += bc.sentCount;
+        if (!patterns.daily[day]) patterns.daily[day] = 0;
+        patterns.daily[day] += bc.sentCount;
+      }
+    }
+
+    // Find optimal times (top 3 hours with most activity)
+    const sortedHours = Object.entries(patterns.hourly)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([hour, count]) => ({ hour: parseInt(hour), count }));
+
+    const sortedDays = Object.entries(patterns.daily)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([day, count]) => ({ day: parseInt(day), count }));
+
+    const optimalTimes = {
+      hours: sortedHours,
+      days: sortedDays,
+      analyzedAt: new Date().toISOString(),
+      totalInteractions: Object.values(patterns.hourly).reduce((a, b) => a + b, 0)
+    };
+
+    this.data.campaignOptimizer = {
+      engagementPatterns: patterns,
+      optimalTimes,
+      lastAnalyzed: new Date().toISOString()
+    };
+
+    this.save();
+    return optimalTimes;
+  }
+
+  getOptimalBroadcastTimes(businessId) {
+    this.initDefaults();
+    if (!this.data.campaignOptimizer.lastAnalyzed ||
+        Date.now() - new Date(this.data.campaignOptimizer.lastAnalyzed).getTime() > 24 * 60 * 60 * 1000) {
+      return this.analyzeEngagementPatterns(businessId);
+    }
+    return this.data.campaignOptimizer.optimalTimes;
+  }
+
+  recordBroadcastPerformance(businessId, broadcastId, metrics) {
+    this.initDefaults();
+    // Store performance for future optimization
+    if (!this.data.campaignOptimizer.broadcastHistory) {
+      this.data.campaignOptimizer.broadcastHistory = [];
+    }
+    this.data.campaignOptimizer.broadcastHistory.push({
+      broadcastId,
+      businessId,
+      metrics,
+      timestamp: new Date().toISOString()
+    });
+    if (this.data.campaignOptimizer.broadcastHistory.length > 500) {
+      this.data.campaignOptimizer.broadcastHistory = this.data.campaignOptimizer.broadcastHistory.slice(-500);
+    }
+    this.save();
+  }
+
   // ─── 6. Team Collaboration & Agents ─────────────────────────────────────────
   getAgents(businessId = null) {
     this.initDefaults();
@@ -2648,6 +2864,18 @@ class Database {
       ];
     }
     if (!this.data.callLogs) this.data.callLogs = [];
+
+    // A/B Testing Collections
+    if (!this.data.abTests) this.data.abTests = [];
+    if (!this.data.abTestResults) this.data.abTestResults = [];
+
+    // Campaign Optimizer
+    if (!this.data.campaignOptimizer) this.data.campaignOptimizer = {
+      engagementPatterns: [],
+      optimalTimes: {},
+      lastAnalyzed: null
+    };
+
     if (!this.data.staff || this.data.staff.length === 0) {
       this.data.staff = [
         { id: 'staff_admin', name: 'Master Admin', username: 'admin', password: 'password123', role: 'admin', businessId: 'all', active: true, createdAt: new Date().toISOString() },
