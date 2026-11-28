@@ -3084,7 +3084,84 @@ app.post('/api/broadcasts', requireSessionAuth, async (req, res) => {
   res.json({ ok: true, broadcast });
 });
 
-// ─── 🌐 Meta Official WhatsApp Cloud API Webhooks ─────────────────────────────
+// ─── 🧪 A/B Testing for Auto-Replies ────────────────────────────────────────────
+app.get('/api/ab-tests', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req);
+  const isAdmin = isAdminReq(req);
+  res.json({ ok: true, tests: db.getAbTests(isAdmin ? null : bId) });
+});
+
+app.post('/api/ab-tests', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req);
+  const { businessId: _ignored, ...safeBody } = req.body || {};
+  const test = db.createAbTest({ ...safeBody, businessId: bId });
+  res.json({ ok: true, test });
+});
+
+app.get('/api/ab-tests/:id', requireSessionAuth, (req, res) => {
+  const test = db.getAbTest(req.params.id);
+  if (!test) return res.status(404).json({ ok: false, error: 'Test not found' });
+  if (!isOwnedByCaller(req, test)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden' });
+  }
+  res.json({ ok: true, test });
+});
+
+app.patch('/api/ab-tests/:id', requireSessionAuth, (req, res) => {
+  const existing = db.getAbTest(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'Test not found' });
+  if (!isOwnedByCaller(req, existing)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden' });
+  }
+  const { businessId: _ignored, id: _ignoredId, ...safeUpdates } = req.body || {};
+  const test = db.updateAbTest(req.params.id, safeUpdates);
+  res.json({ ok: true, test });
+});
+
+app.delete('/api/ab-tests/:id', requireSessionAuth, (req, res) => {
+  const existing = db.getAbTest(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'Test not found' });
+  if (!isOwnedByCaller(req, existing)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden' });
+  }
+  db.deleteAbTest(req.params.id);
+  res.json({ ok: true });
+});
+
+app.get('/api/ab-tests/:id/stats', requireSessionAuth, (req, res) => {
+  const existing = db.getAbTest(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'Test not found' });
+  if (!isOwnedByCaller(req, existing)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden' });
+  }
+  const stats = db.getAbTestStats(req.params.id);
+  res.json({ ok: true, stats });
+});
+
+	// ─── 📈 Campaign Optimizer ──────────────────────────────────────────────────────
+app.get('/api/campaign/optimal-times', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req);
+  const times = db.getOptimalBroadcastTimes(bId);
+  res.json({ ok: true, optimalTimes: times });
+});
+
+app.post('/api/campaign/analyze', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req);
+  const times = db.analyzeEngagementPatterns(bId);
+  res.json({ ok: true, optimalTimes: times });
+});
+
+app.post('/api/campaign/record-performance', requireSessionAuth, (req, res) => {
+  const { broadcastId, metrics } = req.body;
+  const bId = resolveReqBusinessId(req);
+  if (!broadcastId || !metrics) {
+    return res.status(400).json({ ok: false, error: 'broadcastId and metrics required' });
+  }
+  db.recordBroadcastPerformance(bId, broadcastId, metrics);
+  res.json({ ok: true });
+});
+
+	// ─── 🌐 Meta Official WhatsApp Cloud API Webhooks ─────────────────────────────
 app.get('/api/webhook/meta', (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
@@ -3099,6 +3176,7 @@ app.get('/api/webhook/meta', (req, res) => {
   return res.sendStatus(403);
 });
 
+	// ─── 🌐 Meta Official WhatsApp Cloud API Webhooks (POST) ─────────────────────────
 app.post('/api/webhook/meta', async (req, res) => {
   try {
     const body = req.body;

@@ -615,6 +615,39 @@ class WhatsAppAccountSession {
                 }
               }
 
+              // 🧪 Auto-Reply A/B Testing Integration
+              try {
+                if (typeof db.getAbTests === 'function' && typeof db.selectAbVariant === 'function') {
+                  const runningTests = db.getAbTests(activeBiz.id).filter(t => t.status === 'running');
+                  const lowerMsg = (sanitizedText || '').toLowerCase();
+                  for (const ab of runningTests) {
+                    const trig = (ab.trigger || 'general').toLowerCase().trim();
+                    const matchesTrigger = trig === 'general' || trig === '*' || lowerMsg.includes(trig);
+                    if (!matchesTrigger) continue;
+
+                    const variantKey = db.selectAbVariant(ab.id, senderPhone);
+                    if (!variantKey) continue;
+                    const variantObj = variantKey === 'A' ? ab.variantA : ab.variantB;
+                    if (variantObj && variantObj.text && variantObj.text.trim()) {
+                      if (trig !== 'general' && trig !== '*') {
+                        aiReply = variantObj.text.trim();
+                      } else {
+                        aiReply += `\n\n${variantObj.text.trim()}`;
+                      }
+                    }
+                    // Track reply if customer previously had an impression
+                    const prevImpressions = (db.data.abTestResults || []).filter(r => r.testId === ab.id && r.userId === senderPhone);
+                    if (prevImpressions.some(r => r.event === 'impression') && !prevImpressions.some(r => r.event === 'reply')) {
+                      db.recordAbTestResult(ab.id, senderPhone, variantKey, 'reply');
+                    }
+                    db.recordAbTestResult(ab.id, senderPhone, variantKey, 'impression');
+                    break;
+                  }
+                }
+              } catch (abErr) {
+                console.warn('[ab-test] WhatsApp integration error:', abErr.message);
+              }
+
               const planId = (activeBiz && activeBiz.subscriptionPlan) || 'enterprise';
               const activePlanObj = (db.SUBSCRIPTION_PLANS && db.SUBSCRIPTION_PLANS[planId]) || db.SUBSCRIPTION_PLANS?.enterprise;
               const isVoiceAllowedByPlan = !activePlanObj || (activePlanObj.limits && activePlanObj.limits.voiceNotes !== false);

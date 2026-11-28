@@ -3645,6 +3645,48 @@ table tr:hover td {
           </tbody>
         </table>
       </div>
+
+      <!-- 🧪 Auto-Reply A/B Testing Section -->
+      <div style="margin-top:28px;border-top:1px solid var(--card-border);padding-top:22px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+          <div>
+            <h3 style="font-family:'Space Grotesk',sans-serif;font-size:1.15rem;font-weight:700;margin:0;">🧪 Auto-Reply A/B Testing</h3>
+            <p style="font-size:0.82rem;color:var(--text-secondary);margin-top:4px;">WhatsApp Auto-Reply පණිවිඩ දෙකක් (Variant A vs Variant B) පරීක්ෂා කර වැඩිම Reply/Conversion ලැබෙන එක සොයාගන්න.</p>
+          </div>
+          <button type="button" class="btn-primary" onclick="toggleAbCreateForm()">+ Create A/B Test</button>
+        </div>
+
+        <form id="ab-create-form" onsubmit="createAbTest(event)" style="display:none;background:rgba(15,23,42,0.7);border:1px solid rgba(34,197,94,0.25);border-radius:12px;padding:16px;margin-bottom:16px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div class="form-group">
+              <label class="form-label">Test Name</label>
+              <input type="text" id="ab-name" class="form-input" placeholder="e.g. Discount CTA Test" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Trigger Keyword (or 'general' for all)</label>
+              <input type="text" id="ab-trigger" class="form-input" value="general" placeholder="general or price" required>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div class="form-group">
+              <label class="form-label">Variant A Text / CTA</label>
+              <textarea id="ab-var-a" class="form-textarea" rows="2" placeholder="Reply A text or closing CTA..." required></textarea>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Variant B Text / CTA</label>
+              <textarea id="ab-var-b" class="form-textarea" rows="2" placeholder="Reply B text or closing CTA..." required></textarea>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;">
+            <button type="button" class="btn-secondary" onclick="toggleAbCreateForm()">Cancel</button>
+            <button type="submit" class="btn-primary">Start A/B Test</button>
+          </div>
+        </form>
+
+        <div id="ab-tests-list" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="font-size:0.84rem;color:var(--text-muted);">Loading A/B tests...</div>
+        </div>
+      </div>
     </section>
 
     <!-- 6. BROADCAST MARKETING TAB -->
@@ -3682,6 +3724,17 @@ table tr:hover td {
           <div class="form-group">
             <label class="form-label">Promo Image URL (Optional)</label>
             <input type="url" id="bc-image-url" class="form-input" placeholder="https://.../promo.jpg or /api/media/...">
+          </div>
+        </div>
+
+        <!-- 📈 Scheduled Campaign Optimizer -->
+        <div style="margin-top:14px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.28);border-radius:12px;padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+            <div style="font-weight:700;font-size:0.9rem;color:#10b981;">📈 Scheduled Campaign Optimizer (Best Time to Send)</div>
+            <button type="button" class="btn-secondary" style="padding:5px 12px;font-size:0.78rem;" onclick="analyzeCampaignOptimalTimes()">🔄 Analyze Engagement</button>
+          </div>
+          <div id="campaign-optimizer-box" style="font-size:0.82rem;color:var(--text-secondary);">
+            Loading optimal send times...
           </div>
         </div>
 
@@ -5498,8 +5551,14 @@ function showTab(tabName) {
   if (tabName === 'inbox') fetchInbox();
   if (tabName === 'orders') fetchOrders();
   if (tabName === 'products') fetchProducts();
-  if (tabName === 'broadcast' && typeof fetchBroadcasts === 'function') fetchBroadcasts();
-  if (tabName === 'flows') fetchFlows();
+  if (tabName === 'broadcast') {
+    if (typeof fetchBroadcasts === 'function') fetchBroadcasts();
+    if (typeof fetchCampaignOptimalTimes === 'function') fetchCampaignOptimalTimes();
+  }
+  if (tabName === 'flows') {
+    fetchFlows();
+    if (typeof fetchAbTests === 'function') fetchAbTests();
+  }
   if (tabName === 'business') loadBusinessForm();
   if (tabName === 'settings') loadSettingsForm();
   if (tabName === 'whatsapp') {
@@ -8871,5 +8930,153 @@ async function submitNewChat() {
 </div>
 
 
+<script>
+// ─── 🧪 Auto-Reply A/B Testing & 📈 Campaign Optimizer UI ─────────────────────
+function _abEsc(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function toggleAbCreateForm() {
+  const f = document.getElementById('ab-create-form');
+  if (f) f.style.display = f.style.display === 'none' ? 'block' : 'none';
+}
+
+async function fetchAbTests() {
+  const box = document.getElementById('ab-tests-list');
+  if (!box) return;
+  try {
+    const res = await fetch('/api/ab-tests');
+    const data = await res.json();
+    if (!data.ok || !Array.isArray(data.tests) || data.tests.length === 0) {
+      box.innerHTML = '<div style="font-size:0.84rem;color:var(--text-muted);padding:12px;border:1px dashed rgba(255,255,255,0.12);border-radius:10px;">No A/B tests created yet. Click "+ Create A/B Test" to test two auto-reply variants!</div>';
+      return;
+    }
+    const items = await Promise.all(data.tests.map(async (t) => {
+      let stats = null;
+      try {
+        const sr = await fetch(`/api/ab-tests/${encodeURIComponent(t.id)}/stats`);
+        const sd = await sr.json();
+        if (sd.ok) stats = sd.stats;
+      } catch (_) {}
+      const vA = stats?.variants?.A || { impressions: 0, replies: 0, replyRate: 0 };
+      const vB = stats?.variants?.B || { impressions: 0, replies: 0, replyRate: 0 };
+      const isRunning = t.status === 'running';
+      return `
+        <div style="background:rgba(15,23,42,0.65);border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div>
+              <strong style="font-size:0.95rem;">${_abEsc(t.name)}</strong>
+              <span style="margin-left:8px;font-size:0.72rem;padding:2px 8px;border-radius:6px;background:${isRunning ? 'rgba(16,185,129,0.2)' : 'rgba(148,163,184,0.2)'};color:${isRunning ? '#10b981' : '#94a3b8'};font-weight:700;">${isRunning ? 'RUNNING' : _abEsc((t.status || 'paused').toUpperCase())}</span>
+              <span style="margin-left:6px;font-size:0.75rem;color:#94a3b8;">Trigger: <code>${_abEsc(t.trigger || 'general')}</code></span>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.75rem;" onclick="toggleAbTestStatus('${_abEsc(t.id)}','${isRunning ? 'paused' : 'running'}')">${isRunning ? '⏸ Pause' : '▶ Resume'}</button>
+              <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.75rem;color:#f87171;" onclick="deleteAbTest('${_abEsc(t.id)}')">🗑 Delete</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:0.8rem;">
+            <div style="background:rgba(255,255,255,0.03);padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);">
+              <div style="font-weight:700;color:#38bdf8;margin-bottom:4px;">Variant A (${vA.impressions} sent · ${vA.replies} replies · ${vA.replyRate}%)</div>
+              <div style="color:#cbd5e1;white-space:pre-wrap;">${_abEsc(t.variantA?.text || '')}</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.03);padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);">
+              <div style="font-weight:700;color:#a855f7;margin-bottom:4px;">Variant B (${vB.impressions} sent · ${vB.replies} replies · ${vB.replyRate}%)</div>
+              <div style="color:#cbd5e1;white-space:pre-wrap;">${_abEsc(t.variantB?.text || '')}</div>
+            </div>
+          </div>
+        </div>`;
+    }));
+    box.innerHTML = items.join('');
+  } catch (e) {
+    box.innerHTML = '<div style="color:#f87171;font-size:0.82rem;">Failed to load A/B tests.</div>';
+  }
+}
+
+async function createAbTest(e) {
+  e.preventDefault();
+  const payload = {
+    name: document.getElementById('ab-name').value.trim(),
+    trigger: document.getElementById('ab-trigger').value.trim() || 'general',
+    status: 'running',
+    variantA: { name: 'A', text: document.getElementById('ab-var-a').value.trim(), weight: 50 },
+    variantB: { name: 'B', text: document.getElementById('ab-var-b').value.trim(), weight: 50 }
+  };
+  const res = await fetch('/api/ab-tests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (data.ok) {
+    document.getElementById('ab-create-form').reset();
+    document.getElementById('ab-create-form').style.display = 'none';
+    fetchAbTests();
+  } else {
+    alert(data.error || 'Failed to create A/B test');
+  }
+}
+
+async function toggleAbTestStatus(id, status) {
+  await fetch(`/api/ab-tests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status })
+  });
+  fetchAbTests();
+}
+
+async function deleteAbTest(id) {
+  if (!confirm('Delete this A/B test?')) return;
+  await fetch(`/api/ab-tests/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  fetchAbTests();
+}
+
+function _renderOptimalTimes(optimalTimes) {
+  const box = document.getElementById('campaign-optimizer-box');
+  if (!box) return;
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const hours = (optimalTimes && optimalTimes.hours) || [];
+  const days = (optimalTimes && optimalTimes.days) || [];
+  if (hours.length === 0) {
+    box.innerHTML = '<span>Not enough chat/broadcast history yet. Send messages or click <b>Analyze Engagement</b> later.</span>';
+    return;
+  }
+  const hourBtns = hours.map(h => {
+    const label = `${String(h.hour).padStart(2, '0')}:00`;
+    return `<button type="button" onclick="applyOptimalHour(${h.hour})" style="background:rgba(16,185,129,0.18);border:1px solid rgba(16,185,129,0.4);color:#34d399;padding:4px 10px;border-radius:8px;font-size:0.78rem;font-weight:700;cursor:pointer;">⏰ ${label} (${h.count} interactions) — Apply</button>`;
+  }).join(' ');
+  const dayBadges = days.map(d => `<span style="background:rgba(255,255,255,0.06);padding:3px 8px;border-radius:6px;font-size:0.75rem;">${dayNames[d.day] || d.day} (${d.count})</span>`).join(' ');
+  box.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;">${hourBtns}</div><div style="font-size:0.75rem;color:#94a3b8;">Best Days: ${dayBadges || 'Any'} · Total analyzed: ${optimalTimes.totalInteractions || 0}</div>`;
+}
+
+async function fetchCampaignOptimalTimes() {
+  try {
+    const res = await fetch('/api/campaign/optimal-times');
+    const data = await res.json();
+    if (data.ok) _renderOptimalTimes(data.optimalTimes);
+  } catch (_) {}
+}
+
+async function analyzeCampaignOptimalTimes() {
+  const box = document.getElementById('campaign-optimizer-box');
+  if (box) box.innerHTML = '<span>Analyzing customer engagement patterns...</span>';
+  try {
+    const res = await fetch('/api/campaign/analyze', { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) _renderOptimalTimes(data.optimalTimes);
+  } catch (_) {}
+}
+
+function applyOptimalHour(hour) {
+  const input = document.getElementById('bc-scheduled-at');
+  if (!input) return;
+  const now = new Date();
+  const target = new Date(now);
+  target.setHours(hour, 0, 0, 0);
+  if (target <= now) target.setDate(target.getDate() + 1);
+  const pad = n => String(n).padStart(2, '0');
+  input.value = `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:00`;
+}
+</script>
 </body>
 </html>
