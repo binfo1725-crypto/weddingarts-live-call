@@ -2606,8 +2606,12 @@ app.get('/api/flows', requireSessionAuth, (req, res) => {
 });
 
 app.post('/api/flows', requireSessionAuth, (req, res) => {
-  const bId = req.body.businessId || resolveReqBusinessId(req);
-  const flow = db.addCustomFlow({ ...req.body, businessId: bId });
+  const bId = resolveReqBusinessId(req);
+  const { businessId: _ignored, ...safeBody } = req.body || {};
+  if (!safeBody.trigger || !String(safeBody.trigger).trim() || !safeBody.response || !String(safeBody.response).trim()) {
+    return res.status(400).json({ ok: false, error: 'Trigger keyword and response text are required.' });
+  }
+  const flow = db.addCustomFlow({ ...safeBody, businessId: bId });
   res.json({ ok: true, flow });
 });
 

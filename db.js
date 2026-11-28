@@ -1043,11 +1043,14 @@ class Database {
   matchCustomFlow(text, businessId) {
     const flows = this.getCustomFlows(businessId);
     const clean = (text || '').toLowerCase().trim();
+    if (!clean) return null;
     for (const f of flows) {
-      if (!f.isActive) continue;
-      const trig = f.trigger.toLowerCase();
-      if (f.matchType === 'exact' && clean === trig) return f;
-      if (f.matchType === 'contains' && clean.includes(trig)) return f;
+      if (f.isActive === false || !f.trigger) continue;
+      const triggers = String(f.trigger).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+      for (const trig of triggers) {
+        if (f.matchType === 'exact' && clean === trig) return f;
+        if (f.matchType !== 'exact' && clean.includes(trig)) return f;
+      }
     }
     return null;
   }

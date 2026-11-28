@@ -8307,9 +8307,9 @@ function renderFlows(flows) {
       <td><span style="font-size:0.75rem;color:var(--text-muted);">${escapeHtml(f.matchType || 'contains')}</span></td>
       <td style="max-width:320px;font-size:0.8rem;white-space:pre-wrap;color:var(--text-secondary);">${escapeHtml(f.response)}</td>
       <td>
-        <span style="font-size:0.75rem;color:${f.isActive ? '#047857' : '#dc2626'};font-weight:700;">
-          ${f.isActive ? 'Active' : 'Disabled'}
-        </span>
+        <button type="button" onclick="toggleFlowStatus('${f.id}', ${f.isActive ? 'false' : 'true'})" style="font-size:0.75rem;padding:3px 10px;border-radius:99px;border:1px solid ${f.isActive ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.4)'};background:${f.isActive ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'};color:${f.isActive ? '#34d399' : '#f87171'};font-weight:700;cursor:pointer;">
+          ${f.isActive ? '● Active' : '○ Disabled'}
+        </button>
       </td>
       <td style="white-space:nowrap;">
         <button class="btn-secondary" onclick="openEditFlowModal('${f.id}')" style="margin-right:6px;padding:6px 10px;font-size:0.78rem;">✏️ Edit</button>
@@ -8384,7 +8384,22 @@ async function submitNewFlow(e) {
       closeAddFlowModal();
       fetchFlows();
       alert(editId ? '✅ Custom flow updated!' : '✨ Custom automated flow added!');
+    } else {
+      alert(data.error || 'Failed to save custom flow');
     }
+  } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function toggleFlowStatus(id, nextActive) {
+  try {
+    const res = await fetch('/api/flows/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, isActive: !!nextActive })
+    });
+    const data = await res.json();
+    if (data.ok) fetchFlows();
+    else alert(data.error || 'Failed to update flow');
   } catch(e) { alert('Error: ' + e.message); }
 }
 
