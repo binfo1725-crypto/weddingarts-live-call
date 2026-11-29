@@ -2728,8 +2728,8 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
 app.get('/api/chats', requireSessionAuth, (req, res) => {
   const bId = resolveReqBusinessId(req);
   const isTenant = isTenantReq(req);
-  const targetBizId = isTenant ? bId : null;
-  const accounts = db.getWhatsAppAccounts(targetBizId) || [];
+  const targetBizId = isTenant ? bId : (isAdminReq(req) ? 'all' : bId);
+  const accounts = db.getWhatsAppAccounts(isTenant ? bId : null) || [];
   const chats = db.getChats(targetBizId) || [];
 
   // Match and enrich chats with WhatsApp account details

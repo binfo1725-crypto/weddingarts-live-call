@@ -1160,7 +1160,9 @@ class Database {
   getChats(businessId = null) {
     if (!businessId) throw new Error('businessId is required to prevent global data dump');
     let list = this.data.chats || [];
-    list = list.filter(c => c.businessId === businessId);
+    if (businessId !== 'all') {
+      list = list.filter(c => c.businessId === businessId);
+    }
     return list.slice().sort((a, b) => new Date(b.lastTime || 0) - new Date(a.lastTime || 0));
   }
 
