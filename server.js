@@ -2726,34 +2726,39 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
 
 // Live Chat Inbox & Human Takeover (Strict Multi-Tenant Scoped with Multi-Account WhatsApp Routing)
 app.get('/api/chats', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
-  const isTenant = isTenantReq(req);
-  const targetBizId = isTenant ? bId : (isAdminReq(req) ? 'all' : bId);
-  const accounts = db.getWhatsAppAccounts(isTenant ? bId : null) || [];
-  const chats = db.getChats(targetBizId) || [];
+  try {
+    const bId = resolveReqBusinessId(req);
+    const isTenant = isTenantReq(req);
+    const targetBizId = isTenant ? bId : (isAdminReq(req) ? 'all' : bId);
+    const accounts = db.getWhatsAppAccounts(isTenant ? bId : null) || [];
+    const chats = db.getChats(targetBizId) || [];
 
-  // Match and enrich chats with WhatsApp account details
-  chats.forEach(c => {
-    let matchedAcc = null;
-    if (c.accountId) {
-      matchedAcc = accounts.find(a => a.id === c.accountId);
-    }
-    if (!matchedAcc && c.businessId) {
-      matchedAcc = accounts.find(a => a.businessId === c.businessId);
-    }
-    if (!matchedAcc) {
-      matchedAcc = accounts.find(a => a.id === 'default') || accounts[0] || { id: 'default', label: 'Primary Line', phoneNumber: '' };
-    }
-    c.accountId = (matchedAcc && matchedAcc.id) || c.accountId || 'default';
-    c.accountLabel = (matchedAcc && matchedAcc.label) || c.accountLabel || 'WhatsApp Line';
-    c.accountPhone = (matchedAcc && matchedAcc.phoneNumber) || c.accountPhone || '';
-  });
+    // Match and enrich chats with WhatsApp account details
+    chats.forEach(c => {
+      let matchedAcc = null;
+      if (c.accountId) {
+        matchedAcc = accounts.find(a => a.id === c.accountId);
+      }
+      if (!matchedAcc && c.businessId) {
+        matchedAcc = accounts.find(a => a.businessId === c.businessId);
+      }
+      if (!matchedAcc) {
+        matchedAcc = accounts.find(a => a.id === 'default') || accounts[0] || { id: 'default', label: 'Primary Line', phoneNumber: '' };
+      }
+      c.accountId = (matchedAcc && matchedAcc.id) || c.accountId || 'default';
+      c.accountLabel = (matchedAcc && matchedAcc.label) || c.accountLabel || 'WhatsApp Line';
+      c.accountPhone = (matchedAcc && matchedAcc.phoneNumber) || c.accountPhone || '';
+    });
 
-  res.json({
-    ok: true,
-    chats,
-    accounts
-  });
+    res.json({
+      ok: true,
+      chats,
+      accounts
+    });
+  } catch (err) {
+    console.error('[api/chats] Error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 app.post('/api/chats/reply', requireSessionAuth, async (req, res) => {

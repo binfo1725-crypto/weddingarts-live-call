@@ -6596,8 +6596,19 @@ async function fetchInbox(isBackgroundPoll = false) {
           }
         }
       }
+    } else {
+      const box = document.getElementById('inbox-chat-list');
+      if (box && !isBackgroundPoll) {
+        box.innerHTML = `<div style="padding:24px 14px;text-align:center;color:#f87171;font-size:0.82rem;">⚠️ ${escapeHtml(data.error || ('Failed to load chats (HTTP ' + res.status + ')'))}</div>`;
+      }
     }
-  } catch(e){}
+  } catch(e){
+    console.error('[fetchInbox]', e);
+    const box = document.getElementById('inbox-chat-list');
+    if (box && !isBackgroundPoll) {
+      box.innerHTML = `<div style="padding:24px 14px;text-align:center;color:#f87171;font-size:0.82rem;">⚠️ Error loading chats: ${escapeHtml(e.message)}</div>`;
+    }
+  }
 }
 
 function formatPhoneDisplay(phone) {
