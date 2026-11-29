@@ -2493,11 +2493,26 @@ app.post('/api/leads/follow-up', requireSessionAuth, async (req, res) => {
         .replace(/{inquiry}/gi, (lead.lastInquiryText || '').slice(0, 50));
     }
 
-    let targetAccId = req.tenantBusinessId ? ('wa_' + req.tenantBusinessId) : null;
+    const leadChat = (db.data.chats || []).find(c =>
+      c.businessId === bId &&
+      (c.customerPhone || '').replace(/\D/g, '') === (lead.customerPhone || '').replace(/\D/g, '')
+    );
+    const preferredAccId = lead.accountId || (leadChat && leadChat.accountId) || null;
+    const bizAccounts = waEngine.getAccounts(bId) || [];
+    let targetAccId = preferredAccId;
+    if (preferredAccId) {
+      const matchedAcc = bizAccounts.find(a => a.id === preferredAccId);
+      if (matchedAcc && !matchedAcc.connected) {
+        return res.status(409).json({ ok: false, error: `Original WhatsApp line (${matchedAcc.label || preferredAccId}) is disconnected. Reconnect it to send follow-up from the same number.` });
+      }
+    } else {
+      targetAccId = req.tenantBusinessId ? ('wa_' + req.tenantBusinessId) : (bizAccounts.find(a => a.connected)?.id || null);
+    }
+
     const result = await waEngine.sendTextMessage(lead.customerPhone, text, targetAccId);
     if (result.ok) {
       db.markFollowUpSent(lead.id, lead.isFollowUpSent ? 2 : 1);
-      db.addChatMessage(lead.customerPhone, 'ai', text, lead.customerName, lead.customerPhone, bId);
+      db.addChatMessage(lead.customerPhone, 'ai', text, lead.customerName, lead.customerPhone, bId, { accountId: targetAccId || 'default' });
     }
     res.json(result);
   } catch(e) {
@@ -5279,10 +5294,29 @@ const followUpEngineTimer = setInterval(async () => {
 
       const settings = db.getTenantSettings(biz.id) || db.getSettings();
       const accounts = waEngine.getAccounts(biz.id);
-      const connectedAcc = accounts.find(a => a.connected);
-      let targetAccId = connectedAcc ? connectedAcc.id : null;
+      const fallbackConnectedAcc = accounts.find(a => a.connected);
 
       for (const lead of dueLeads.slice(0, 3)) {
+        // Strictly route follow-up via the exact WhatsApp line the customer originally messaged
+        const leadChat = (db.data.chats || []).find(c =>
+          c.businessId === biz.id &&
+          (c.customerPhone || '').replace(/\D/g, '') === (lead.customerPhone || '').replace(/\D/g, '')
+        );
+        const origAccId = lead.accountId || (leadChat && leadChat.accountId) || null;
+        let targetAccId = null;
+        if (origAccId) {
+          const origAcc = accounts.find(a => a.id === origAccId);
+          if (origAcc && origAcc.connected) {
+            targetAccId = origAcc.id;
+          } else {
+            console.warn(`[followup-engine] Skipping ${lead.customerPhone}: original line ${origAccId} is not connected (refusing to send from a different number).`);
+            continue;
+          }
+        } else {
+          targetAccId = fallbackConnectedAcc ? fallbackConnectedAcc.id : null;
+        }
+        if (!targetAccId) continue;
+
         const isStage2 = lead.isFollowUpSent;
         const template = isStage2 ? (settings.followUpStage2Message || settings.followUpMessage) : settings.followUpMessage;
         const msg = renderFollowUpTemplate(template, lead, biz);
@@ -5290,8 +5324,8 @@ const followUpEngineTimer = setInterval(async () => {
         const res = await waEngine.sendTextMessage(lead.customerPhone, msg, targetAccId);
         if (res.ok) {
           db.markFollowUpSent(lead.id, isStage2 ? 2 : 1);
-          db.addChatMessage(lead.customerPhone, 'ai', msg, lead.customerName, lead.customerPhone, biz.id);
-          console.log(`[followup-engine] Automated Stage ${isStage2 ? 2 : 1} sent to ${lead.customerPhone} for ${biz.name}`);
+          db.addChatMessage(lead.customerPhone, 'ai', msg, lead.customerName, lead.customerPhone, biz.id, { accountId: targetAccId });
+          console.log(`[followup-engine] Automated Stage ${isStage2 ? 2 : 1} sent to ${lead.customerPhone} via ${targetAccId} for ${biz.name}`);
         } else {
           lead.retryCount = (lead.retryCount || 0) + 1;
           lead.lastAttemptTimestamp = Date.now();

@@ -1175,13 +1175,16 @@ class MultiAccountWhatsAppManager {
   // Send text message (with optional accountId target, Baileys socket, or Meta Cloud API Fallback)
   async sendTextMessage(toPhone, text, accountId) {
     let session = accountId ? this.sessions.get(accountId) : null;
-    if (!session) {
+    if (!accountId && !session) {
       for (const [, s] of this.sessions.entries()) {
         if (s.connected) {
           session = s;
           break;
         }
       }
+    }
+    if (accountId && (!session || !session.connected)) {
+      return { ok: false, error: `Requested WhatsApp line (${accountId}) is not connected.` };
     }
 
     let sendRes = { ok: false };

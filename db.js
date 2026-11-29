@@ -1239,7 +1239,8 @@ class Database {
         customerName: chat.customerName || customerName,
         customerPhone: chat.customerPhone || customerPhone || chatId,
         inquiryText: text,
-        businessId: assignedBizId
+        businessId: assignedBizId,
+        accountId: chat.accountId || null
       });
     }
 
@@ -1828,7 +1829,7 @@ class Database {
   }
 
   // ─── Automated Follow-Up & Leads Engine ────────────────────────────────────
-  registerLead({ customerName, customerPhone, inquiryText, businessId, inquiryType = 'general', productName = null }) {
+  registerLead({ customerName, customerPhone, inquiryText, businessId, inquiryType = 'general', productName = null, accountId = null }) {
     if (!this.data.leads) this.data.leads = [];
     const cleanPhone = (customerPhone || '').replace(/\D/g, '');
     if (!cleanPhone || cleanPhone.length < 8) return null;
@@ -1845,6 +1846,7 @@ class Database {
       existing.lastInquiryTimestamp = Date.now();
       if (customerName && customerName !== 'Customer') existing.customerName = customerName;
       if (productName) existing.productName = productName;
+      if (accountId) existing.accountId = accountId;
       if (isPrice) existing.inquiryType = 'price_inquiry';
 
       if (isNewCycle) {
@@ -1863,6 +1865,7 @@ class Database {
     const newLead = {
       id: 'lead_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
       businessId: bId,
+      accountId: accountId || null,
       customerName: (customerName && customerName !== 'Customer') ? customerName : '',
       customerPhone: cleanPhone,
       lastInquiryText: inquiryText || '',
