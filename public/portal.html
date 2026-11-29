@@ -5571,14 +5571,13 @@ function showTab(tabName) {
 
 // ─── Initialization ───────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
-  fetchBusinesses();
-  loadSettingsForm();
-  fetchProducts();
-  fetchOverview();
+  Promise.all([fetchBusinesses(), loadSettingsForm(), fetchProducts(), fetchOverview()]).catch(() => {});
   initInboxWebSocket();
-  setInterval(fetchOverview, 10000);
   setInterval(() => {
-    if (currentTab === 'inbox') fetchInbox(true);
+    if (!document.hidden && currentTab === 'overview') fetchOverview();
+  }, 10000);
+  setInterval(() => {
+    if (!document.hidden && currentTab === 'inbox') fetchInbox(true);
   }, 4500);
 });
 

@@ -94,6 +94,7 @@ const { WebSocketServer, WebSocket } = require('ws');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const db = require('./db.js');
 const mediaStore = require('./mediaStore.js');
 const commerce = require('./commerceIntegrations.js');
@@ -249,10 +250,58 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
 
-  // Disable aggressive browser caching for dynamic HTML & data
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
+  // Disable aggressive browser caching only for API routes (static middleware handles assets)
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+  }
+  next();
+});
+
+// ─── ⚡ Zero-Dep Gzip Response Compression (~85% smaller HTML/JSON) ──────────
+app.use((req, res, next) => {
+  const acceptEnc = req.headers['accept-encoding'] || '';
+  if (!acceptEnc.includes('gzip') || req.headers.upgrade) return next();
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  const chunks = [];
+  let skipCompress = false;
+
+  const shouldCompress = () => {
+    if (res.headersSent && res.getHeader('Content-Encoding')) return false;
+    const ct = String(res.getHeader('Content-Type') || '').toLowerCase();
+    return ct.includes('text/') || ct.includes('json') || ct.includes('javascript') || ct.includes('svg');
+  };
+
+  res.write = (chunk, encoding, cb) => {
+    if (skipCompress) return origWrite(chunk, encoding, cb);
+    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+    if (typeof cb === 'function') cb();
+    return true;
+  };
+
+  res.end = (chunk, encoding, cb) => {
+    if (skipCompress) return origEnd(chunk, encoding, cb);
+    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+    const body = Buffer.concat(chunks);
+    if (body.length < 1024 || !shouldCompress()) {
+      skipCompress = true;
+      return origEnd(body, cb);
+    }
+    zlib.gzip(body, { level: 6 }, (err, compressed) => {
+      if (err) {
+        skipCompress = true;
+        return origEnd(body, cb);
+      }
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', compressed.length);
+      skipCompress = true;
+      origEnd(compressed, cb);
+    });
+  };
   next();
 });
 

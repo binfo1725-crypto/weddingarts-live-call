@@ -7184,14 +7184,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const isAuth = await checkAdminAuth();
   if (isAuth) {
     await fetchBusinesses();
-    loadSettingsForm();
-    loadAgentFleet(); // Preload 20-Agent Fleet
-    fetchProducts();
-    fetchOverview();
+    Promise.all([loadSettingsForm(), loadAgentFleet(), fetchProducts(), fetchOverview()]).catch(() => {});
     initInboxWebSocket();
-    setInterval(fetchOverview, 10000);
     setInterval(() => {
-      if (currentTab === 'inbox') fetchInbox(true);
+      if (!document.hidden && currentTab === 'overview') fetchOverview();
+    }, 10000);
+    setInterval(() => {
+      if (!document.hidden && currentTab === 'inbox') fetchInbox(true);
     }, 4500);
   }
 });

@@ -252,16 +252,51 @@ class Database {
   }
 
   save() {
-    this.saveToDiskSync();
+    this.scheduleDiskSave();
     this.scheduleMongoSync();
     this.syncToCloud().catch(() => {});
     this.checkSnapshotRotation();
   }
 
+  scheduleDiskSave() {
+    if (this._diskSaveTimer) return;
+    this._diskSaveTimer = setTimeout(() => {
+      this._diskSaveTimer = null;
+      this.saveToDiskAsync().catch(() => {});
+    }, 500);
+    if (this._diskSaveTimer.unref) this._diskSaveTimer.unref();
+  }
+
+  async saveToDiskAsync() {
+    if (this._diskWriting) {
+      this._diskWriteQueued = true;
+      return;
+    }
+    this._diskWriting = true;
+    try {
+      const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+      await fs.promises.writeFile(tmpFile, JSON.stringify(this.data), 'utf8');
+      try {
+        await fs.promises.rename(tmpFile, DB_FILE);
+      } catch (e) {
+        await fs.promises.copyFile(tmpFile, DB_FILE);
+        await fs.promises.unlink(tmpFile).catch(() => {});
+      }
+    } catch (e) {
+      console.warn('[db] Async disk save failed:', e.message);
+    } finally {
+      this._diskWriting = false;
+      if (this._diskWriteQueued) {
+        this._diskWriteQueued = false;
+        this.saveToDiskAsync().catch(() => {});
+      }
+    }
+  }
+
   saveToDiskSync() {
     try {
       const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-      fs.writeFileSync(tmpFile, JSON.stringify(this.data, null, 2), 'utf8');
+      fs.writeFileSync(tmpFile, JSON.stringify(this.data), 'utf8');
       try {
         fs.renameSync(tmpFile, DB_FILE);
       } catch (e) {
