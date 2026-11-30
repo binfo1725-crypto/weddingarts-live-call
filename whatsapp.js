@@ -760,10 +760,17 @@ class WhatsAppAccountSession {
       ? this.manager.resolveAgentQuickButtons(settings, detectedLang)
       : [];
     let finalMsg = String(text || '');
-    if (resolved.length > 0 && !finalMsg.includes('1️⃣') && !finalMsg.includes('Quick Actions') && !finalMsg.includes('ක්‍රියාකාරකම්')) {
+    if (resolved.length > 0 && !finalMsg.includes('1️⃣') && !finalMsg.includes('Quick Actions') && !finalMsg.includes('ක්‍රියාකාරකම්') && !finalMsg.includes('விரைவு தேர்வுகள்') && !finalMsg.includes('Quick Options')) {
       const nums = ['1️⃣', '2️⃣', '3️⃣'];
       const lines = resolved.map((b, idx) => `${nums[idx] || (idx + 1) + '.'} *${b.label}*`);
-      finalMsg += `\n\n━━━━━━━━━━━━━━━\n⚡ *Quick Options (Reply 1-3):*\n${lines.join('\n')}`;
+      const optHeader = detectedLang === 'English'
+        ? '⚡ *Quick Options (Reply 1-3):*'
+        : (detectedLang === 'Singlish'
+          ? '⚡ *Quick Options (1-3 reply karanna):*'
+          : ((detectedLang === 'Tamil' || detectedLang === 'Tanglish')
+            ? '⚡ *விரைவு தேர்வுகள் (1-3 அனுப்பவும்):*'
+            : '⚡ *ක්ෂණික තේරීම් (අංක 1-3 එවන්න):*'));
+      finalMsg += `\n\n━━━━━━━━━━━━━━━\n${optHeader}\n${lines.join('\n')}`;
     }
 
     await this.sock.sendMessage(jid, { text: finalMsg });

@@ -216,7 +216,8 @@ const LanguageDetectionEngine = {
     "irukku", "irukka", "kedaikkuma", "kedaikkum", "theriyuma", "theriyum", "venum", "vendaam", "solunga",
     "kudunga", "anuppunga", "anuppu", "pannunga", "panunga", "paaru", "paarkka", "pesunga", "podunga",
     "thanga", "thareengala", "romba", "nalla", "periya", "chinna", "seekiram", "marupadiyum", "idhoda",
-    "adhoda", "ethoda", "yen", "eppoluthu", "eppo", "solla", "kedaika", "vilai", "theriyala"
+    "adhoda", "ethoda", "yen", "eppoluthu", "eppo", "solla", "kedaika", "vilai", "theriyala",
+    "evlo", "irukaa", "sollunga", "kedaikuma", "epdi", "enga", "nanri", "venuma", "panalam", "mudiyuma"
   ]),
 
   TANGLISH_PHRASES: [
@@ -481,6 +482,8 @@ const HybridFastCacheEngine = {
     const clean = text.trim().toLowerCase();
     const isEnglish = detectedLang === 'English';
     const isSinglish = detectedLang === 'Singlish';
+    const isTamil = detectedLang === 'Tamil';
+    const isTanglish = detectedLang === 'Tanglish';
     const deliveryEnabled = isDeliveryEnabled(settings);
     const bizName = business.name || 'OmniSix AI Software';
     const isSoftware = (business.category === 'software' || business.id === 'software' || business.id === 'omnisix' || business.id === 'weddingarts' || (bizName || '').toLowerCase().includes('software') || (bizName || '').toLowerCase().includes('omnisix'));
@@ -514,6 +517,28 @@ const HybridFastCacheEngine = {
             `👉 https://omnisix-ai.onrender.com/free\n\n` +
             `Oyage business ekata hariyana package eka mokakda? Adama register wela try karala balanna! 😊`;
         }
+        if (isTamil) {
+          return `💼 *${bizName} — தொகுப்புகள் & விலைகள்:*\n\n` +
+            `🔹 *Starter Cloud Plan:* ரூ. 1,900/மாதம்\n` +
+            `• 1 WhatsApp எண், 500 AI chats/மாதம், Auto-Reply & Basic CRM\n\n` +
+            `🔹 *Pro Cloud Plan:* ரூ. 2,900/மாதம்\n` +
+            `• 3 WhatsApp எண்கள், 2,500 AI chats/மாதம், Gemini AI & Voice Notes\n\n` +
+            `🔹 *Enterprise Cloud VIP Plan:* ரூ. 3,500/மாதம்\n` +
+            `• Unlimited எண்கள், Real-Time AI Live Voice Calls & Full CRM\n\n` +
+            `🎁 *3 நாட்கள் இலவச சோதனை (Free Trial):*\n👉 https://omnisix-ai.onrender.com/free\n\n` +
+            `உங்கள் வணிகத்திற்கு எந்த தொகுப்பு பொருந்தும்? இன்றே இலவசமாக முயற்சி செய்யுங்கள்! 😊`;
+        }
+        if (isTanglish) {
+          return `💼 *${bizName} — Packages & Price Details:*\n\n` +
+            `🔹 *Starter Cloud Plan:* Rs. 1,900/month\n` +
+            `• 1 WhatsApp Line, 500 AI chats/mo, Auto-Reply & Basic CRM\n\n` +
+            `🔹 *Pro Cloud Plan:* Rs. 2,900/month\n` +
+            `• 3 WhatsApp Lines, 2,500 AI chats/mo, Gemini AI & Voice Notes\n\n` +
+            `🔹 *Enterprise Cloud VIP Plan:* Rs. 3,500/month\n` +
+            `• Unlimited Lines, Real-Time AI Live Voice Calls & Full CRM\n\n` +
+            `🎁 *3 Days Free Trial:* https://omnisix-ai.onrender.com/free\n\n` +
+            `Ungal business-ku entha plan venum? Innaikke register panni try pannunga! 😊`;
+        }
         return `💼 *${bizName} — පැකේජ සහ මිල ගණන්:*\n\n` +
           `🔹 *Starter Cloud Plan:* රු. 1,900/මසකට\n` +
           `• WhatsApp Line 1ක්, AI Chats 500ක්, Auto-Replies & Basic CRM\n\n` +
@@ -527,12 +552,33 @@ const HybridFastCacheEngine = {
       }
 
       if (Array.isArray(products) && products.length > 0) {
+        if (isEnglish) {
+          const topProdsEn = products.slice(0, 5).map(p => `• *${p.name}:* Rs. ${(p.price || 0).toLocaleString()} ${p.description ? `(${p.description.slice(0, 45)})` : ''}`).join('\n');
+          if (!deliveryEnabled) {
+            return `🏷️ *${bizName} — Products & Price List:*\n\n${topProdsEn}\n\n${buildOwnerOrderShortCta(business, settings, detectedLang)}`;
+          }
+          return `🏷️ *${bizName} — Products & Price List:*\n\n${topProdsEn}\n\n📦 Islandwide Cash on Delivery (COD) is available.\nReply with the product name to order or get more details! 😊`;
+        }
         if (isSinglish) {
           const topProdsSing = products.slice(0, 5).map(p => `• *${p.name}:* Rs. ${(p.price || 0).toLocaleString()} ${p.description ? `(${p.description.slice(0, 45)})` : ''}`).join('\n');
           if (!deliveryEnabled) {
             return `🏷️ *${bizName} — Products saha Mila Ganan:*\n\n${topProdsSing}\n\n${buildOwnerOrderShortCta(business, settings, detectedLang)}`;
           }
           return `🏷️ *${bizName} — Products saha Mila Ganan:*\n\n${topProdsSing}\n\n📦 Islandwide Cash on Delivery (COD) thiyenawa.\nOrder ekak danna hari wisthara danaganna hari kamathi item eke nama ewanna! 😊`;
+        }
+        if (isTamil) {
+          const topProdsTa = products.slice(0, 5).map(p => `• *${p.name}:* ரூ. ${(p.price || 0).toLocaleString()} ${p.description ? `(${p.description.slice(0, 45)})` : ''}`).join('\n');
+          if (!deliveryEnabled) {
+            return `🏷️ *${bizName} — பொருட்கள் & விலைகள்:*\n\n${topProdsTa}\n\n${buildOwnerOrderShortCta(business, settings, detectedLang)}`;
+          }
+          return `🏷️ *${bizName} — பொருட்கள் & விலைகள்:*\n\n${topProdsTa}\n\n📦 நாடு முழுவதும் Cash on Delivery (COD) வசதி உள்ளது.\nஆர்டர் செய்ய அல்லது விவரம் அறிய விரும்பும் பொருளின் பெயரை அனுப்புங்கள்! 😊`;
+        }
+        if (isTanglish) {
+          const topProdsTg = products.slice(0, 5).map(p => `• *${p.name}:* Rs. ${(p.price || 0).toLocaleString()} ${p.description ? `(${p.description.slice(0, 45)})` : ''}`).join('\n');
+          if (!deliveryEnabled) {
+            return `🏷️ *${bizName} — Products & Price List:*\n\n${topProdsTg}\n\n${buildOwnerOrderShortCta(business, settings, detectedLang)}`;
+          }
+          return `🏷️ *${bizName} — Products & Price List:*\n\n${topProdsTg}\n\n📦 Islandwide Cash on Delivery (COD) irukku.\nOrder panna venumna product name anuppunga! 😊`;
         }
         const topProds = products.slice(0, 5).map(p => `• *${p.name}:* රු. ${(p.price || 0).toLocaleString()} ${p.description ? `(${p.description.slice(0, 45)})` : ''}`).join('\n');
         if (!deliveryEnabled) {
@@ -570,6 +616,22 @@ const HybridFastCacheEngine = {
           `🎁 *Dawas 3k nomile try karanna:* https://omnisix-ai.onrender.com/free\n` +
           `Ape packages balanna *price* kiyala ewanna (Rs. 1,900/month sita). 😊`;
       }
+      if (isTamil) {
+        return `🤖 *${bizName} — 24/7 தானியங்கி WhatsApp & Voice AI:*\n\n` +
+          `• ⚡ *உடனடி WhatsApp Auto-Reply:* விலைகள், பொருட்கள் & வங்கி விவரங்களுக்கு உடனடி பதில்.\n` +
+          `• 🎙️ *Live Voice AI அழைப்புகள்:* தமிழ், சிங்களம், ஆங்கிலத்தில் இயல்பாகப் பேசும்.\n` +
+          `• 📊 *Omnichannel Live CRM:* பல WhatsApp எண்களை ஒரே இடத்தில் நிர்வகிக்கலாம்.\n\n` +
+          `🎁 *3 நாட்கள் இலவச சோதனை:* https://omnisix-ai.onrender.com/free\n` +
+          `விலை விவரங்களுக்கு *price* என அனுப்புங்கள்! 😊`;
+      }
+      if (isTanglish) {
+        return `🤖 *${bizName} — 24/7 Auto WhatsApp & Voice AI System:*\n\n` +
+          `• ⚡ *Instant WhatsApp Auto-Reply:* Price, products, bank details ellathukkum udane reply pannum.\n` +
+          `• 🎙️ *Live Voice AI Calls:* Tamil, Sinhala, English-la natural-ah pesum.\n` +
+          `• 📊 *Omnichannel Live CRM:* Neraya WhatsApp numbers ore dashboard-la manage pannalam.\n\n` +
+          `🎁 *3 Days Free Trial:* https://omnisix-ai.onrender.com/free\n` +
+          `Packages paakka *price* nu anuppunga! 😊`;
+      }
       return `🤖 *${bizName} — 24/7 ස්වයංක්‍රීය WhatsApp & Voice AI පද්ධතිය:*
 
 ` +
@@ -601,6 +663,12 @@ No credit card required. Instant activation! 😊`;
       if (isSinglish) {
         return `🎁 *${bizName} — Dawas 3ka Free Trial eka:*\n\nOyage WhatsApp number eka connect karala AI auto-replies saha CRM dashboard eka okkoma nomile try karala balanna puluwan.\n\n👉 *Free Trial Active Karaganna:* https://omnisix-ai.onrender.com/free\n\nRegister wela danma use karanna patan ganna! 😊`;
       }
+      if (isTamil) {
+        return `🎁 *${bizName} — 3 நாட்கள் இலவச சோதனை:*\n\nஉங்கள் WhatsApp எண்ணை இணைத்து அனைத்து AI வசதிகளையும் இலவசமாக முயற்சி செய்யலாம்.\n\n👉 *இலவச சோதனையைத் தொடங்குங்கள்:* https://omnisix-ai.onrender.com/free\n\nஇப்போதே பதிவு செய்து பயன்படுத்துங்கள்! 😊`;
+      }
+      if (isTanglish) {
+        return `🎁 *${bizName} — 3 Days Free Trial:*\n\nUngal WhatsApp number connect panni ella AI features-um free-ah try panni paarkalam.\n\n👉 *Start Free Trial:* https://omnisix-ai.onrender.com/free\n\nIpove register pannunga! 😊`;
+      }
       return `🎁 *${bizName} — නොමිලේ දින 3ක අත්හදා බැලීම:*
 
 ඔබගේ WhatsApp අංකය සම්බන්ධ කර සියලුම AI පහසුකම් සහ CRM Dashboard එක නොමිලේ අත්හදා බැලිය හැක.
@@ -618,6 +686,12 @@ No credit card required. Instant activation! 😊`;
       }
       if (isSinglish) {
         return `💳 *Payment Karanna Ape Bank Details:*\n\n${bDetails}\n\n📌 Salli transfer karata passe slip eke hari screenshot eke hari clear photo ekak mekata ewanna. Eeta passe api oyage order/account eka ikmanata confirm karannam. Thank you! 😊`;
+      }
+      if (isTamil) {
+        return `💳 *பணம் செலுத்த வங்கி விவரங்கள்:*\n\n${bDetails}\n\n📌 பணம் செலுத்திய பிறகு ரசீது (Slip/Screenshot) புகைப்படத்தை இங்கே அனுப்புங்கள். நன்றி! 😊`;
+      }
+      if (isTanglish) {
+        return `💳 *Payment Panna Bank Details:*\n\n${bDetails}\n\n📌 Transfer pannathum slip/screenshot photo-va inga anuppunga. Udane confirm panniduvom. Nandri! 😊`;
       }
       return `💳 *මුදල් ගෙවීම් සඳහා නිල බැංකු විස්තර:*\n\n${bDetails}\n\n📌 මුදල් තැන්පත් කළ පසු රිසිට්පතේ (Slip/Screenshot) පැහැදිලි ඡායාරූපයක් මෙහි එවන්න. එවිට ඔබගේ ඇණවුම/ගිණුම සක්‍රීය කරනු ලැබේ. ස්තූතියි!`;
     }
@@ -642,6 +716,20 @@ No credit card required. Instant activation! 😊`;
           `• *Bank Transfer:* Kamathi nam bank account ekata salli dalath order karanna puluwan.\n\n` +
           `Order eka confirm karanna oyage Nama, Address eka saha Phone Number eka ewanna! 📦`;
       }
+      if (isTamil) {
+        return `🚚 *டெலிவரி மற்றும் கட்டண விவரங்கள் (Delivery & COD):*\n\n` +
+          `• *Cash on Delivery (COD):* நாடு முழுவதும் பொருள் கிடைத்ததும் பணம் செலுத்தலாம்.\n` +
+          `• *டெலிவரி நேரம்:* 2-3 வேலை நாட்களில் கூரியர் மூலம் வீட்டிற்கே வரும்.\n` +
+          `• *வங்கி பரிமாற்றம்:* வங்கி கணக்கிலும் பணம் செலுத்தலாம்.\n\n` +
+          `ஆர்டர் செய்ய உங்கள் பெயர், முகவரி மற்றும் தொலைபேசி எண்ணை அனுப்புங்கள்! 📦`;
+      }
+      if (isTanglish) {
+        return `🚚 *Delivery & Payment Details (Delivery & COD):*\n\n` +
+          `• *Cash on Delivery (COD):* Islandwide COD available irukku.\n` +
+          `• *Delivery Time:* 2-3 working days-la courier moolam veetukke varum.\n` +
+          `• *Bank Transfer:* Bank account-lum transfer pannalam.\n\n` +
+          `Order confirm panna ungal Name, Address & Phone Number anuppunga! 📦`;
+      }
       return `🚚 *බෙදාහැරීම් සහ ගෙවීම් විස්තර (Delivery & COD):*
 
 ` +
@@ -656,12 +744,18 @@ No credit card required. Instant activation! 😊`;
     }
 
     // 6. Greetings
-    if (/^(hi|hello|hey|hlo|good morning|good evening|suba udasanak|suba rathriyak|oya kawda|kawda me|halo|helo|kohomada|mk)(\s*|\.|\!)*$/i.test(clean)) {
+    if (/^(hi|hello|hey|hlo|good morning|good evening|suba udasanak|suba rathriyak|oya kawda|kawda me|halo|helo|kohomada|mk|vanakkam|வணக்கம்)(\s*|\.|\!)*$/i.test(clean)) {
       if (isEnglish) {
         return `Hello! 👋 Welcome to *${bizName}*.\nI am your 24/7 AI Smart Assistant. How can I help you today? Feel free to ask about our pricing, packages, or services! 😊`;
       }
       if (isSinglish) {
         return `Ayubowan! 👋 *${bizName}* wetha sadarayen piligannawa.\nMama oyage 24/7 AI Assistant. Oyata ape products, mila ganan, delivery hari order ekak ganna hari monawada danaganna one? 😊`;
+      }
+      if (isTamil) {
+        return `வணக்கம்! 👋 *${bizName}* உங்களை அன்புடன் வரவேற்கிறது.\nநான் உங்கள் 24/7 AI உதவியாளர். எங்கள் பொருட்கள், விலைகள் அல்லது ஆர்டர் குறித்து எதை வேண்டுமானாலும் கேட்கலாம்! 😊`;
+      }
+      if (isTanglish) {
+        return `Vanakkam! 👋 *${bizName}*-ku anbudan varaverkirom.\nNaan ungal 24/7 AI Assistant. Engal products, price, delivery allathu order pathi enna therinjukanum? 😊`;
       }
       return `ආයුබෝවන්! 👋 *${bizName}* වෙත සාදරයෙන් පිළිගන්නවා.\nමම ඔබගේ 24/7 AI සහායකයායි. අද ඔබට අවශ්‍ය තොරතුරු, මිල ගණන් හෝ ඇණවුම් පිළිබඳව ඕනෑම දෙයක් මෙහි විමසිය හැක. 😊`;
     }

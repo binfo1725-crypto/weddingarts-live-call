@@ -191,7 +191,24 @@ function buildOwnerOrderShortCta(business = {}, settings = {}, detectedLang = 'S
 function buildQuickOrderReply(business = {}, settings = {}, detectedLang = 'Sinhala') {
   if (isDeliveryEnabled(settings)) {
     const bizName = (business && business.name) || 'Store';
-    const bankDetails = (business && business.bankDetails) || 'ගිණුම් විස්තර සඳහා විමසන්න';
+    const bankDetails = (business && business.bankDetails) || (
+      detectedLang === 'English' ? 'Ask for bank details'
+        : (detectedLang === 'Singlish' ? 'Bank details ahanne'
+          : (detectedLang === 'Tamil' ? 'வங்கி விவரங்களுக்கு கேளுங்கள்'
+            : (detectedLang === 'Tanglish' ? 'Bank details kelunga' : 'ගිණුම් විස්තර සඳහා විමසන්න')))
+    );
+    if (detectedLang === 'English') {
+      return `🛒 *${bizName} — Fast Order Placement:*\n\nTo confirm your order today, please send these 4 details:\n\n1️⃣ *Full Name:*\n2️⃣ *Item & Quantity:*\n3️⃣ *Delivery Address:*\n4️⃣ *Phone Number(s):*\n\n🏦 *Bank Details:*\n${bankDetails}\n\n_Available via Bank Slip or Cash on Delivery (COD). Our dispatch team will prepare your package immediately!_ 🚚✨`;
+    }
+    if (detectedLang === 'Singlish') {
+      return `🛒 *${bizName} — Ikmanin Order Ekak Danna:*\n\nAdama oyage order eka confirm karanna me details 4 ewanna:\n\n1️⃣ *Oyage Nama (Full Name):*\n2️⃣ *Ona Item eka saha Qty:*\n3️⃣ *Delivery Address eka:*\n4️⃣ *Phone Number 1k hari 2k hari:*\n\n🏦 *Bank Account Details:*\n${bankDetails}\n\n_Bank slip ekakin hari Cash on Delivery (COD) haraha hari ganna puluwan. Details labuna gaman api package eka ready karannam!_ 🚚✨`;
+    }
+    if (detectedLang === 'Tamil') {
+      return `🛒 *${bizName} — விரைவான ஆர்டர்:*\n\nஉங்கள் ஆர்டரை உறுதிப்படுத்த இந்த 4 விவரங்களை அனுப்புங்கள்:\n\n1️⃣ *முழு பெயர்:*\n2️⃣ *பொருள் & எண்ணிக்கை:*\n3️⃣ *டெலிவரி முகவரி:*\n4️⃣ *தொலைபேசி எண்:*\n\n🏦 *வங்கி விவரங்கள்:*\n${bankDetails}\n\n_வங்கி ரசீது அல்லது Cash on Delivery (COD) மூலம் பெறலாம்!_ 🚚✨`;
+    }
+    if (detectedLang === 'Tanglish') {
+      return `🛒 *${bizName} — Fast Order Placement:*\n\nUngal order confirm panna intha 4 details anuppunga:\n\n1️⃣ *Full Name:*\n2️⃣ *Item & Qty:*\n3️⃣ *Delivery Address:*\n4️⃣ *Phone Number:*\n\n🏦 *Bank Details:*\n${bankDetails}\n\n_Bank slip allathu Cash on Delivery (COD)-la vaangalam!_ 🚚✨`;
+    }
     return `🛒 *${bizName} — Fast Order Placement:*\n\nඔබගේ ඇණවුම අදම තහවුරු කිරීමට කරුණාකර පහත විස්තර 4 එවන්න:\n\n1️⃣ *ඔබගේ නම (Full Name):*\n2️⃣ *අවශ්‍ය භාණ්ඩය සහ ප්‍රමාණය (Item & Qty):*\n3️⃣ *ලැබිය යුතු ලිපිනය (Delivery Address):*\n4️⃣ *දුරකථන අංක 1 හෝ 2ක් (Phone Numbers):*\n\n🏦 *බැංකු ගිණුම් විස්තර:*\n${bankDetails}\n\n_ස්ලිප් පතක් හෝ Cash on Delivery (COD) මගින් ලබාගත හැක. විස්තර ලැබුණු සැණින් අපගේ Dispatch කණ්ඩායම පැකේජය සූදානම් කරනු ඇත!_ 🚚✨`;
   }
   return buildOwnerOrderReferralReply(business, settings, detectedLang);
@@ -206,10 +223,24 @@ function buildQuickCatalogReply(business = {}, products = [], settings = {}, det
     if (p.description) catMsg += `   _${p.description}_\n`;
   });
   if (isDeliveryEnabled(settings)) {
-    catMsg += `\n🚚 *Delivery:* ${(business && business.deliveryPolicy) || 'දිවයින පුරා බෙදාහැරීම දින 2-3ක් ඇතුළත'}\n`;
-    catMsg += `\n💬 *ඕනෑම භාණ්ඩයක Photo එකක් බැලීමට* භාණ්ඩයේ නම එවන්න (උදා: "Photo")\n🛒 *ඇණවුම් කිරීමට* "2" හෝ "Order" ලෙස එවන්න!`;
+    if (detectedLang === 'English') {
+      catMsg += `\n🚚 *Delivery:* ${(business && business.deliveryPolicy) || 'Islandwide delivery within 2-3 working days'}\n`;
+      catMsg += `\n💬 *To view a product photo,* reply with the item name.\n🛒 *To order,* reply "2" or "Order"!`;
+    } else if (detectedLang === 'Singlish') {
+      catMsg += `\n🚚 *Delivery:* ${(business && business.deliveryPolicy) || 'Islandwide delivery dawas 2-3k athulatha'}\n`;
+      catMsg += `\n💬 *Product ekaka photo balanna* item eke nama ewanna!\n🛒 *Order karanna* "2" hari "Order" hari kiyala ewanna!`;
+    } else if (detectedLang === 'Tamil') {
+      catMsg += `\n🚚 *டெலிவரி:* ${(business && business.deliveryPolicy) || '2-3 வேலை நாட்களில் நாடு முழுவதும் டெலிவரி'}\n`;
+      catMsg += `\n💬 *பொருளின் புகைப்படம் பார்க்க* பொருளின் பெயரை அனுப்புங்கள்!\n🛒 *ஆர்டர் செய்ய* "2" அல்லது "Order" என அனுப்புங்கள்!`;
+    } else if (detectedLang === 'Tanglish') {
+      catMsg += `\n🚚 *Delivery:* ${(business && business.deliveryPolicy) || '2-3 days-la islandwide delivery'}\n`;
+      catMsg += `\n💬 *Photo paakka* product name anuppunga!\n🛒 *Order panna* "2" allathu "Order" nu anuppunga!`;
+    } else {
+      catMsg += `\n🚚 *Delivery:* ${(business && business.deliveryPolicy) || 'දිවයින පුරා බෙදාහැරීම දින 2-3ක් ඇතුළත'}\n`;
+      catMsg += `\n💬 *ඕනෑම භාණ්ඩයක Photo එකක් බැලීමට* භාණ්ඩයේ නම එවන්න (උදා: "Photo")\n🛒 *ඇණවුම් කිරීමට* "2" හෝ "Order" ලෙස එවන්න!`;
+    }
   } else {
-    catMsg += `\n💬 *ඕනෑම භාණ්ඩයක Photo එකක් බැලීමට* භාණ්ඩයේ නම එවන්න (උදා: "Photo")\n${buildOwnerOrderShortCta(business, settings, detectedLang)}`;
+    catMsg += `\n💬 *${detectedLang === 'English' ? 'Send item name for photo' : (detectedLang === 'Singlish' ? 'Photo balanna item eke nama ewanna' : 'ඕනෑම භාණ්ඩයක Photo එකක් බැලීමට භාණ්ඩයේ නම එවන්න')}*\n${buildOwnerOrderShortCta(business, settings, detectedLang)}`;
   }
   return catMsg;
 }
@@ -219,10 +250,16 @@ function buildProductPhotoCaption(product = {}, index = 0, total = 1, business =
     return `📸 *${product.name}* (${index + 1}/${total})`;
   }
   const countPart = total > 1 ? ` (Photo 1/${total})` : '';
-  const priceLine = `💰 මිල: Rs. ${(product.price || 0).toLocaleString()}`;
+  const priceLabel = detectedLang === 'English' ? 'Price' : (detectedLang === 'Singlish' ? 'Mila' : (detectedLang === 'Tamil' ? 'விலை' : (detectedLang === 'Tanglish' ? 'Vilai' : 'මිල')));
+  const priceLine = `💰 ${priceLabel}: Rs. ${(product.price || 0).toLocaleString()}`;
   const descLine = product.description ? `${product.description}\n` : '';
+  let orderPrompt = '📦 ඇණවුම් කිරීමට ඔබගේ නම සහ ලිපිනය එවන්න.';
+  if (detectedLang === 'English') orderPrompt = '📦 Send your Name and Delivery Address to place an order.';
+  else if (detectedLang === 'Singlish') orderPrompt = '📦 Order karanna oyage Nama saha Address eka ewanna.';
+  else if (detectedLang === 'Tamil') orderPrompt = '📦 ஆர்டர் செய்ய உங்கள் பெயர் மற்றும் முகவரியை அனுப்புங்கள்.';
+  else if (detectedLang === 'Tanglish') orderPrompt = '📦 Order panna ungal Name & Address anuppunga.';
   const footerLine = isDeliveryEnabled(settings)
-    ? '📦 ඇණවුම් කිරීමට ඔබගේ නම සහ ලිපිනය එවන්න.'
+    ? orderPrompt
     : buildOwnerOrderShortCta(business, settings, detectedLang);
   return `📸 *${product.name}*${countPart}\n${priceLine}\n${descLine}${footerLine}`;
 }
