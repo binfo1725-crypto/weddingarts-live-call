@@ -189,7 +189,14 @@ const LanguageDetectionEngine = {
     "akki", "malli", "nangi", "gedaratama", "athatama", "athata", "onee", "oneda", "onada", "oone", "ooni",
     "nam", "thama", "thamai", "neda", "nedha", "ane", "ayyo", "enna", "ennada", "innawa", "innawada",
     "sathiye", "ada", "heta", "dawas", "dawasata", "gatte", "gaththa", "ewwe", "ewwa", "damma", "damme",
-    "hambuna", "hambune", "labuna", "labune", "wade", "wadak", "ow", "oww", "naa", "nae", "ko", "kohomada"
+    "hambuna", "hambune", "labuna", "labune", "wade", "wadak", "ow", "oww", "naa", "nae", "ko", "kohomada",
+    "da", "ne", "mage", "mageth", "oyath", "apith", "wadada", "weda", "wedada", "barida", "berida", "bari",
+    "puluvanda", "puluvan", "kianna", "kiyannam", "ewannam", "dannam", "gannam", "karannam", "hadanna", "hadala",
+    "tikak", "tika", "godak", "hungak", "witarai", "witharai", "okkoma", "serama", "hinda", "nisa", "nisaa",
+    "unoth", "una", "unaa", "wela", "wenawa", "wena", "gewanne", "gewwa", "kuriyar", "katha", "kathaa",
+    "theruna", "therunada", "therenne", "ahanna", "ahuwa", "hariyata", "hondai", "honda", "lassanai", "lassana",
+    "aluth", "parana", "loku", "podi", "wedi", "wadi", "ganne", "denne", "enne", "yanne", "karamu", "yamu",
+    "innawada", "nattam", "nathnam", "ekath", "ekakin", "gawata", "lagata", "ethakota", "passe", "kalin"
   ]),
 
   SINGLISH_PHRASES: [
@@ -198,7 +205,8 @@ const LanguageDetectionEngine = {
     "price eka", "price eka keeyada", "price eka kiyada", "wisthara ewanna", "details ewanna", "puluwanda kiyanna",
     "puluwanda ahanna", "order eka", "size eka", "photo eka", "cash on delivery thiyeda", "cod thiyenawada",
     "cod puluwanda", "transfer karannam", "slip eka", "mata ona", "mata oneda", "oyage number", "koheda thiyenne",
-    "kothanada thiyenne", "badu thiyenawada", "meka ganna", "danna puluwanda", "ewanna puluwanda", "ganna puluwanda"
+    "kothanada thiyenne", "badu thiyenawada", "meka ganna", "danna puluwanda", "ewanna puluwanda", "ganna puluwanda",
+    "free da", "delivery free da", "adu karanna barida", "adu karanna berida", "wada karanawada", "hariyata wada"
   ],
 
   TANGLISH_KEYWORDS: new Set([
@@ -244,8 +252,9 @@ const LanguageDetectionEngine = {
     // Morphological heuristics for Sinhala verb endings and question tags
     tokens.forEach(t => {
       if (/^[a-z]+(nnako|anko)$/.test(t)) singlishScore += 3;
-      if (/^[a-z]+(wada|wanda|nawada|yeda)$/.test(t)) singlishScore += 3;
-      if (/^[a-z]+(eka|ekak|eke|ekata)$/.test(t) && t.length > 4) singlishScore += 2;
+      if (/^[a-z]+(wada|wanda|nawada|yeda|barida|berida|wedada|wadada|nnada)$/.test(t)) singlishScore += 3;
+      if (/^[a-z]+(eka|ekak|eke|ekata|ekath|ekakin)$/.test(t) && t.length > 4) singlishScore += 2;
+      if (/^[a-z]+(nnam|annam)$/.test(t) && t.length > 5) singlishScore += 2;
     });
 
     let tanglishScore = 0;
@@ -471,6 +480,7 @@ const HybridFastCacheEngine = {
     }
     const clean = text.trim().toLowerCase();
     const isEnglish = detectedLang === 'English';
+    const isSinglish = detectedLang === 'Singlish';
     const deliveryEnabled = isDeliveryEnabled(settings);
     const bizName = business.name || 'OmniSix AI Software';
     const isSoftware = (business.category === 'software' || business.id === 'software' || business.id === 'omnisix' || business.id === 'weddingarts' || (bizName || '').toLowerCase().includes('software') || (bizName || '').toLowerCase().includes('omnisix'));
@@ -492,6 +502,18 @@ const HybridFastCacheEngine = {
             `🎁 *Get your 3-Day Free Trial:* https://omnisix-ai.onrender.com/free\n\n` +
             `Which plan fits your business best? You can test it today with our 3-Day Free Trial! 😊`;
         }
+        if (isSinglish) {
+          return `💼 *${bizName} — Packages saha Mila Ganan:*\n\n` +
+            `🔹 *Starter Cloud Plan:* Rs. 1,900/month\n` +
+            `• WhatsApp Line 1k, AI Chats 500k, Auto-Replies & Basic CRM\n\n` +
+            `🔹 *Pro Cloud Plan:* Rs. 2,900/month\n` +
+            `• WhatsApp Lines 3k, AI Chats 2,500k, Gemini AI & Voice Notes\n\n` +
+            `🔹 *Enterprise Cloud VIP Plan:* Rs. 3,500/month\n` +
+            `• Unlimited Lines, Real-Time AI Live Voice Calls & Full CRM Automation\n\n` +
+            `🎁 *Dawas 3k nomile try karala balanna (Free 3-Day Trial):*\n` +
+            `👉 https://omnisix-ai.onrender.com/free\n\n` +
+            `Oyage business ekata hariyana package eka mokakda? Adama register wela try karala balanna! 😊`;
+        }
         return `💼 *${bizName} — පැකේජ සහ මිල ගණන්:*\n\n` +
           `🔹 *Starter Cloud Plan:* රු. 1,900/මසකට\n` +
           `• WhatsApp Line 1ක්, AI Chats 500ක්, Auto-Replies & Basic CRM\n\n` +
@@ -505,6 +527,13 @@ const HybridFastCacheEngine = {
       }
 
       if (Array.isArray(products) && products.length > 0) {
+        if (isSinglish) {
+          const topProdsSing = products.slice(0, 5).map(p => `• *${p.name}:* Rs. ${(p.price || 0).toLocaleString()} ${p.description ? `(${p.description.slice(0, 45)})` : ''}`).join('\n');
+          if (!deliveryEnabled) {
+            return `🏷️ *${bizName} — Products saha Mila Ganan:*\n\n${topProdsSing}\n\n${buildOwnerOrderShortCta(business, settings, detectedLang)}`;
+          }
+          return `🏷️ *${bizName} — Products saha Mila Ganan:*\n\n${topProdsSing}\n\n📦 Islandwide Cash on Delivery (COD) thiyenawa.\nOrder ekak danna hari wisthara danaganna hari kamathi item eke nama ewanna! 😊`;
+        }
         const topProds = products.slice(0, 5).map(p => `• *${p.name}:* රු. ${(p.price || 0).toLocaleString()} ${p.description ? `(${p.description.slice(0, 45)})` : ''}`).join('\n');
         if (!deliveryEnabled) {
           return `🏷️ *${bizName} — භාණ්ඩ හා මිල ගණන් ලැයිස්තුව:*\n\n${topProds}\n\n${buildOwnerOrderShortCta(business, settings, detectedLang)}`;
@@ -531,6 +560,15 @@ const HybridFastCacheEngine = {
           `🎁 *Try free for 3 days:* https://omnisix-ai.onrender.com/free
 ` +
           `Send *price* to see our affordable packages starting from Rs. 1,900/mo! 😊`;
+      }
+      if (isSinglish) {
+        return `🤖 *${bizName} — 24/7 Auto WhatsApp & Voice AI System eka:*\n\n` +
+          `• ⚡ *Instant WhatsApp Auto-Reply:* Customers la ahana prices, products, bank details okkotama ikmanata reply karala orders gannawa.\n` +
+          `• 🎙️ *Live Voice AI Calls:* Customers la call karama natural Sinhala, Singlish, English walin live katha karala uththara denawa.\n` +
+          `• 📊 *Omnichannel Live CRM:* WhatsApp numbers kihipayak ekama dashboard eken manage karanna puluwan.\n` +
+          `• 🛡️ *100% Anti-Ban Protection:* WhatsApp number block nowee safe widihata run wenawa.\n\n` +
+          `🎁 *Dawas 3k nomile try karanna:* https://omnisix-ai.onrender.com/free\n` +
+          `Ape packages balanna *price* kiyala ewanna (Rs. 1,900/month sita). 😊`;
       }
       return `🤖 *${bizName} — 24/7 ස්වයංක්‍රීය WhatsApp & Voice AI පද්ධතිය:*
 
@@ -560,6 +598,9 @@ You can test all features including WhatsApp AI automation and Omnichannel CRM w
 
 No credit card required. Instant activation! 😊`;
       }
+      if (isSinglish) {
+        return `🎁 *${bizName} — Dawas 3ka Free Trial eka:*\n\nOyage WhatsApp number eka connect karala AI auto-replies saha CRM dashboard eka okkoma nomile try karala balanna puluwan.\n\n👉 *Free Trial Active Karaganna:* https://omnisix-ai.onrender.com/free\n\nRegister wela danma use karanna patan ganna! 😊`;
+      }
       return `🎁 *${bizName} — නොමිලේ දින 3ක අත්හදා බැලීම:*
 
 ඔබගේ WhatsApp අංකය සම්බන්ධ කර සියලුම AI පහසුකම් සහ CRM Dashboard එක නොමිලේ අත්හදා බැලිය හැක.
@@ -574,6 +615,9 @@ No credit card required. Instant activation! 😊`;
       const bDetails = business.bankDetails || 'Bank of Ceylon (BOC)\n• Account No: 92949122\n• Account Name: D T Rajapaksha\n• Branch: Piliyandala';
       if (isEnglish) {
         return `💳 *Official Bank Details for Payment:*\n\n${bDetails}\n\n📌 After payment, please send a clear photo or screenshot of the deposit slip here to confirm your order/activation. Thank you!`;
+      }
+      if (isSinglish) {
+        return `💳 *Payment Karanna Ape Bank Details:*\n\n${bDetails}\n\n📌 Salli transfer karata passe slip eke hari screenshot eke hari clear photo ekak mekata ewanna. Eeta passe api oyage order/account eka ikmanata confirm karannam. Thank you! 😊`;
       }
       return `💳 *මුදල් ගෙවීම් සඳහා නිල බැංකු විස්තර:*\n\n${bDetails}\n\n📌 මුදල් තැන්පත් කළ පසු රිසිට්පතේ (Slip/Screenshot) පැහැදිලි ඡායාරූපයක් මෙහි එවන්න. එවිට ඔබගේ ඇණවුම/ගිණුම සක්‍රීය කරනු ලැබේ. ස්තූතියි!`;
     }
@@ -591,6 +635,13 @@ No credit card required. Instant activation! 😊`;
           `• *Bank Deposit:* You can also deposit directly to our bank account.\n\n` +
           `To place an order, send your Name, Delivery Address, and Mobile Number! 📦`;
       }
+      if (isSinglish) {
+        return `🚚 *Delivery saha Payment Wisthara (Delivery & COD):*\n\n` +
+          `• *Cash on Delivery (COD):* Item eka athata labunama salli gewanna puluwan — islandwide delivery thiyenawa.\n` +
+          `• *Delivery Time:* Working days 2-3k athulatha courier (PromptX / Domex) haraha gedaratama genath denawa.\n` +
+          `• *Bank Transfer:* Kamathi nam bank account ekata salli dalath order karanna puluwan.\n\n` +
+          `Order eka confirm karanna oyage Nama, Address eka saha Phone Number eka ewanna! 📦`;
+      }
       return `🚚 *බෙදාහැරීම් සහ ගෙවීම් විස්තර (Delivery & COD):*
 
 ` +
@@ -605,9 +656,12 @@ No credit card required. Instant activation! 😊`;
     }
 
     // 6. Greetings
-    if (/^(hi|hello|hey|hlo|good morning|good evening|suba udasanak|suba rathriyak|oya kawda|kawda me|halo|helo)(\s*|\.|\!)*$/i.test(clean)) {
+    if (/^(hi|hello|hey|hlo|good morning|good evening|suba udasanak|suba rathriyak|oya kawda|kawda me|halo|helo|kohomada|mk)(\s*|\.|\!)*$/i.test(clean)) {
       if (isEnglish) {
         return `Hello! 👋 Welcome to *${bizName}*.\nI am your 24/7 AI Smart Assistant. How can I help you today? Feel free to ask about our pricing, packages, or services! 😊`;
+      }
+      if (isSinglish) {
+        return `Ayubowan! 👋 *${bizName}* wetha sadarayen piligannawa.\nMama oyage 24/7 AI Assistant. Oyata ape products, mila ganan, delivery hari order ekak ganna hari monawada danaganna one? 😊`;
       }
       return `ආයුබෝවන්! 👋 *${bizName}* වෙත සාදරයෙන් පිළිගන්නවා.\nමම ඔබගේ 24/7 AI සහායකයායි. අද ඔබට අවශ්‍ය තොරතුරු, මිල ගණන් හෝ ඇණවුම් පිළිබඳව ඕනෑම දෙයක් මෙහි විමසිය හැක. 😊`;
     }
