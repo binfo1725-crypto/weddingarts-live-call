@@ -254,8 +254,23 @@ class Database {
   save() {
     this.scheduleDiskSave();
     this.scheduleMongoSync();
-    this.syncToCloud().catch(() => {});
     this.checkSnapshotRotation();
+  }
+
+  buildPersistedSnapshot() {
+    const snap = { ...this.data };
+    if (snap.whatsapp && typeof snap.whatsapp === 'object') {
+      const { qrData: _q, ...waRest } = snap.whatsapp;
+      snap.whatsapp = waRest;
+    }
+    if (Array.isArray(snap.whatsappAccounts)) {
+      snap.whatsappAccounts = snap.whatsappAccounts.map(a => {
+        if (!a || typeof a !== 'object') return a;
+        const { qrDataUrl: _q1, rawQr: _q2, ...accRest } = a;
+        return accRest;
+      });
+    }
+    return snap;
   }
 
   scheduleDiskSave() {
@@ -275,7 +290,7 @@ class Database {
     this._diskWriting = true;
     try {
       const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-      await fs.promises.writeFile(tmpFile, JSON.stringify(this.data), 'utf8');
+      await fs.promises.writeFile(tmpFile, JSON.stringify(this.buildPersistedSnapshot()), 'utf8');
       try {
         await fs.promises.rename(tmpFile, DB_FILE);
       } catch (e) {
@@ -296,7 +311,7 @@ class Database {
   saveToDiskSync() {
     try {
       const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-      fs.writeFileSync(tmpFile, JSON.stringify(this.data), 'utf8');
+      fs.writeFileSync(tmpFile, JSON.stringify(this.buildPersistedSnapshot()), 'utf8');
       try {
         fs.renameSync(tmpFile, DB_FILE);
       } catch (e) {
@@ -313,7 +328,9 @@ class Database {
     if (this.mongoSyncTimer) clearTimeout(this.mongoSyncTimer);
     this.mongoSyncTimer = setTimeout(() => {
       this.syncToMongo().catch(() => {});
-    }, 1000);
+      this.syncToCloud().catch(() => {});
+    }, 3000);
+    if (this.mongoSyncTimer.unref) this.mongoSyncTimer.unref();
   }
 
   scheduleMongoReconnect() {
@@ -531,22 +548,23 @@ class Database {
 
   async syncToMongo() {
     if (!this.mongoStateCol || !this.isMongoConnected) return;
+    if (this._mongoSyncing) {
+      this._mongoSyncQueued = true;
+      return;
+    }
+    this._mongoSyncing = true;
     try {
-      // Strip ephemeral base64 QR codes before cloud upload to stay under 16MB document limit
-      const sanitized = JSON.parse(JSON.stringify(this.data));
-      if (sanitized.whatsapp) delete sanitized.whatsapp.qrData;
-      if (Array.isArray(sanitized.whatsappAccounts)) {
-        sanitized.whatsappAccounts.forEach(a => { delete a.qrDataUrl; delete a.rawQr; });
-      }
-      // Guard MongoDB 16MB document limit: retain full inline media on latest 40 chat messages globally if DB grows large
+      const sanitized = this.buildPersistedSnapshot();
+      // Guard MongoDB 16MB document limit: retain full inline media on latest 35 chat messages globally if DB grows large
       if (Array.isArray(sanitized.chats)) {
         const serializedLen = JSON.stringify(sanitized).length;
         if (serializedLen > 10 * 1024 * 1024) {
           let keptMediaCount = 0;
-          for (const c of sanitized.chats) {
-            if (!Array.isArray(c.messages)) continue;
-            for (let mi = c.messages.length - 1; mi >= 0; mi--) {
-              const m = c.messages[mi];
+          sanitized.chats = sanitized.chats.map(c => {
+            if (!Array.isArray(c.messages)) return c;
+            const clonedMsgs = c.messages.map(m => ({ ...m }));
+            for (let mi = clonedMsgs.length - 1; mi >= 0; mi--) {
+              const m = clonedMsgs[mi];
               if (m.audioBase64 || m.imageBase64) {
                 keptMediaCount++;
                 if (keptMediaCount > 35) {
@@ -555,7 +573,8 @@ class Database {
                 }
               }
             }
-          }
+            return { ...c, messages: clonedMsgs };
+          });
         }
       }
       await this.mongoStateCol.updateOne(
@@ -565,6 +584,12 @@ class Database {
       );
     } catch (err) {
       console.warn('[db] Error syncing state to MongoDB Atlas:', err.message);
+    } finally {
+      this._mongoSyncing = false;
+      if (this._mongoSyncQueued) {
+        this._mongoSyncQueued = false;
+        this.syncToMongo().catch(() => {});
+      }
     }
   }
 
@@ -770,7 +795,7 @@ class Database {
           'Content-Type': 'application/json',
           ...(cloudKey ? { 'Authorization': `Bearer ${cloudKey}`, 'x-access-token': cloudKey } : {})
         },
-        body: JSON.stringify(this.data)
+        body: JSON.stringify(this.buildPersistedSnapshot())
       });
     } catch (e) {
       console.warn('[db] Cloud sync failed:', e.message);
@@ -1139,8 +1164,10 @@ class Database {
   // ─── Real Orders Pipeline Methods ────────────────────────────────────────────
   getOrders(businessId) {
     if (!businessId) throw new Error('businessId is required to prevent global data dump');
-    const list = (this.data.orders || []).filter(o => o.businessId === businessId);
-    return list.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    const list = businessId === 'all'
+      ? (this.data.orders || [])
+      : (this.data.orders || []).filter(o => o.businessId === businessId);
+    return list.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
   }
 
   addOrder(order) {
@@ -2331,8 +2358,12 @@ class Database {
     const clean = String(token).replace(/^Bearer\s+/i, '').trim();
     const found = this.data.apiKeys.find(k => k.key === clean);
     if (found) {
-      found.lastUsed = new Date().toISOString();
-      this.save();
+      const now = Date.now();
+      const lastMs = found.lastUsed ? new Date(found.lastUsed).getTime() : 0;
+      if (!lastMs || now - lastMs > 5 * 60 * 1000) {
+        found.lastUsed = new Date(now).toISOString();
+        this.save();
+      }
       return found;
     }
     return null;
