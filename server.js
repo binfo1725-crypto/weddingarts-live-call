@@ -1379,9 +1379,10 @@ app.post(['/api/orders/status', '/api/orders/update-status'], requireSessionAuth
 });
 
 app.post('/api/orders/create', requireSessionAuth, (req, res) => {
-  const bId = req.body.businessId || resolveReqBusinessId(req);
+  const bId = (!isTenantReq(req) && req.body && req.body.businessId) ? req.body.businessId : resolveReqBusinessId(req);
+  const { businessId: _ignored, ...safeBody } = req.body || {};
   const order = db.addOrder({
-    ...req.body,
+    ...safeBody,
     businessId: bId,
     source: 'Manual Dashboard'
   });
@@ -1527,7 +1528,7 @@ app.post('/api/ai/extract-order', requireSessionAuth, async (req, res) => {
 // ─── 🛒 Multi-Item Cart Order Endpoint ───────────────────────────────────────
 app.post('/api/orders/cart', requireSessionAuth, (req, res) => {
   try {
-    const bId = req.body.businessId || resolveReqBusinessId(req);
+    const bId = (!isTenantReq(req) && req.body && req.body.businessId) ? req.body.businessId : resolveReqBusinessId(req);
     const biz = db.getBusiness(bId) || db.getActiveBusiness();
     const rawItems = Array.isArray(req.body.items) ? req.body.items : [];
     if (rawItems.length === 0) {
@@ -2576,7 +2577,7 @@ app.get('/api/products', requireSessionAuth, (req, res) => {
 });
 
 app.post('/api/products', requireSessionAuth, (req, res) => {
-  const bId = req.body.businessId || resolveReqBusinessId(req);
+  const bId = (!isTenantReq(req) && req.body && req.body.businessId) ? req.body.businessId : resolveReqBusinessId(req);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
   const planId = (biz && biz.subscriptionPlan) || 'enterprise';
   const plan = (db.SUBSCRIPTION_PLANS && db.SUBSCRIPTION_PLANS[planId]) || db.SUBSCRIPTION_PLANS?.enterprise;
@@ -4224,7 +4225,7 @@ app.post('/api/dataset/upload', requireSessionAuth, datasetUploadLimiter, async 
       return res.status(400).json({ ok: false, error: 'The uploaded file is empty or no text could be extracted.' });
     }
 
-    const bId = req.body.businessId || resolveReqBusinessId(req);
+    const bId = (!isTenantReq(req) && req.body && req.body.businessId) ? req.body.businessId : resolveReqBusinessId(req);
     const activeBiz = db.getAllBusinesses().find(b => b.id === bId) || db.getActiveBusiness();
     const isAppend = mode === 'append';
     const header = `=== UPLOADED KNOWLEDGE [${safeFileName}] ===\n`;
@@ -4868,7 +4869,7 @@ function sanitizeForSpeech(text) {
       [/(?<=^|[\s,.:;!?])පිළිබඳව?(?=$|[\s,.:;!?])/g, 'ගැන'],
       [/(?<=^|[\s,.:;!?])සඳහා(?=$|[\s,.:;!?])/g, 'වෙනුවෙන්'],
       [/(?<=^|[\s,.:;!?])ඔබට(?=$|[\s,.:;!?])/g, 'ඔයාට'],
-      [/(?<=^|[\s,.:;!?])ඔබගේ|ඔබේ(?=$|[\s,.:;!?])/g, 'ඔයාගේ'],
+      [/(?<=^|[\s,.:;!?])(?:ඔබගේ|ඔබේ)(?=$|[\s,.:;!?])/g, 'ඔයාගේ'],
       [/(?<=^|[\s,.:;!?])ඔබව(?=$|[\s,.:;!?])/g, 'ඔයාව'],
       [/(?<=^|[\s,.:;!?])ඔබ(?=$|[\s,.:;!?])/g, 'ඔයා'],
       [/(?<=^|[\s,.:;!?])අපගේ(?=$|[\s,.:;!?])/g, 'අපේ'],
