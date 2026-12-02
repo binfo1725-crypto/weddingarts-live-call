@@ -444,8 +444,15 @@ app.use((req, res, next) => {
   next();
 });
 
+// Root Hero Landing Page (3D/8D Animated Showcase); Live Voice Call stays at /call
+app.get('/', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+  res.sendFile(path.join(__dirname, 'public', 'landing.html'));
+});
+
 // Production Static Asset Caching vs Dynamic Route No-Cache
 app.use(express.static(path.join(__dirname, 'public'), {
+  index: false,
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html')) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
