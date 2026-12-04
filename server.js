@@ -2777,7 +2777,7 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
   const { apiKey } = req.body || {};
   const keyToTest = (apiKey || '').trim();
   if (!keyToTest || keyToTest.length < 15) {
-    return res.status(400).json({ ok: false, error: 'Please enter a valid Gemini API key (starts with AIza...)' });
+    return res.status(400).json({ ok: false, error: 'Please enter a valid Gemini API key (starts with AIza... or AQ....)' });
   }
 
   const modelsToTry = GEMINI_TEXT_MODELS;
