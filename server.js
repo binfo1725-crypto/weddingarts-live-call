@@ -131,9 +131,10 @@ const WHATSAPP_PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
 const CALL_SERVER_URL = process.env.CALL_SERVER_URL || `http://localhost:${PORT}`;
 
 const GEMINI_TEXT_MODELS = [
-  'gemini-flash-lite-latest',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite'
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-flash-lite-latest'
 ];
 const GEMINI_TTS_MODELS = [
   'gemini-3.1-flash-tts-preview',
@@ -2779,11 +2780,7 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
     return res.status(400).json({ ok: false, error: 'Please enter a valid Gemini API key (starts with AIza...)' });
   }
 
-  const modelsToTry = [
-    'gemini-flash-lite-latest',
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite'
-  ];
+  const modelsToTry = GEMINI_TEXT_MODELS;
 
   let lastErrMsg = '';
   let verifiedModel = null;
