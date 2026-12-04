@@ -764,11 +764,12 @@ app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
     details: { authMethod: 'Master PIN' }
   });
 
+  setAuthCookie(res, req, 'omnisix_admin_token', token, Math.floor(ADMIN_SESSION_DURATION / 1000));
   res.json({ ok: true, token, message: 'Super Admin Security Access Granted' });
 });
 
 app.get('/api/admin/verify', (req, res) => {
-  const token = req.headers['x-admin-token'] || (req.query && req.query.adminToken);
+  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token || (req.query && req.query.adminToken);
   if (isAdminTokenValid(token)) {
     return res.json({ ok: true, authenticated: true });
   }
@@ -776,8 +777,15 @@ app.get('/api/admin/verify', (req, res) => {
 });
 
 app.post('/api/admin/logout', (req, res) => {
-  const token = req.headers['x-admin-token'] || (req.query && req.query.adminToken);
-  if (token) activeAdminSessions.delete(token);
+  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token || (req.query && req.query.adminToken);
+  if (token) {
+    activeAdminSessions.delete(token);
+    if (db.data && db.data.adminSessions && db.data.adminSessions[token]) {
+      delete db.data.adminSessions[token];
+      db.save();
+    }
+  }
+  setAuthCookie(res, req, 'omnisix_admin_token', '', 0);
   res.json({ ok: true });
 });
 
@@ -878,8 +886,36 @@ function sanitizeBusinessData(b, isAdmin = false) {
   return clone;
 }
 
+function parseCookies(req) {
+  const out = {};
+  const raw = req && req.headers && req.headers.cookie;
+  if (!raw || typeof raw !== 'string') return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try { out[k] = decodeURIComponent(v); } catch (_) { out[k] = v; }
+  }
+  return out;
+}
+
+function setAuthCookie(res, req, name, value, maxAgeSec) {
+  const isHttps = !!(req.secure || req.headers['x-forwarded-proto'] === 'https');
+  const attrs = [
+    `${name}=${encodeURIComponent(value || '')}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.max(0, Number(maxAgeSec) || 0)}`
+  ];
+  if (isHttps) attrs.push('Secure');
+  res.append('Set-Cookie', attrs.join('; '));
+}
+
 function getStaffSessionFromReq(req) {
   const rawTok = req.headers['x-staff-token']
+    || parseCookies(req).omnisix_staff_token
     || (req.query && req.query.staffToken)
     || ((typeof req.headers['x-admin-token'] === 'string' && req.headers['x-admin-token'].startsWith('stf_')) ? req.headers['x-admin-token'] : null);
   if (!rawTok || typeof db.validateStaffSession !== 'function') return null;
@@ -935,7 +971,7 @@ function requireSessionAuth(req, res, next) {
 }
 
 function isAdminReq(req) {
-  const token = req.headers['x-admin-token'] || (req.query && req.query.adminToken);
+  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token || (req.query && req.query.adminToken);
   return isAdminTokenValid(token);
 }
 
@@ -3635,6 +3671,7 @@ app.post('/api/staff/login', (req, res) => {
   const staff = db.authenticateStaff(username, password);
   if (staff) {
     const token = db.createStaffSession(staff);
+    setAuthCookie(res, req, 'omnisix_staff_token', token, 7 * 24 * 60 * 60);
     res.json({
       ok: true,
       token,
@@ -5486,5 +5523,16 @@ if (require.main === module) {
     }
   });
 }
+
+// Global Express Error Handler (prevents stack trace leaks in production)
+app.use((err, req, res, _next) => {
+  console.error('[express-error]', err && err.message ? err.message : err);
+  if (res.headersSent) return;
+  const isProd = process.env.NODE_ENV === 'production';
+  res.status(err.status || 500).json({
+    ok: false,
+    error: isProd ? 'Internal server error' : (err && err.message ? err.message : 'Internal server error')
+  });
+});
 
 module.exports = { app, server, buildSystemPrompt, checkForOrderTag, getGeminiReply };

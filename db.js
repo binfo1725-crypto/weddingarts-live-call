@@ -270,6 +270,25 @@ class Database {
         return accRest;
       });
     }
+    // Prune oversized arrays & duplicate inline base64 where mediaUrl already exists (keeps DB < 16MB BSON limit)
+    if (Array.isArray(snap.chats)) {
+      snap.chats = snap.chats.slice(0, 500).map(c => {
+        if (!c || !Array.isArray(c.messages)) return c;
+        let changed = false;
+        const msgs = c.messages.map(m => {
+          if (m && m.mediaUrl && (m.audioBase64 || m.imageBase64)) {
+            changed = true;
+            const { audioBase64: _a, imageBase64: _i, ...rest } = m;
+            return rest;
+          }
+          return m;
+        });
+        return changed ? { ...c, messages: msgs } : c;
+      });
+    }
+    if (Array.isArray(snap.webhookLogs) && snap.webhookLogs.length > 100) snap.webhookLogs = snap.webhookLogs.slice(0, 100);
+    if (Array.isArray(snap.abTestResults) && snap.abTestResults.length > 2000) snap.abTestResults = snap.abTestResults.slice(0, 2000);
+    if (Array.isArray(snap.callLogs) && snap.callLogs.length > 200) snap.callLogs = snap.callLogs.slice(0, 200);
     return snap;
   }
 
