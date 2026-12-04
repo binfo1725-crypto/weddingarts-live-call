@@ -2787,10 +2787,13 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
 
   for (const model of modelsToTry) {
     try {
-      const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${keyToTest}`;
+      const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const testRes = await fetch(testUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': keyToTest
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: 'Respond with "OK"' }] }],
           generationConfig: { maxOutputTokens: 5 }
@@ -4800,11 +4803,14 @@ async function getGeminiReply(userMessage, sess, userLang) {
   // Auto-failover across available models and key pool
   for (const model of GEMINI_TEXT_MODELS) {
     for (const key of keysToTry) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       try {
         const response = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key
+          },
           body: JSON.stringify({
             // Use systemInstruction field for system prompt (prevents jailbreak)
             systemInstruction: {
