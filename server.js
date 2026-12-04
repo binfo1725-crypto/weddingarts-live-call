@@ -170,6 +170,7 @@ function getOrderedKeys(sessionKey) {
   const base = sessionKey && !activePool.includes(sessionKey)
     ? [sessionKey, ...activePool]
     : [...activePool];
+  if (base.length === 0) return [];
 
   const start = keyRoundRobin % base.length;
   keyRoundRobin = (keyRoundRobin + 1) % base.length;
@@ -4793,15 +4794,6 @@ async function getGeminiReply(userMessage, sess, userLang) {
     }
   }
 
-  // Append user message with per-turn steering prompt for the API call
-  cleanHistory.push({ role: 'user', parts: [{ text: userMessage + turnInstruction }] });
-
-  const contents = [
-    { role: 'user', parts: [{ text: `[OFFICIAL MASTER DATASET & SYSTEM INSTRUCTIONS]\n${systemInstruction}\n[END SYSTEM INSTRUCTIONS]` }] },
-    { role: 'model', parts: [{ text: initialModelAck }] },
-    ...cleanHistory
-  ];
-
   // Strip any [[ORDER:...]] tags from user input to prevent order forgery
   const sanitizedUserMessage = userMessage.replace(/\[\[ORDER:.*?\]\]/gi, '').replace(/\[\[CONFIRM_ORDER:.*?\]\]/gi, '').trim();
 
@@ -4823,7 +4815,6 @@ async function getGeminiReply(userMessage, sess, userLang) {
               parts: [{ text: systemInstruction }]
             },
             contents: [
-              { role: 'model', parts: [{ text: initialModelAck }] },
               ...cleanHistory,
               { role: 'user', parts: [{ text: sanitizedUserMessage + turnInstruction }] }
             ],
@@ -4832,7 +4823,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
               maxOutputTokens: sess.isVoiceCall ? 250 : 800
             }
           }),
-          signal: AbortSignal.timeout(6000)
+          signal: AbortSignal.timeout(12000)
         });
 
         const data = await response.json();
@@ -4859,17 +4850,21 @@ async function getGeminiReply(userMessage, sess, userLang) {
   }
 
   // Smart fallback from dataset if all Gemini models exhaust daily quota
-  console.warn('[Gemini Text] All text models hit quota or failed. Using smart dataset fallback.');
+  console.warn('[Gemini Text] All text models hit quota or failed. Last error:', lastError || 'No API keys configured');
   const store = sess.storeName || 'OmniSix AI';
   let fallbackReply = '';
   if (!deliveryEnabled && /(order|buy|purchase|ganna|gannada|cod|cash on delivery|delivery|deliver|courier)/i.test(userMessage || '')) {
     fallbackReply = buildOwnerOrderReferralReply(activeBiz, settings, detectedLang);
   } else if (detectedLang === 'English') {
-    fallbackReply = `Thank you for reaching out to ${store}! We offer 24/7 autonomous AI assistant, CRM, and omnichannel messaging solutions. How can we help you today? 😊`;
+    fallbackReply = `Thank you for reaching out to ${store}! Please let us know which product or detail you need help with today. 😊`;
+  } else if (detectedLang === 'Singlish') {
+    fallbackReply = `Sthuthi ${store} ekka sambanda unata! Oyata mona product eka hari wisthara hari ganada danaganna one? Kiyanna mama udaw karannam. 😊`;
   } else if (detectedLang === 'Tamil') {
-    fallbackReply = `நன்றி! ${store} உங்களுக்கு 24/7 AI உதவியாளர் மற்றும் CRM சேவைகளை வழங்குகிறது. உங்களுக்கு எவ்வாறு உதவ முடியும்? 😊`;
+    fallbackReply = `நன்றி! ${store} உங்களுக்கு உதவ தயாராக உள்ளது. உங்களுக்கு எந்த பொருள் அல்லது தகவல் தேவை? 😊`;
+  } else if (detectedLang === 'Tanglish') {
+    fallbackReply = `Nandri! ${store} ungalukku udhava thayara irukku. Enna product allathu details venum? 😊`;
   } else {
-    fallbackReply = `ස්තූතියි! ${store} වෙතින් ස්වයංක්‍රීය 24/7 AI Sales Assistant සහ Omnichannel CRM සේවාවන් ලබාගත හැක. ඔබට අවශ්‍ය සහය කුමක්දැයි අපට දන්වන්න. 😊`;
+    fallbackReply = `ස්තූතියි! ${store} වෙත සම්බන්ධ වූවාට ස්තූතියි. ඔබට දැනගැනීමට අවශ්‍ය භාණ්ඩය හෝ විස්තරය කුමක්දැයි අපට දන්වන්න. 😊`;
   }
   sess.history.push({ role: 'user', parts: [{ text: userMessage }] });
   sess.history.push({ role: 'model', parts: [{ text: fallbackReply }] });
