@@ -1391,7 +1391,7 @@ app.post('/api/subscription/request-upgrade', requireSessionAuth, (req, res) => 
 
 // Orders Pipeline & Slips
 app.get('/api/orders', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   res.json({
     ok: true,
     orders: db.getOrders(bId)
@@ -3271,20 +3271,20 @@ app.get('/api/ab-tests/:id/stats', requireSessionAuth, (req, res) => {
 
 	// ─── 📈 Campaign Optimizer ──────────────────────────────────────────────────────
 app.get('/api/campaign/optimal-times', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   const times = db.getOptimalBroadcastTimes(bId);
   res.json({ ok: true, optimalTimes: times });
 });
 
 app.post('/api/campaign/analyze', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   const times = db.analyzeEngagementPatterns(bId);
   res.json({ ok: true, optimalTimes: times });
 });
 
 app.post('/api/campaign/record-performance', requireSessionAuth, (req, res) => {
   const { broadcastId, metrics } = req.body;
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   if (!broadcastId || !metrics) {
     return res.status(400).json({ ok: false, error: 'broadcastId and metrics required' });
   }
@@ -4016,7 +4016,7 @@ app.post('/api/warmer/logs/clear', requireAdminAuth, (req, res) => {
 
 // ─── 2. Contact Management & Advanced Phonebook API ──────────────────────────
 app.get('/api/contacts', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   res.json({
     ok: true,
     contacts: db.getContacts(bId),
@@ -4025,13 +4025,13 @@ app.get('/api/contacts', requireSessionAuth, (req, res) => {
 });
 
 app.post('/api/contacts', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   const contact = db.saveContact({ ...req.body, businessId: bId });
   res.json({ ok: true, contact });
 });
 
 app.post('/api/contacts/bulk', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   const { contacts } = req.body;
   if (!Array.isArray(contacts)) {
     return res.status(400).json({ ok: false, error: 'contacts array is required.' });
@@ -4731,6 +4731,36 @@ async function getGeminiReply(userMessage, sess, userLang) {
     return fastReply;
   }
 
+  // 5. Live 20-Agent Autonomous Enterprise Fleet Routing & Audit
+  const customerOrdersCount = sess.customerPhone
+    ? (db.getOrders(activeBiz.id) || []).filter(o => o.customerPhone === sess.customerPhone).length
+    : 0;
+  const fleetContext = {
+    phone: sess.customerPhone || '',
+    isVip: customerOrdersCount >= 2,
+    isSlip: Boolean(sess.isCustomerImage || SlipDetectionEngine.isSlipSubmission(userMessage)),
+    hasUpsellOpportunity: Boolean(SmartUpsellEngine.detectUpsellOpportunity(userMessage || '', storeProducts))
+  };
+  const activeAgent = agentFleet.resolveBestAgent(userMessage, fleetContext);
+  const fleetMode = agentFleet.getOperatingMode();
+  if (activeAgent) {
+    sess.activeAgent = activeAgent;
+    sess.fleetMode = fleetMode;
+    agentFleet.recordDecision(
+      activeAgent.id,
+      sess.customerPhone || sess.customerName || 'Live Chat',
+      `Live routed to ${activeAgent.name} (${activeAgent.title})`,
+      `Mode: ${fleetMode.toUpperCase()} | Dept: ${activeAgent.dept} | Msg: "${String(userMessage || '').slice(0, 60)}"`
+    );
+    if (activeAgent.isGuarded && activeAgent.safeReply) {
+      console.log(`[ai-fleet] 🛡️ Prompt injection blocked by ${activeAgent.id}`);
+      return activeAgent.safeReply;
+    }
+    if (fleetMode === 'supervised' && activeAgent.id === 'agent_deescalator' && sess.customerPhone) {
+      db.setChatEscalation(sess.customerPhone, true, 'Supervised Mode Crisis Escalation');
+    }
+  }
+
   // Always read the latest live business dataset in real time (never stale cached session dataset or static fallback)
   const datasetContext = (activeBiz && typeof activeBiz.dataset === 'string')
     ? activeBiz.dataset
@@ -5196,6 +5226,7 @@ ${deliveryDisabledDirective}${catalogPhotoContext}
 ${archetypeResult.promptDirective}
 ${upsellDirective}
 ${negotiationDirective}
+${sess && sess.activeAgent ? agentFleet.buildAgentPromptBlock(sess.activeAgent, sess.fleetMode) : ''}
 
 CORE PRINCIPLES FOR CONSULTATIVE & INTELLIGENT SALES:
 1. 🎯 100% FACTUAL & DATASET ACCURACY: Always quote ONLY the exact products, services, ${deliveryEnabled ? 'delivery policies, ' : ''}bank accounts, and prices stated in the OFFICIAL MASTER DATASET above. Never invent, approximate, or fabricate prices or discounts.

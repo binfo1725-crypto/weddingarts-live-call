@@ -1,6 +1,7 @@
 // ─── OmniSix AI 20-Agent Autonomous Enterprise Fleet ──────────────────────────
 // Multi-Agent Architecture: 20 Specialized Agent Roles across 5 Departments
 // Provides autonomous decision routing, tool execution, and chain-of-thought audit.
+const { PromptInjectionShield } = require('./ai_engines.js');
 
 const AGENT_ROSTER_DEFINITION = [
   // ─── DEPARTMENT A: SALES, REVENUE & CONVERSIONS (5 Agents) ───────────────────
@@ -243,38 +244,66 @@ class AgentFleetManager {
   }
 
   initFleet() {
-    const existing = this.db.get('ai_agent_fleet');
+    const existing = (typeof this.db.getAgentFleet === 'function')
+      ? this.db.getAgentFleet()
+      : this.db.get('agentFleet');
     if (!existing || !Array.isArray(existing) || existing.length === 0) {
-      this.db.set('ai_agent_fleet', AGENT_ROSTER_DEFINITION);
+      this._saveFleet(AGENT_ROSTER_DEFINITION.map(a => ({ ...a })));
+      return;
+    }
+    // Preserve saved toggle states while ensuring all 20 roster agents exist
+    const existingMap = new Map(existing.map(a => [a.id, a]));
+    const merged = AGENT_ROSTER_DEFINITION.map(def => {
+      const saved = existingMap.get(def.id);
+      return saved ? { ...def, active: saved.active !== false } : { ...def };
+    });
+    if (existing.length !== merged.length) {
+      this._saveFleet(merged);
     }
   }
 
+  _saveFleet(fleet) {
+    if (typeof this.db.setAgentFleet === 'function') {
+      return this.db.setAgentFleet(fleet);
+    }
+    return this.db.set('agentFleet', fleet);
+  }
+
   getFleet() {
-    const fleet = this.db.get('ai_agent_fleet');
+    const fleet = (typeof this.db.getAgentFleet === 'function')
+      ? this.db.getAgentFleet()
+      : this.db.get('agentFleet');
     return Array.isArray(fleet) && fleet.length > 0 ? fleet : AGENT_ROSTER_DEFINITION;
   }
 
   toggleAgent(agentId, activeState) {
     const fleet = this.getFleet().map(a => {
       if (a.id === agentId) {
-        return { ...a, active: activeState !== undefined ? activeState : !a.active };
+        return { ...a, active: activeState !== undefined ? Boolean(activeState) : !a.active };
       }
       return a;
     });
-    this.db.set('ai_agent_fleet', fleet);
+    this._saveFleet(fleet);
     return fleet.find(a => a.id === agentId);
   }
 
   setOperatingMode(mode) {
     if (['autonomous', 'copilot', 'supervised'].includes(mode)) {
       this.operatingMode = mode;
-      this.db.set('ai_agent_fleet_mode', mode);
+      if (typeof this.db.setAgentFleetMode === 'function') {
+        this.db.setAgentFleetMode(mode);
+      } else {
+        this.db.set('agentFleetMode', mode);
+      }
     }
-    return this.operatingMode;
+    return this.getOperatingMode();
   }
 
   getOperatingMode() {
-    return this.db.get('ai_agent_fleet_mode') || this.operatingMode;
+    const saved = (typeof this.db.getAgentFleetMode === 'function')
+      ? this.db.getAgentFleetMode()
+      : this.db.get('agentFleetMode');
+    return saved || this.operatingMode;
   }
 
   recordDecision(agentId, customerPhone, summary, reasoning = '') {
@@ -299,33 +328,43 @@ class AgentFleetManager {
   }
 
   /**
-   * Intelligently routes customer message to the best specialized agent among the 20
+   * Intelligently routes customer message to the best specialized agent among all 20
    */
   resolveBestAgent(customerText, context = {}) {
     const text = (customerText || '').toLowerCase().trim();
     const fleet = this.getFleet();
 
-    // 🛡️ Security Sentinel check
-    const injectionCheck = PromptInjectionShield ? PromptInjectionShield.inspect(customerText) : { isSuspicious: false };
+    // 🛡️ Security Sentinel check (Prompt Injection Guard)
+    const injectionCheck = (PromptInjectionShield && typeof PromptInjectionShield.inspect === 'function')
+      ? PromptInjectionShield.inspect(customerText || '')
+      : { isSuspicious: false };
     if (injectionCheck.isSuspicious) {
-      const guard = fleet.find(a => a.id === 'agent_guard' && a.active);
-      if (guard) return { ...guard, isGuarded: true, safeReply: injectionCheck.safeReply };
+      const guard = fleet.find(a => a.id === 'agent_deescalator' && a.active)
+        || fleet.find(a => a.id === 'agent_prime' && a.active)
+        || fleet[0];
+      return { ...guard, isGuarded: true, safeReply: injectionCheck.safeReply };
     }
 
-    const isAngry = /horu|fake|polici|police|case|boruwa|anthimayi|damage|wada na|wada karanne na|balu|chora/i.test(text);
-    const isSlip = !!context.isSlip || /slip|reciept|receipt|gewwa|damma|transfer/i.test(text);
-    const isTrack = /tracking|track|kohedo|koheda|deliver|domex|koombiyo|prompt|fardar|enakan|thama na/i.test(text);
+    const isAngry = /horu|fake|polici|police|case|boruwa|anthimayi|wada na|wada karanne na|balu|chora|scam|worst/i.test(text);
+    const isIssue = /return|maru karanna|exchange|warrenty|warranty|kadila|kedila|refund|damage/i.test(text);
+    const isSlip = !!context.isSlip || /\bslip\b|reciept|receipt|gewwa|damma|transfer|bank deposit|cdm/i.test(text);
+    const isSeasonal = /awurudu|avurudu|christmas|vesak|ramadan|payday|flash sale|black friday|new year|festival/i.test(text);
+    const isCompetitor = /wena thenaka|wena shop|anith kattiya|wena thanaka|gana adui|competitor|daraz|ikman|cheaper elsewhere/i.test(text);
+    const isWholesale = /wholesale|bulk|thoga|quantity|pcs|resell|moq|quotation/i.test(text);
     const isBargain = /\badu\b|\baduwen\b|\baduwata\b|discount|offer|gana wadi|last price|keeyatada|\bwasi\b/i.test(text);
-    const isWholesale = /wholesale|bulk|thoga|quantity|pcs|shop|resell/i.test(text);
-    const isReorder = /aye ganna|aye one|kalin gaththa|iwarai/i.test(text);
-    const isReview = /elakiri|supiri|harima lassanayi|sthuthiyi|badu awa|hodayi/i.test(text);
-    const isAddress = /(?:road|rd|mawatha|street|lane|st|no\.?|\d+\/\d+|nawathinna|palatha|distrikkaya)/i.test(text);
     const isCOD = /\bcod\b|cash on delivery|athata gewanna|badu labunama/i.test(text);
-    const isCompetitor = /wena thenaka|wena shop|anith kattiya|wena thanaka|gana adui/i.test(text);
-    const isIssue = /return|maru karanna|exchange|warrenty|warranty|kadila|kedila|wada na/i.test(text);
-    const isSeasonal = /awurudu|avurudu|christmas|vesak|ramadan|payday|flash sale|black friday/i.test(text);
-    const isGreeting = /^(hi|hello|hey|ayubowan|ayubbo|vanakkam|good morning|suba dawasak)$/i.test(text);
-    const isCheckout = /order karanna|mata ona|confirm karanna|buy|ganne kohomada|danna order/i.test(text);
+    const isTrack = /tracking|track|kohedo|koheda|deliver|domex|koombiyo|prompt|fardar|enakan|thama na|waybill|courier|parcel/i.test(text);
+    const isAddress = /(?:\broad\b|\brd\b|\bmawatha\b|\bstreet\b|\blane\b|\bst\.\s|\bno\.?\s*\d+|\d+\/\d+|nawathinna|palatha|distrikkaya|\baddress\b|lipinaya)/i.test(text);
+    const isReorder = /aye ganna|aye one|kalin gaththa|iwarai|reorder|re-order|refill/i.test(text);
+    const isReview = /elakiri|supiri|harima lassanayi|sthuthiyi|badu awa|hodayi|review|rating|5 star/i.test(text);
+    const isBroadcast = !!context.isBroadcast || /broadcast|campaign|spintax|promo list|updates ewanna|offer alert|subscribe/i.test(text);
+    const isUpsell = !!context.hasUpsellOpportunity || /combo|bundle|package|ekathu|thawa monawada|recommend|suggest|add-on|addon|set ekak|match wena/i.test(text);
+    const isCopywriter = !!context.isCopywriting || /wisthara|details|features|description|specs|quality kohomada|tell me about|explain|story/i.test(text);
+    const isRecovery = !!(context.isAbandoned || context.isFollowUp) || /kalin ahuwa|passe gannam|hithala balannam|still available|thama thiyenawada|abandoned|cart/i.test(text);
+    const isVip = !!context.isVip || /\bvip\b|loyalty|member|regular customer|kalinuth gaththa/i.test(text);
+    const isPrime = !!context.forceOrchestrator || /manager|supervisor|orchestrate|help me choose|all options/i.test(text);
+    const isGreeting = /^(hi|hello|hey|ayubowan|ayubbo|vanakkam|good morning|good evening|suba dawasak|kohomada)[!.\s]*$/i.test(text);
+    const isCheckout = /order karanna|mata ona|confirm karanna|\bbuy\b|ganne kohomada|danna order|checkout/i.test(text);
 
     let targetId = 'agent_closer'; // Default sales closer
     if (isAngry) targetId = 'agent_deescalator';
@@ -340,13 +379,32 @@ class AgentFleetManager {
     else if (isAddress) targetId = 'agent_address_verifier';
     else if (isReorder) targetId = 'agent_reorder';
     else if (isReview) targetId = 'agent_feedback';
+    else if (isBroadcast) targetId = 'agent_broadcast';
+    else if (isUpsell) targetId = 'agent_upsell';
+    else if (isCopywriter) targetId = 'agent_copywriter';
+    else if (isRecovery) targetId = 'agent_recovery';
+    else if (isVip) targetId = 'agent_vip';
+    else if (isPrime) targetId = 'agent_prime';
     else if (isGreeting) targetId = 'agent_concierge';
-    else if (context.isAbandoned || context.isFollowUp) targetId = 'agent_recovery';
-    else if (context.isVip) targetId = 'agent_vip';
     else if (isCheckout) targetId = 'agent_closer';
 
     const chosen = fleet.find(a => a.id === targetId && a.active);
-    return chosen || fleet.find(a => a.id === 'agent_prime') || fleet[0];
+    return chosen || fleet.find(a => a.id === 'agent_prime' && a.active) || fleet.find(a => a.active) || fleet[0];
+  }
+
+  buildAgentPromptBlock(agent, mode = null) {
+    if (!agent) return '';
+    const opMode = mode || this.getOperatingMode();
+    const modeRule = opMode === 'supervised'
+      ? 'SUPERVISED MODE: Be extra conservative; avoid making unverified discounts or promises and offer human staff handoff if uncertain.'
+      : opMode === 'copilot'
+        ? 'COPILOT MODE: Provide crisp, structured, action-ready responses while keeping tone polite and easy for staff to follow up.'
+        : 'AUTONOMOUS MODE: Take decisive end-to-end ownership of resolving this customer turn within official store data.';
+    return `\n--- 🤖 ACTIVE SPECIALIST AGENT (${agent.dept}) ---\n` +
+      `Role: ${agent.title} [${agent.id}]\n` +
+      `Specialist Directive: ${agent.directive}\n` +
+      `Operating Mode: ${modeRule}\n` +
+      `--- END ACTIVE SPECIALIST AGENT ---\n`;
   }
 }
 
