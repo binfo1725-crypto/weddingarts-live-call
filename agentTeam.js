@@ -1,6 +1,7 @@
 // ─── OmniSix AI 20-Agent Autonomous Enterprise Fleet ──────────────────────────
 // Multi-Agent Architecture: 20 Specialized Agent Roles across 5 Departments
 // Provides autonomous decision routing, tool execution, and chain-of-thought audit.
+const { EventEmitter } = require('events');
 const { PromptInjectionShield } = require('./ai_engines.js');
 
 const AGENT_ROSTER_DEFINITION = [
@@ -240,6 +241,11 @@ class AgentFleetManager {
     this.db = db;
     this.operatingMode = 'autonomous'; // 'autonomous' | 'copilot' | 'supervised'
     this.recentDecisions = [];
+    this.agentStats = {};
+    this.totalDecisions = 0;
+    this.lastActiveDecision = null;
+    this.events = new EventEmitter();
+    this.events.setMaxListeners(50);
     this.initFleet();
   }
 
@@ -307,20 +313,50 @@ class AgentFleetManager {
   }
 
   recordDecision(agentId, customerPhone, summary, reasoning = '') {
-    const agent = this.getFleet().find(a => a.id === agentId) || { name: agentId, title: 'AI Agent' };
+    const agent = this.getFleet().find(a => a.id === agentId) || { name: agentId, title: 'AI Agent', avatar: '🤖', dept: 'General' };
+    const nowIso = new Date().toISOString();
     const entry = {
       id: 'dec_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       agentId,
       agentName: agent.name,
       agentTitle: agent.title,
+      agentAvatar: agent.avatar || '🤖',
+      dept: agent.dept || 'General',
+      mode: this.getOperatingMode(),
       customerPhone,
       summary,
       reasoning,
-      timestamp: new Date().toISOString()
+      timestamp: nowIso
     };
     this.recentDecisions.unshift(entry);
     if (this.recentDecisions.length > 100) this.recentDecisions.pop();
+
+    this.totalDecisions += 1;
+    const prev = this.agentStats[agentId] || { count: 0 };
+    this.agentStats[agentId] = {
+      count: prev.count + 1,
+      lastActiveAt: nowIso,
+      lastCustomer: customerPhone || 'Live Chat',
+      lastSummary: summary
+    };
+    this.lastActiveDecision = entry;
+    this.events.emit('decision', {
+      decision: entry,
+      totalDecisions: this.totalDecisions,
+      agentStats: this.agentStats,
+      mode: this.getOperatingMode()
+    });
     return entry;
+  }
+
+  getLiveTelemetry(limit = 30) {
+    return {
+      mode: this.getOperatingMode(),
+      totalDecisions: this.totalDecisions,
+      lastActiveDecision: this.lastActiveDecision,
+      agentStats: this.agentStats,
+      decisions: this.getRecentDecisions(limit)
+    };
   }
 
   getRecentDecisions(limit = 30) {

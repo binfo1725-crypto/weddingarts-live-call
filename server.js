@@ -2481,7 +2481,37 @@ app.post('/api/agents/mode', requireAdminAuth, (req, res) => {
 
 app.get('/api/agents/decisions', requireSessionAuth, (req, res) => {
   const limit = parseInt(req.query.limit) || 30;
-  res.json({ ok: true, decisions: agentFleet.getRecentDecisions(limit) });
+  const telemetry = agentFleet.getLiveTelemetry(limit);
+  res.json({ ok: true, ...telemetry });
+});
+
+app.get('/api/agents/stream', requireSessionAuth, (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  const sendEvent = (eventName, payload) => {
+    try {
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+    } catch (_) {}
+  };
+
+  // Send immediate live telemetry snapshot
+  sendEvent('snapshot', agentFleet.getLiveTelemetry(30));
+
+  const onDecision = (payload) => sendEvent('decision', payload);
+  agentFleet.events.on('decision', onDecision);
+
+  const heartbeat = setInterval(() => {
+    try { res.write(': keepalive\n\n'); } catch (_) {}
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    agentFleet.events.off('decision', onDecision);
+  });
 });
 
 app.post(['/api/agents/dispatch-test', '/api/agents/test-route'], requireSessionAuth, (req, res) => {

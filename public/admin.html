@@ -3992,6 +3992,66 @@ table tr:hover td {
         </div>
       </div>
 
+      <!-- 🔴 REAL-TIME LIVE AGENT OPERATIONS MONITOR -->
+      <style>
+        @keyframes agentPulseGlow {
+          0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0.55); border-color: rgba(16,185,129,0.85); }
+          50% { box-shadow: 0 0 18px 2px rgba(16,185,129,0.35); border-color: #34d399; }
+        }
+        .agent-radar-pill {
+          background:#080a12; border:1px solid rgba(255,255,255,0.08); border-radius:10px;
+          padding:6px 10px; display:flex; align-items:center; justify-content:space-between; gap:6px;
+          font-size:0.74rem; transition:all 0.25s ease;
+        }
+        .agent-radar-pill.working {
+          background:rgba(16,185,129,0.14); animation: agentPulseGlow 1.4s infinite; color:#ecfdf5;
+        }
+        .agent-radar-pill.inactive { opacity:0.42; }
+      </style>
+      <div id="live-agent-monitor" style="background:linear-gradient(135deg, rgba(10,14,24,0.96) 0%, rgba(16,185,129,0.06) 100%);border:1px solid rgba(16,185,129,0.28);border-radius:18px;padding:18px 20px;margin-bottom:24px;box-shadow:0 8px 30px rgba(0,0,0,0.45);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="width:10px;height:10px;border-radius:50%;background:#10b981;box-shadow:0 0 10px #10b981;display:inline-block;"></span>
+            <h3 style="margin:0;font-size:1rem;font-weight:800;color:#f8fafc;letter-spacing:-0.01em;">📡 Real-Time Live Agent Operations Monitor</h3>
+            <span id="live-stream-status-pill" style="background:rgba(16,185,129,0.16);color:#34d399;border:1px solid rgba(16,185,129,0.35);padding:2px 9px;border-radius:20px;font-size:0.69rem;font-weight:700;">● CONNECTING...</span>
+            <span id="live-total-tasks-pill" style="background:rgba(56,189,248,0.12);color:#38bdf8;border:1px solid rgba(56,189,248,0.3);padding:2px 9px;border-radius:20px;font-size:0.69rem;font-weight:700;">0 Live Tasks</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" id="btn-pause-agent-stream" onclick="toggleAgentStreamPause()" class="btn-secondary" style="padding:5px 12px;font-size:0.74rem;border-radius:8px;font-weight:700;">⏸ Pause</button>
+            <button type="button" onclick="clearAgentLiveFeed()" class="btn-secondary" style="padding:5px 12px;font-size:0.74rem;border-radius:8px;font-weight:700;">🧹 Clear</button>
+          </div>
+        </div>
+
+        <!-- Currently Working Agent Spotlight -->
+        <div id="live-agent-spotlight" style="background:#070910;border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:12px 16px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div id="spotlight-avatar" style="width:42px;height:42px;border-radius:12px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);display:flex;align-items:center;justify-content:center;font-size:1.4rem;">🧠</div>
+            <div>
+              <div style="font-size:0.7rem;color:#94a3b8;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">CURRENTLY ACTIVE AGENT</div>
+              <div id="spotlight-name" style="font-size:0.95rem;font-weight:800;color:#f8fafc;">Standing By — Waiting for next WhatsApp / Chat / Voice event...</div>
+              <div id="spotlight-detail" style="font-size:0.76rem;color:#34d399;margin-top:2px;">All 20 agents armed &amp; listening in real time</div>
+            </div>
+          </div>
+          <div id="spotlight-time" style="font-size:0.72rem;color:#94a3b8;font-family:'JetBrains Mono',monospace;">LIVE</div>
+        </div>
+
+        <!-- 20-Agent Mini Live Radar Grid + Real-Time Scrolling Feed -->
+        <div style="display:grid;grid-template-columns:1.25fr 1fr;gap:14px;">
+          <div>
+            <div style="font-size:0.72rem;color:#94a3b8;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:8px;">⚡ 20-Agent Live Radar (Pulses Green When Working)</div>
+            <div id="live-agent-radar-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(150px, 1fr));gap:7px;">
+              <!-- Dynamically rendered via renderLiveAgentRadar() -->
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;">
+            <div style="font-size:0.72rem;color:#94a3b8;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:8px;">📜 Live Real-Time Execution Feed</div>
+            <div id="live-agent-feed-box" style="background:#05070d;border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:10px;height:230px;overflow-y:auto;display:flex;flex-direction:column;gap:7px;font-family:'JetBrains Mono',monospace;">
+              <div style="color:#64748b;font-size:0.75rem;text-align:center;padding:30px 10px;">Waiting for live customer messages or sandbox tests...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Department Filter Pills Bar -->
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
         <div style="font-size:0.86rem;font-weight:700;color:#f8fafc;display:flex;align-items:center;gap:8px;">
@@ -6774,7 +6834,9 @@ async function loadAgentFleet() {
       document.getElementById('stat-active-agents').textContent = data.activeAgents || allFleetAgents.filter(a => a.active).length;
       renderFleetModeButtons(data.mode || 'autonomous');
       renderAgentCards(currentDeptFilter);
+      renderLiveAgentRadar();
       fetchAgentDecisions();
+      startAgentLiveStream();
     }
   } catch (err) {
     console.error('Error loading agent fleet:', err);
@@ -6955,25 +7017,208 @@ async function executeAgentTest() {
   }
 }
 
+function escapeAgentHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+let agentStreamSource = null;
+let agentStreamPaused = false;
+let agentStreamFallbackTimer = null;
+let liveAgentStats = {};
+let liveWorkingAgentId = null;
+let liveWorkingResetTimer = null;
+let liveFeedItems = [];
+
+function renderLiveAgentRadar() {
+  const grid = document.getElementById('live-agent-radar-grid');
+  if (!grid || !Array.isArray(allFleetAgents) || allFleetAgents.length === 0) return;
+  grid.innerHTML = allFleetAgents.map(a => {
+    const st = liveAgentStats[a.id] || { count: 0 };
+    const isWorking = liveWorkingAgentId === a.id;
+    const cls = 'agent-radar-pill' + (isWorking ? ' working' : '') + (!a.active ? ' inactive' : '');
+    const shortName = String(a.name || a.id).split(' ')[0];
+    return `
+      <div class="${cls}" title="${escapeAgentHtml(a.name + ' — ' + a.title)}">
+        <span style="display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;">
+          <span>${a.avatar || '🤖'}</span>
+          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700;color:${isWorking ? '#34d399' : '#e2e8f0'};">${escapeAgentHtml(shortName)}</span>
+        </span>
+        <span style="background:${st.count > 0 ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.07)'};color:${st.count > 0 ? '#34d399' : '#94a3b8'};padding:1px 6px;border-radius:10px;font-size:0.68rem;font-weight:800;flex-shrink:0;">${st.count}</span>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderLiveAgentFeed() {
+  const box = document.getElementById('live-agent-feed-box');
+  if (!box) return;
+  if (!liveFeedItems || liveFeedItems.length === 0) {
+    box.innerHTML = '<div style="color:#64748b;font-size:0.75rem;text-align:center;padding:30px 10px;">Waiting for live customer messages or sandbox tests...</div>';
+    return;
+  }
+  box.innerHTML = liveFeedItems.slice(0, 40).map(d => `
+    <div style="background:#0b101d;border:1px solid rgba(16,185,129,0.18);border-left:3px solid #10b981;border-radius:8px;padding:7px 10px;font-size:0.73rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px;">
+        <span style="color:#34d399;font-weight:800;">${d.agentAvatar || '🤖'} ${escapeAgentHtml(d.agentName || d.agentId)}</span>
+        <span style="color:#64748b;font-size:0.67rem;">${new Date(d.timestamp || Date.now()).toLocaleTimeString()}</span>
+      </div>
+      <div style="color:#e2e8f0;font-weight:600;">${escapeAgentHtml(d.summary || '')}</div>
+      <div style="color:#94a3b8;font-size:0.68rem;margin-top:2px;">👤 ${escapeAgentHtml(d.customerPhone || 'Live Chat')} ${d.reasoning ? '· ' + escapeAgentHtml(d.reasoning) : ''}</div>
+    </div>
+  `).join('');
+}
+
+function updateLiveSpotlight(decision) {
+  if (!decision) return;
+  const av = document.getElementById('spotlight-avatar');
+  const nm = document.getElementById('spotlight-name');
+  const dt = document.getElementById('spotlight-detail');
+  const tm = document.getElementById('spotlight-time');
+  const spot = document.getElementById('live-agent-spotlight');
+  if (av) av.textContent = decision.agentAvatar || '🤖';
+  if (nm) nm.textContent = `${decision.agentName || decision.agentId} — ${decision.agentTitle || ''}`;
+  if (dt) dt.textContent = `${decision.summary || ''} | Customer: ${decision.customerPhone || 'Live Chat'}`;
+  if (tm) tm.textContent = new Date(decision.timestamp || Date.now()).toLocaleTimeString();
+  if (spot) {
+    spot.style.borderColor = 'rgba(16,185,129,0.75)';
+    spot.style.boxShadow = '0 0 18px rgba(16,185,129,0.22)';
+  }
+  liveWorkingAgentId = decision.agentId;
+  clearTimeout(liveWorkingResetTimer);
+  liveWorkingResetTimer = setTimeout(() => {
+    liveWorkingAgentId = null;
+    if (spot) {
+      spot.style.borderColor = 'rgba(255,255,255,0.08)';
+      spot.style.boxShadow = 'none';
+    }
+    renderLiveAgentRadar();
+  }, 8000);
+}
+
+function applyAgentTelemetryPayload(payload, isSingleEvent = false) {
+  if (!payload || agentStreamPaused) return;
+  if (payload.agentStats) liveAgentStats = payload.agentStats;
+  const totalPill = document.getElementById('live-total-tasks-pill');
+  if (totalPill && typeof payload.totalDecisions === 'number') {
+    totalPill.textContent = payload.totalDecisions + ' Live Tasks';
+  }
+  if (isSingleEvent && payload.decision) {
+    liveFeedItems.unshift(payload.decision);
+    if (liveFeedItems.length > 50) liveFeedItems.pop();
+    updateLiveSpotlight(payload.decision);
+    renderLiveAgentFeed();
+    renderLiveAgentRadar();
+    fetchAgentDecisions();
+  } else if (Array.isArray(payload.decisions)) {
+    liveFeedItems = payload.decisions.slice(0, 50);
+    if (payload.lastActiveDecision) updateLiveSpotlight(payload.lastActiveDecision);
+    renderLiveAgentFeed();
+    renderLiveAgentRadar();
+  }
+}
+
+function setAgentStreamStatus(text, color, bg) {
+  const pill = document.getElementById('live-stream-status-pill');
+  if (!pill) return;
+  pill.textContent = text;
+  pill.style.color = color;
+  pill.style.background = bg;
+  pill.style.borderColor = color;
+}
+
+function startAgentLiveStream() {
+  if (agentStreamSource) return;
+  if (typeof EventSource === 'undefined') {
+    startAgentFallbackPolling();
+    return;
+  }
+  const tok = localStorage.getItem('omnisix_admin_token') || sessionStorage.getItem('omnisix_admin_token') || '';
+  const url = '/api/agents/stream' + (tok ? '?adminToken=' + encodeURIComponent(tok) : '');
+  try {
+    agentStreamSource = new EventSource(url);
+    agentStreamSource.addEventListener('snapshot', (e) => {
+      setAgentStreamStatus('● LIVE STREAM', '#34d399', 'rgba(16,185,129,0.16)');
+      try { applyAgentTelemetryPayload(JSON.parse(e.data), false); } catch (_) {}
+    });
+    agentStreamSource.addEventListener('decision', (e) => {
+      setAgentStreamStatus('● LIVE STREAM', '#34d399', 'rgba(16,185,129,0.16)');
+      try { applyAgentTelemetryPayload(JSON.parse(e.data), true); } catch (_) {}
+    });
+    agentStreamSource.onerror = () => {
+      setAgentStreamStatus('● RECONNECTING...', '#fbbf24', 'rgba(245,158,11,0.15)');
+      startAgentFallbackPolling();
+    };
+  } catch (_) {
+    startAgentFallbackPolling();
+  }
+}
+
+function startAgentFallbackPolling() {
+  if (agentStreamFallbackTimer) return;
+  agentStreamFallbackTimer = setInterval(async () => {
+    if (agentStreamPaused || document.hidden) return;
+    try {
+      const res = await fetch('/api/agents/decisions');
+      const data = await res.json();
+      if (data.ok) applyAgentTelemetryPayload(data, false);
+    } catch (_) {}
+  }, 4000);
+}
+
+function toggleAgentStreamPause() {
+  agentStreamPaused = !agentStreamPaused;
+  const btn = document.getElementById('btn-pause-agent-stream');
+  if (btn) btn.textContent = agentStreamPaused ? '▶ Resume' : '⏸ Pause';
+  if (agentStreamPaused) {
+    setAgentStreamStatus('⏸ PAUSED', '#94a3b8', 'rgba(148,163,184,0.15)');
+  } else {
+    setAgentStreamStatus('● LIVE STREAM', '#34d399', 'rgba(16,185,129,0.16)');
+    fetchAgentDecisions();
+  }
+}
+
+function clearAgentLiveFeed() {
+  liveFeedItems = [];
+  renderLiveAgentFeed();
+}
+
 async function fetchAgentDecisions() {
   const container = document.getElementById('agent-decisions-stream');
   if (!container) return;
   try {
     const res = await fetch('/api/agents/decisions');
     const data = await res.json();
-    if (data.ok && data.decisions && data.decisions.length > 0) {
-      container.innerHTML = data.decisions.map(d => `
-        <div style="background:#07080c;border:1px solid rgba(255,255,255,0.05);border-radius:8px;padding:8px 12px;font-size:0.78rem;">
-          <div style="display:flex;justify-content:space-between;color:var(--text-muted);font-size:0.72rem;margin-bottom:3px;">
-            <span style="color:#10b981;font-weight:700;">${d.agentName}</span>
-            <span>${new Date(d.timestamp).toLocaleTimeString()}</span>
+    if (data.ok) {
+      if (data.agentStats) {
+        liveAgentStats = data.agentStats;
+        renderLiveAgentRadar();
+      }
+      const totalPill = document.getElementById('live-total-tasks-pill');
+      if (totalPill && typeof data.totalDecisions === 'number') {
+        totalPill.textContent = data.totalDecisions + ' Live Tasks';
+      }
+      if (data.decisions && data.decisions.length > 0) {
+        if (liveFeedItems.length === 0) {
+          liveFeedItems = data.decisions.slice(0, 50);
+          renderLiveAgentFeed();
+        }
+        container.innerHTML = data.decisions.map(d => `
+          <div style="background:#07080c;border:1px solid rgba(255,255,255,0.05);border-radius:8px;padding:8px 12px;font-size:0.78rem;">
+            <div style="display:flex;justify-content:space-between;color:var(--text-muted);font-size:0.72rem;margin-bottom:3px;">
+              <span style="color:#10b981;font-weight:700;">${d.agentAvatar || '🤖'} ${escapeAgentHtml(d.agentName)}</span>
+              <span>${new Date(d.timestamp).toLocaleTimeString()}</span>
+            </div>
+            <div style="color:#f8fafc;font-weight:600;">${escapeAgentHtml(d.summary)}</div>
+            ${d.reasoning ? `<div style="color:var(--text-muted);font-size:0.72rem;margin-top:2px;font-style:italic;">${escapeAgentHtml(d.reasoning)}</div>` : ''}
           </div>
-          <div style="color:#f8fafc;font-weight:600;">${d.summary}</div>
-          ${d.reasoning ? `<div style="color:var(--text-muted);font-size:0.72rem;margin-top:2px;font-style:italic;">${d.reasoning}</div>` : ''}
-        </div>
-      `).join('');
-    } else {
-      container.innerHTML = '<div style="color:var(--text-muted);font-size:0.8rem;text-align:center;padding:15px;">No decisions logged yet. Execute incoming chats to see stream.</div>';
+        `).join('');
+      } else {
+        container.innerHTML = '<div style="color:var(--text-muted);font-size:0.8rem;text-align:center;padding:15px;">No decisions logged yet. Execute incoming chats to see stream.</div>';
+      }
     }
   } catch(e){}
 }
