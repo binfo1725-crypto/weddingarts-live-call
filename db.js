@@ -52,13 +52,7 @@ if (!fs.existsSync(DATA_DIR)) {
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 }
 
-let BUILTIN_DATASET = '';
-try {
-  const dsPath = path.join(__dirname, 'dataset.txt');
-  if (fs.existsSync(dsPath)) {
-    BUILTIN_DATASET = fs.readFileSync(dsPath, 'utf8');
-  }
-} catch (_) {}
+// Default built-in dataset removed — each business manages its own live dataset in real time.
 
 // ─── Business Presets ─────────────────────────────────────────────────────────
 const DEFAULT_BUSINESSES = [
@@ -73,7 +67,7 @@ const DEFAULT_BUSINESSES = [
     deliveryPolicy: 'Instant Digital Delivery of License Keys and Cloud Activation.',
     currency: 'Rs.',
     welcomeMessage: 'ආයුබෝවන්! OmniSix AI වෙත සාදරයෙන් පිළිගන්නවා. මම ඔබට අද කොහොමද උදව් කරන්න පුළුවන්?',
-    dataset: BUILTIN_DATASET || `Store: OmniSix AI Software Solutions`,
+    dataset: '',
     isActive: true
   }
 ];
@@ -233,13 +227,7 @@ class Database {
           if (parsed.whatsapp) this.data.whatsapp = { ...this.data.whatsapp, ...parsed.whatsapp };
           if (parsed.analytics) this.data.analytics = { ...this.data.analytics, ...parsed.analytics };
 
-          // Automatically sync master dataset from dataset.txt
-          if (BUILTIN_DATASET && this.data.businesses.length > 0) {
-            const primary = this.data.businesses.find(b => b.id === 'weddingarts') || this.data.businesses[0];
-            if (primary) {
-              primary.dataset = BUILTIN_DATASET;
-            }
-          }
+          // Preserve each business's saved dataset (do not overwrite with any static file)
         }
       } else {
         this.save();
@@ -872,13 +860,15 @@ class Database {
 
   saveBusiness(biz) {
     const idx = this.data.businesses.findIndex(b => b.id === biz.id);
+    let saved = biz;
     if (idx >= 0) {
       this.data.businesses[idx] = { ...this.data.businesses[idx], ...biz };
+      saved = this.data.businesses[idx];
     } else {
       this.data.businesses.push(biz);
     }
     this.save();
-    return biz;
+    return saved;
   }
 
   createBusiness(biz) {
@@ -898,7 +888,7 @@ class Database {
       logoUrl: (biz.logoUrl || '').trim(),
       ...(biz.subscriptionPlan ? { subscriptionPlan: biz.subscriptionPlan } : {}),
       welcomeMessage: (biz.welcomeMessage || `ආයුබෝවන්! ${biz.name || 'Store'} වෙත සාදරයෙන් පිළිගන්නවා. මම ඔබට අද කොහොමද උදව් කරන්න පුළුවන්?`).trim(),
-      dataset: biz.dataset || `Store: ${biz.name}\nContact: ${biz.phone}\nBank: ${biz.bankDetails}`,
+      dataset: typeof biz.dataset === 'string' ? biz.dataset : '',
       isActive: false
     };
     this.data.businesses.push(newBiz);

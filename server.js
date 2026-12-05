@@ -178,20 +178,20 @@ function getOrderedKeys(sessionKey) {
   return [...base.slice(start), ...base.slice(0, start)];
 }
 
-// ─── Load Built-in Unified Dataset ───────────────────────────────────────────
-let BUILTIN_DATASET = '';
-try {
-  const dsPath = path.join(__dirname, 'dataset.txt');
-  if (fs.existsSync(dsPath)) {
-    BUILTIN_DATASET = fs.readFileSync(dsPath, 'utf8');
-    console.log(`[dataset] Loaded built-in dataset (${BUILTIN_DATASET.length} chars)`);
-  }
-} catch (e) {
-  console.warn('[dataset] Failed to load dataset.txt:', e.message);
-}
-
 // ─── Session Store ───────────────────────────────────────────────────────────
 const sessions = new Map();
+
+function syncBusinessDatasetToSessions(businessId, dataset) {
+  const liveText = typeof dataset === 'string' ? dataset : '';
+  const activeId = db.getActiveBusiness()?.id;
+  for (const s of sessions.values()) {
+    if (!s) continue;
+    const sessBizId = s.businessId || activeId;
+    if (!businessId || sessBizId === businessId) {
+      s.dataset = liveText;
+    }
+  }
+}
 
 const sessionCleanupTimer = setInterval(() => {
   const now = Date.now();
@@ -483,7 +483,7 @@ app.get('/health', (req, res) => {
     database: db.isMongoConnected ? 'MongoDB Atlas (Connected)' : (db.mongoError ? `Local JSON (Atlas Error: ${db.mongoError})` : 'MongoDB Atlas (Connecting...)'),
     activeBusiness: activeBiz.name,
     sessions: sessions.size,
-    datasetChars: (activeBiz.dataset || BUILTIN_DATASET).length,
+    datasetChars: (activeBiz.dataset || '').length,
     time: new Date().toISOString()
   });
 });
@@ -1250,6 +1250,9 @@ app.post('/api/business/save', requireSessionAuth, (req, res) => {
   const bId = req.body.id || resolveReqBusinessId(req);
   const updatedData = { ...req.body, id: bId };
   const business = db.saveBusiness(updatedData);
+  if (updatedData.dataset !== undefined) {
+    syncBusinessDatasetToSessions(business.id, business.dataset);
+  }
   res.json({ ok: true, business });
 });
 
@@ -1281,6 +1284,9 @@ app.post('/api/business/update', requireAdminAuth, (req, res) => {
       db.updateBusinessPlan(id, subscriptionPlan);
     }
     const updated = db.saveBusiness(existing);
+    if (dataset !== undefined) {
+      syncBusinessDatasetToSessions(updated.id, updated.dataset);
+    }
     res.json({
       ok: true,
       business: updated,
@@ -3029,10 +3035,11 @@ app.post('/api/whatsapp/incoming', requireSessionAuth, async (req, res) => {
   }
 
   const tempSess = {
+    businessId: activeBiz.id,
     storeName: activeBiz.name,
     customerName: name,
     customerPhone: id,
-    dataset: activeBiz.dataset || BUILTIN_DATASET,
+    dataset: activeBiz.dataset || '',
     voice: VOICE_NAME,
     apiKey: DEFAULT_GEMINI_API_KEY,
     isWhatsApp: true,
@@ -4282,7 +4289,7 @@ app.post('/api/dataset/upload', requireSessionAuth, datasetUploadLimiter, async 
     }
 
     db.saveBusiness(activeBiz);
-    BUILTIN_DATASET = activeBiz.dataset;
+    syncBusinessDatasetToSessions(activeBiz.id, activeBiz.dataset);
 
     console.log(`[dataset-upload] ✅ Successfully saved dataset for ${activeBiz.name}. Length: ${extractedText.length} chars (Total: ${activeBiz.dataset.length})`);
 
@@ -4327,12 +4334,13 @@ app.post('/api/session', sessionApiLimiter, (req, res) => {
 
   const id = String(sessionId).slice(0, 100);
   sessions.set(id, {
+    businessId: activeBiz.id,
     browserWs: null,
     customerName: customerName ? String(customerName).slice(0, 100) : 'Customer',
     customerPhone: customerPhone ? String(customerPhone).slice(0, 30) : '',
     storeName: storeName ? String(storeName).slice(0, 100) : activeBiz.name,
     apiKey: geminiApiKey || DEFAULT_GEMINI_API_KEY,
-    dataset: (dataset && dataset.trim().length > 50) ? dataset.slice(0, 50000) : (activeBiz.dataset || BUILTIN_DATASET),
+    dataset: (typeof dataset === 'string' && dataset.trim().length > 0) ? dataset.slice(0, 50000) : (activeBiz.dataset || ''),
     history: [],
     createdAt: Date.now(),
   });
@@ -4370,7 +4378,7 @@ app.post('/api/chat', chatApiLimiter, async (req, res) => {
       isVoiceCall: false,
       isWhatsApp: true,
       history: [],
-      dataset: targetBiz.dataset || BUILTIN_DATASET,
+      dataset: targetBiz.dataset || '',
       createdAt: Date.now()
     };
     sessions.set(sid, sess);
@@ -4506,13 +4514,14 @@ wss.on('connection', (browserWs, req) => {
   let sess = sessions.get(sessionId);
   if (!sess) {
     sess = {
+      businessId: activeBiz.id,
       browserWs: null,
       customerName: customerName,
       customerPhone: '',
       storeName: storeName,
       voice: voice,
       apiKey: DEFAULT_GEMINI_API_KEY,
-      dataset: activeBiz.dataset || BUILTIN_DATASET,
+      dataset: activeBiz.dataset || '',
       history: [],
       createdAt: Date.now()
     };
@@ -4722,7 +4731,11 @@ async function getGeminiReply(userMessage, sess, userLang) {
     return fastReply;
   }
 
-  const datasetContext = (sess.dataset && sess.dataset.length > 50) ? sess.dataset : (activeBiz.dataset || BUILTIN_DATASET);
+  // Always read the latest live business dataset in real time (never stale cached session dataset or static fallback)
+  const datasetContext = (activeBiz && typeof activeBiz.dataset === 'string')
+    ? activeBiz.dataset
+    : (typeof sess.dataset === 'string' ? sess.dataset : '');
+  if (sess) sess.dataset = datasetContext;
   const systemInstruction = buildSystemPrompt(sess, datasetContext, userLang, userMessage, detectedLang);
 
   if (!Array.isArray(sess.history)) sess.history = [];
@@ -5028,7 +5041,7 @@ function buildSystemPrompt(sess, datasetText, userLang, userMessage, detectedLan
   const storeName = sess.storeName || activeBiz.name || 'WEDDING ARTS';
   const customerName = sess.customerName || 'Customer';
   const deliveryEnabled = isDeliveryEnabled(settings);
-  const rawDataset = (datasetText && datasetText.length > 50) ? datasetText : (activeBiz.dataset || BUILTIN_DATASET);
+  const rawDataset = (typeof datasetText === 'string') ? datasetText : (activeBiz.dataset || '');
   const dataset = deliveryEnabled ? rawDataset : stripDeliveryDetailsFromDataset(rawDataset);
   const deliveryDisabledDirective = deliveryEnabled ? '' : buildDeliveryDisabledPromptBlock(activeBiz, settings);
 
