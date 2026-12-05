@@ -2795,10 +2795,10 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
           'x-goog-api-key': keyToTest
         },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: 'Respond with "OK"' }] }],
-          generationConfig: { maxOutputTokens: 5 }
+          contents: [{ role: 'user', parts: [{ text: 'Say OK' }] }],
+          generationConfig: { maxOutputTokens: 64 }
         }),
-        signal: AbortSignal.timeout(8000)
+        signal: AbortSignal.timeout(10000)
       });
 
       const data = await testRes.json();

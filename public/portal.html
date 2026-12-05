@@ -8576,10 +8576,11 @@ async function verifyAndSaveGeminiKey() {
   }
 
   if (alertEl) {
+    alertEl.classList.remove('hidden');
     alertEl.style.display = 'block';
     alertEl.style.background = 'rgba(37,99,235,0.1)';
-    alertEl.style.color = '#2563eb';
-    alertEl.textContent = '⏳ Contacting Google Gemini 2.5 Flash API...';
+    alertEl.style.color = '#60a5fa';
+    alertEl.textContent = '⏳ Contacting Google Gemini API...';
   }
 
   try {
