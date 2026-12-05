@@ -474,7 +474,7 @@ class WhatsAppAccountSession {
             const batchWindowMs = (db.data && db.data.brainConfig && typeof db.data.brainConfig.waBatchWindowMs === 'number')
               ? db.data.brainConfig.waBatchWindowMs
               : 2500;
-            if (!isImage && !isAudio && batchWindowMs > 0) {
+            if (!isImage && !isVoiceNote && batchWindowMs > 0) {
               if (!this._msgBatchBuffer) this._msgBatchBuffer = new Map();
               const prevEntry = this._msgBatchBuffer.get(senderPhone) || { texts: [], gen: 0 };
               const myGen = prevEntry.gen + 1;
