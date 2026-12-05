@@ -1512,7 +1512,7 @@ app.post('/api/ai/ask-data', requireSessionAuth, async (req, res) => {
     if (!question || !String(question).trim()) {
       return res.status(400).json({ ok: false, error: 'question required' });
     }
-    const bId = resolveReqBusinessId(req);
+    const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
     const biz = db.getBusiness(bId) || db.getActiveBusiness();
     const settings = db.getTenantSettings(biz.id) || db.getSettings();
     const result = await aiAdv.answerBusinessDataQuery(
@@ -1533,7 +1533,7 @@ app.post('/api/ai/ask-data', requireSessionAuth, async (req, res) => {
 
 app.get('/api/ai/insights', requireSessionAuth, (req, res) => {
   try {
-    const bId = resolveReqBusinessId(req);
+    const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
     const orders = db.getOrders(bId);
     const products = db.getProducts(bId);
     const chats = db.getChats(bId);
@@ -2011,7 +2011,7 @@ app.post('/api/webhook/courier', async (req, res) => {
 // ─── 🧾 Invoice Dispatch via WhatsApp ─────────────────────────────────────────
 app.get('/api/orders/invoice/:orderId', requireSessionAuth, (req, res) => {
   const { orderId } = req.params;
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   const order = db.getOrders(bId).find(o => o.id === orderId);
   if (!order) return res.status(404).json({ ok: false, error: 'Order not found' });
   if (!isOwnedByCaller(req, order)) {
@@ -2045,7 +2045,7 @@ app.post('/api/orders/send-invoice', requireSessionAuth, async (req, res) => {
   try {
     const { orderId, customNote } = req.body;
     if (!orderId) return res.status(400).json({ ok: false, error: 'orderId is required' });
-    const bId = resolveReqBusinessId(req);
+    const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
     const biz = db.getBusiness(bId) || db.getActiveBusiness();
 
     const plan = db.SUBSCRIPTION_PLANS[biz.subscriptionPlan] || db.SUBSCRIPTION_PLANS.enterprise;
@@ -2101,7 +2101,7 @@ app.post('/api/orders/send-invoice', requireSessionAuth, async (req, res) => {
 app.get('/api/orders/:orderId/invoice.pdf', requireSessionAuth, async (req, res) => {
   try {
     const { orderId } = req.params;
-    const bId = resolveReqBusinessId(req);
+    const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
     const order = db.getOrders(bId).find(o => o.id === orderId);
     if (!order) return res.status(404).json({ ok: false, error: 'Order not found' });
     if (!isOwnedByCaller(req, order)) {
@@ -2122,7 +2122,7 @@ app.get('/api/orders/:orderId/invoice.pdf', requireSessionAuth, async (req, res)
 
 // ─── 📥 Export Orders & Contacts to CSV (Excel / Courier format) ─────────────
 app.get('/api/export/orders.csv', requireAdminAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
   const orders = db.getOrders(bId);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
 
@@ -2151,7 +2151,7 @@ app.get('/api/export/orders.csv', requireAdminAuth, (req, res) => {
 
 // ─── 📱 vCard (.vcf) Phonebook Export (Feature 20) ──────────────────────────
 app.get('/api/export/contacts.vcf', requireAdminAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
   const chats = db.getChats(bId);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
 
@@ -2239,7 +2239,7 @@ app.delete('/api/notes/:phone/:noteId', requireSessionAuth, (req, res) => {
 
 // ─── 📊 Daily End-of-Day (EOD) Operations Summary (Feature 12) ───────────────
 app.get('/api/eod-report', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
   const allOrders = db.getOrders(bId);
   const todayStr = new Date().toISOString().split('T')[0];
@@ -2293,7 +2293,7 @@ app.post('/api/calculator/shipping', (req, res) => {
 });
 
 app.get('/api/export/courier-waybill.csv', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   const orders = db.getOrders(bId);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
   const provider = (req.query.provider || 'koombiyo').toLowerCase().trim();
@@ -2499,7 +2499,7 @@ app.post(['/api/agents/dispatch-test', '/api/agents/test-route'], requireSession
 
 
 app.get('/api/export/contacts.csv', requireAdminAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
   const chats = db.getChats(bId);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
 
@@ -2541,6 +2541,7 @@ app.post('/api/categories/apply', requireSessionAuth, (req, res) => {
   biz.category = cat.name;
   biz.dataset = cat.starterDataset;
   db.saveBusiness(biz);
+  syncBusinessDatasetToSessions(biz.id, biz.dataset);
 
   // Seed starter products if requested (respecting plan limits)
   if (loadProducts && cat.starterProducts && cat.starterProducts.length > 0) {
@@ -4045,7 +4046,7 @@ app.delete('/api/contacts/:id', requireSessionAuth, (req, res) => {
 });
 
 app.get('/api/contacts/groups', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req);
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
   res.json({ ok: true, groups: db.getContactGroups(bId) });
 });
 

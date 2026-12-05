@@ -9115,6 +9115,53 @@ function applyOptimalHour(hour) {
   const pad = n => String(n).padStart(2, '0');
   input.value = `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:00`;
 }
+
+async function toggleCurrentChatBlacklist() {
+  const phone = window.activeChatPhone || (typeof currentChat !== 'undefined' && currentChat && (currentChat.customerPhone || currentChat.id));
+  if (!phone) {
+    alert('Please select an active chat first.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/blacklist/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, reason: 'Flagged by operator from live chat' })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      alert(data.isBlacklisted ? '🚫 Number added to Fake COD Blacklist!' : '✅ Number removed from Blacklist!');
+    } else {
+      alert('Failed to update blacklist: ' + (data.error || 'Unknown error'));
+    }
+  } catch (e) {
+    alert('Error toggling blacklist: ' + e.message);
+  }
+}
+
+function toggleStaffNotesDrawer() {
+  const drawer = document.getElementById('staff-notes-drawer');
+  if (drawer) {
+    drawer.classList.toggle('hidden');
+  }
+}
+
+function insertCannedSnippet(text) {
+  const input = document.getElementById('chat-reply-input');
+  if (!input) return;
+  const cleanType = String(text || '').replace(/^\//, '').toLowerCase().trim();
+  const bankInfo = (typeof activeBusiness !== 'undefined' && activeBusiness && activeBusiness.bankDetails)
+    ? activeBusiness.bankDetails
+    : 'Please configure your Bank Details in Store Settings.';
+  const snippets = {
+    bank: `🏦 Bank Account Details:\n${bankInfo}\n\n(ගෙවීම සිදුකර Slip පත මෙහි එවන්න 🙏)`,
+    cod: '📦 Cash on Delivery (COD) පහසුකම පවතී. භාණ්ඩය නිවසටම ලැබුණු පසු මුදල් ගෙවිය හැක. 🚚',
+    dispatch: '🚚 ඇණවුම් තහවුරු කළ සැණින් පැය 24ක් තුළ Courier වෙත භාරදෙනු ලැබේ. දින 1-3ක් ඇතුළත ඔබට ලැබේ.',
+    thanks: '🙏 ස්තූතියි! ඔබට තවත් යමක් දැනගැනීමට අවශ්‍යද? ඕනෑම වේලාවක අප හා සම්බන්ධ වන්න.'
+  };
+  input.value = snippets[cleanType] || text;
+  input.focus();
+}
 </script>
 </body>
 </html>
