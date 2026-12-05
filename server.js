@@ -100,6 +100,8 @@ const mediaStore = require('./mediaStore.js');
 const commerce = require('./commerceIntegrations.js');
 const { AgentFleetManager } = require('./agentTeam.js');
 const agentFleet = new AgentFleetManager(db);
+const { ControlRoomEngine } = require('./controlRoom.js');
+const controlRoom = new ControlRoomEngine(db);
 const waEngine = require('./whatsapp.js');
 const { generateInvoicePdf } = require('./invoiceGenerator.js');
 const categoryProfiles = require('./categoryProfiles.js');
@@ -2499,10 +2501,22 @@ app.get('/api/agents/stream', requireSessionAuth, (req, res) => {
   };
 
   // Send immediate live telemetry snapshot
-  sendEvent('snapshot', agentFleet.getLiveTelemetry(30));
+  sendEvent('snapshot', {
+    ...agentFleet.getLiveTelemetry(30),
+    incidents: controlRoom.getActiveIncidents(),
+    energy: controlRoom.getEnergyMetrics(),
+    context: controlRoom.computeContextLifePoints(sessions)
+  });
 
-  const onDecision = (payload) => sendEvent('decision', payload);
+  const onDecision = (payload) => sendEvent('decision', {
+    ...payload,
+    context: controlRoom.computeContextLifePoints(sessions)
+  });
+  const onIncident = (payload) => sendEvent('incident', payload);
+  const onEnergy = (payload) => sendEvent('energy', payload);
   agentFleet.events.on('decision', onDecision);
+  controlRoom.events.on('incident', onIncident);
+  controlRoom.events.on('energy', onEnergy);
 
   const heartbeat = setInterval(() => {
     try { res.write(': keepalive\n\n'); } catch (_) {}
@@ -2511,8 +2525,133 @@ app.get('/api/agents/stream', requireSessionAuth, (req, res) => {
   req.on('close', () => {
     clearInterval(heartbeat);
     agentFleet.events.off('decision', onDecision);
+    controlRoom.events.off('incident', onIncident);
+    controlRoom.events.off('energy', onEnergy);
   });
 });
+
+// ─── 🎛️ Control Room Endpoints (Boot Health, Incidents, Energy, Brains, Compact, Telegram) ─
+app.get('/api/control-room/status', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
+  const biz = (bId && db.getBusiness(bId)) || db.getActiveBusiness();
+  const settings = (biz && db.getTenantSettings(biz.id)) || db.getSettings();
+  const hasGeminiKey = getOrderedKeys((settings && settings.geminiApiKey) || (biz && biz.geminiApiKey)).length > 0;
+  const waAccounts = waEngine && typeof waEngine.getAccounts === 'function' ? waEngine.getAccounts(bId) : [];
+  const waConnectedCount = waAccounts.filter(a => a.connected).length;
+  const fleet = agentFleet.getFleet();
+  const activeAgentsCount = fleet.filter(a => a.active).length;
+  const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
+
+  // Auto-sync live infrastructure incidents
+  if (!hasGeminiKey) {
+    controlRoom.raiseIncident('gemini_key_missing', 'Gemini API Key Missing', 'critical', 'Configure a valid Gemini API key in AI Settings or Render ENV.', 'Intelligence & Supervision');
+  } else {
+    controlRoom.resolveIncident('gemini_key_missing');
+  }
+  if (memMb > 480) {
+    controlRoom.raiseIncident('memory_pressure', 'High Memory Pressure', 'warn', `Server RSS memory at ${memMb} MB`, 'Intelligence & Supervision');
+  } else {
+    controlRoom.resolveIncident('memory_pressure');
+  }
+
+  const tgCfg = controlRoom.getTelegramConfig(true);
+  res.json({
+    ok: true,
+    bootChecks: [
+      { id: 'mongo', label: 'Database', ok: true, detail: db.isMongoConnected ? 'MongoDB Atlas Live' : 'Local JSON Active' },
+      { id: 'gemini', label: 'Primary Brain', ok: hasGeminiKey, detail: hasGeminiKey ? 'Gemini 2.5 Flash Armed' : 'API Key Missing' },
+      { id: 'whatsapp', label: 'WhatsApp Lines', ok: waConnectedCount > 0, detail: `${waConnectedCount}/${waAccounts.length} Connected` },
+      { id: 'agents', label: '20 AI Agents', ok: activeAgentsCount > 0, detail: `${activeAgentsCount}/${fleet.length} Active (${agentFleet.getOperatingMode().toUpperCase()})` },
+      { id: 'telegram', label: 'Telegram Bot', ok: Boolean(tgCfg.status && tgCfg.status.connected), detail: tgCfg.status?.connected ? `@${tgCfg.status.botUsername}` : 'Standby' }
+    ],
+    incidents: controlRoom.getActiveIncidents(),
+    energy: controlRoom.getEnergyMetrics(),
+    brainConfig: controlRoom.getBrainConfig(true),
+    context: controlRoom.computeContextLifePoints(sessions),
+    telegram: tgCfg,
+    memoryMb: memMb,
+    uptimeSeconds: Math.floor(process.uptime())
+  });
+});
+
+app.post('/api/control-room/incidents/:code/resolve', requireAdminAuth, (req, res) => {
+  const resolved = controlRoom.resolveIncident(req.params.code);
+  res.json({ ok: true, resolved, incidents: controlRoom.getActiveIncidents() });
+});
+
+app.post('/api/control-room/incidents/test', requireAdminAuth, (req, res) => {
+  const { code, title, severity, detail, sector } = req.body || {};
+  const inc = controlRoom.raiseIncident(
+    code || 'test_alert',
+    title || 'Simulated Diagnostic Alert',
+    severity || 'warn',
+    detail || 'Triggered from Control Room diagnostic panel.',
+    sector || 'Intelligence & Supervision'
+  );
+  res.json({ ok: true, incident: inc, incidents: controlRoom.getActiveIncidents() });
+});
+
+app.post('/api/control-room/brain', requireAdminAuth, (req, res) => {
+  const updated = controlRoom.saveBrainConfig(req.body || {});
+  res.json({ ok: true, brainConfig: updated });
+});
+
+app.post('/api/control-room/compact', requireSessionAuth, (req, res) => {
+  const compacted = controlRoom.compactAllSessions(sessions);
+  res.json({ ok: true, compactedSessions: compacted, context: controlRoom.computeContextLifePoints(sessions) });
+});
+
+app.get('/api/telegram/status', requireSessionAuth, (req, res) => {
+  res.json({ ok: true, telegram: controlRoom.getTelegramConfig(true) });
+});
+
+app.post('/api/telegram/config', requireAdminAuth, async (req, res) => {
+  try {
+    const bId = req.body.businessId || resolveReqBusinessId(req) || db.getActiveBusiness().id;
+    const cfg = await controlRoom.configureTelegram({
+      botToken: req.body.botToken,
+      enabled: req.body.enabled,
+      businessId: bId
+    });
+    res.json({ ok: true, telegram: cfg });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+// Wire Telegram incoming messages directly into Shared Inbox + 20 AI Agents + Gemini pipeline
+controlRoom.setTelegramMessageHandler(async ({ chatId, senderName, text, businessId }) => {
+  const tgPhone = `tg_${chatId}`;
+  const activeBiz = (businessId && db.getBusiness(businessId)) || db.getActiveBusiness();
+  db.addChatMessage(tgPhone, 'customer', text, senderName, tgPhone, activeBiz.id);
+  const chat = db.getChat(tgPhone);
+  if (chat && chat.aiMuted && Date.now() < (chat.aiMuteUntil || Infinity)) {
+    return null;
+  }
+  const tempSess = {
+    businessId: activeBiz.id,
+    storeName: activeBiz.name,
+    customerName: senderName,
+    customerPhone: tgPhone,
+    dataset: activeBiz.dataset || '',
+    apiKey: DEFAULT_GEMINI_API_KEY,
+    isWhatsApp: true,
+    isTelegram: true,
+    isVoiceCall: false,
+    history: (chat?.messages || []).slice(0, -1).slice(-8).map(m => ({
+      role: m.sender === 'customer' ? 'user' : 'model',
+      parts: [{ text: m.text }]
+    }))
+  };
+  const aiReply = await getGeminiReply(text, tempSess);
+  checkForOrderTag(aiReply, tempSess, tgPhone);
+  db.addChatMessage(tgPhone, 'ai', aiReply, senderName, tgPhone, activeBiz.id);
+  return aiReply;
+});
+
+if (controlRoom.getTelegramConfig(false).enabled && controlRoom.getTelegramConfig(false).botToken) {
+  controlRoom.startTelegramBridge().catch(() => {});
+}
 
 app.post(['/api/agents/dispatch-test', '/api/agents/test-route'], requireSessionAuth, (req, res) => {
   const { text, phone } = req.body;
@@ -4726,6 +4865,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
   const angryCheck = AngryCustomerEscalationEngine.check(userMessage, detectedLang, storeName);
   if (angryCheck.isAngry) {
     console.log(`[ai-engine] 😡 Angry customer escalation triggered: "${angryCheck.trigger}"`);
+    controlRoom.raiseIncident('angry_escalation', 'Angry Customer Escalation', 'high', `Customer ${sess.customerPhone || sess.customerName || 'Chat'} triggered "${angryCheck.trigger}"`, 'Customer Support');
     if (sess.customerPhone) {
       db.setChatEscalation(sess.customerPhone, true, angryCheck.trigger);
     }
@@ -4785,6 +4925,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
     );
     if (activeAgent.isGuarded && activeAgent.safeReply) {
       console.log(`[ai-fleet] 🛡️ Prompt injection blocked by ${activeAgent.id}`);
+      controlRoom.raiseIncident('prompt_injection', 'Prompt Injection Neutralized', 'critical', `Blocked suspicious input from ${sess.customerPhone || 'Chat'}`, 'Intelligence & Supervision');
       return activeAgent.safeReply;
     }
     if (fleetMode === 'supervised' && activeAgent.id === 'agent_deescalator' && sess.customerPhone) {
@@ -4800,6 +4941,8 @@ async function getGeminiReply(userMessage, sess, userLang) {
   const systemInstruction = buildSystemPrompt(sess, datasetContext, userLang, userMessage, detectedLang);
 
   if (!Array.isArray(sess.history)) sess.history = [];
+  // Feature #6: Auto-compact long chat sessions to keep Context Life Points high
+  controlRoom.compactSessionHistory(sess, false);
 
   // Build clean alternating conversation history to prevent Gemini API 400 bad request errors
   const cleanHistory = [];
@@ -4878,6 +5021,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
   for (const model of GEMINI_TEXT_MODELS) {
     for (const key of keysToTry) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const callStart = Date.now();
       try {
         const response = await fetch(url, {
           method: 'POST',
@@ -4906,6 +5050,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
         const data = await response.json();
         if (data.error) {
           lastError = data.error.message;
+          controlRoom.recordAiUsage({ model, latencyMs: Date.now() - callStart, ok: false, provider: 'gemini' });
           if (data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED' || data.error.code === 401) {
             markKeyCooldown(key, 20 * 60 * 1000);
           }
@@ -4914,6 +5059,16 @@ async function getGeminiReply(userMessage, sess, userLang) {
 
         const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (replyText) {
+          controlRoom.recordAiUsage({
+            model,
+            promptChars: systemInstruction.length + sanitizedUserMessage.length,
+            replyChars: replyText.length,
+            latencyMs: Date.now() - callStart,
+            ok: true,
+            provider: 'gemini'
+          });
+          controlRoom.resolveIncident('gemini_error');
+          controlRoom.resolveIncident('gemini_failover');
           sess.history.push({ role: 'user', parts: [{ text: userMessage }] });
           sess.history.push({ role: 'model', parts: [{ text: replyText }] });
           console.log(`[Gemini Text] Success using model: ${model} (language: ${detectedLang})`);
@@ -4921,12 +5076,23 @@ async function getGeminiReply(userMessage, sess, userLang) {
         }
       } catch (err) {
         lastError = err.message;
+        controlRoom.recordAiUsage({ model, latencyMs: Date.now() - callStart, ok: false, provider: 'gemini' });
         // Do not poison key pool on transient network / timeout hiccups
       }
     }
   }
 
+  // Feature #5: Multi-Brain Auto-Fallback (Groq / OpenAI / OpenRouter) if Gemini fails
+  const backupResult = await controlRoom.callBackupBrain(systemInstruction, cleanHistory, sanitizedUserMessage + turnInstruction);
+  if (backupResult && backupResult.text) {
+    controlRoom.raiseIncident('gemini_failover', `Auto-Failover Active (${backupResult.provider.toUpperCase()})`, 'warn', `Primary Gemini failed (${lastError || 'quota'}); serving via ${backupResult.model}`, 'Intelligence & Supervision');
+    sess.history.push({ role: 'user', parts: [{ text: userMessage }] });
+    sess.history.push({ role: 'model', parts: [{ text: backupResult.text }] });
+    return backupResult.text;
+  }
+
   // Smart fallback from dataset if all Gemini models exhaust daily quota
+  controlRoom.raiseIncident('gemini_error', 'Primary Gemini API Unavailable', 'critical', lastError || 'No valid Gemini API keys configured', 'Intelligence & Supervision');
   console.warn('[Gemini Text] All text models hit quota or failed. Last error:', lastError || 'No API keys configured');
   const store = sess.storeName || 'OmniSix AI';
   let fallbackReply = '';

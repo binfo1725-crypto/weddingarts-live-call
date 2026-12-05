@@ -469,6 +469,30 @@ class WhatsAppAccountSession {
               continue;
             }
 
+            // 💬 Feature #4: WhatsApp Message Batching / Debounce Queue
+            // Merges rapid consecutive text messages (e.g. "hi" -> "price kiyada" -> "delivery free da") into 1 smart AI reply.
+            const batchWindowMs = (db.data && db.data.brainConfig && typeof db.data.brainConfig.waBatchWindowMs === 'number')
+              ? db.data.brainConfig.waBatchWindowMs
+              : 2500;
+            if (!isImage && !isAudio && batchWindowMs > 0) {
+              if (!this._msgBatchBuffer) this._msgBatchBuffer = new Map();
+              const prevEntry = this._msgBatchBuffer.get(senderPhone) || { texts: [], gen: 0 };
+              const myGen = prevEntry.gen + 1;
+              prevEntry.texts.push(text.trim());
+              prevEntry.gen = myGen;
+              this._msgBatchBuffer.set(senderPhone, prevEntry);
+              await new Promise(r => setTimeout(r, batchWindowMs));
+              const latest = this._msgBatchBuffer.get(senderPhone);
+              if (!latest || latest.gen !== myGen) {
+                continue; // Newer message arrived within batch window; let the latest handler reply once for all
+              }
+              text = latest.texts.join('\n');
+              this._msgBatchBuffer.delete(senderPhone);
+              if (latest.texts.length > 1) {
+                console.log(`[whatsapp-acc:${this.id}] 📦 Batched ${latest.texts.length} rapid messages from ${senderPhone} into 1 unified AI turn.`);
+              }
+            }
+
             let aiReply = '';
             let isQuickActionHandled = false;
             const cleanText = text.trim();

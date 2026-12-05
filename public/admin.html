@@ -4052,6 +4052,115 @@ table tr:hover td {
         </div>
       </div>
 
+      <!-- 🎛️ SUPERCOMPUTER CONTROL ROOM (Features #1-#8: Boot Health, 2D Sector Map, Red Incident Towers, Energy/Tokens, Multi-Brain, Batching, Life Points, Telegram) -->
+      <div id="control-room-suite" style="background:linear-gradient(180deg, rgba(10,14,26,0.95) 0%, rgba(7,9,16,0.98) 100%);border:1px solid rgba(56,189,248,0.22);border-radius:18px;padding:20px;margin-bottom:24px;box-shadow:0 10px 34px rgba(0,0,0,0.5);">
+        <!-- Feature #7: Live Boot Diagnostics Bar & Low-Power Standby Indicator -->
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.07);">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span style="font-size:1.15rem;">🎛️</span>
+            <h3 style="margin:0;font-size:1rem;font-weight:800;color:#f8fafc;">OmniSix Control Room</h3>
+            <span id="cr-standby-badge" style="background:rgba(16,185,129,0.14);color:#34d399;border:1px solid rgba(16,185,129,0.35);padding:2px 9px;border-radius:20px;font-size:0.68rem;font-weight:700;">● ACTIVE MODE</span>
+          </div>
+          <div id="cr-boot-checks-bar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span style="font-size:0.72rem;color:#94a3b8;">Running system boot diagnostics...</span>
+          </div>
+        </div>
+
+        <!-- Row 1: Feature #1 (Live 2D Agent Sector Map) + Feature #2 (Red Incident Tower Monitor) -->
+        <div style="display:grid;grid-template-columns:1.45fr 1fr;gap:16px;margin-bottom:16px;">
+          <!-- 2D Sector Map Canvas -->
+          <div style="background:#050811;border:1px solid rgba(56,189,248,0.2);border-radius:14px;padding:12px;position:relative;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <div style="font-size:0.75rem;font-weight:800;color:#38bdf8;text-transform:uppercase;letter-spacing:0.04em;">🗺️ Live 2D Agent Sector Map (5 Sectors · 20 Nodes)</div>
+              <span style="font-size:0.68rem;color:#94a3b8;">Emerald Beam = Active Agent · Red Tower = Incident</span>
+            </div>
+            <canvas id="agent-sector-map-canvas" width="640" height="270" style="width:100%;height:260px;display:block;border-radius:10px;background:radial-gradient(circle at center, #0a1622 0%, #04070e 100%);"></canvas>
+          </div>
+
+          <!-- Red Incident Tower Monitor -->
+          <div style="background:#070a12;border:1px solid rgba(244,63,94,0.24);border-radius:14px;padding:14px;display:flex;flex-direction:column;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <div style="font-size:0.78rem;font-weight:800;color:#fb7185;text-transform:uppercase;letter-spacing:0.04em;">🚨 Live Incident Monitor</div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <span id="cr-incident-count-badge" style="background:rgba(16,185,129,0.16);color:#34d399;padding:2px 8px;border-radius:12px;font-size:0.68rem;font-weight:800;">0 Active</span>
+                <button type="button" onclick="triggerTestIncident()" class="btn-secondary" style="padding:3px 8px;font-size:0.68rem;border-radius:6px;">Test Alert</button>
+              </div>
+            </div>
+            <div id="cr-incidents-list" style="flex:1;overflow-y:auto;max-height:225px;display:flex;flex-direction:column;gap:8px;">
+              <div style="color:#34d399;font-size:0.78rem;text-align:center;padding:32px 10px;background:rgba(16,185,129,0.06);border:1px dashed rgba(16,185,129,0.25);border-radius:10px;">✅ All Systems Nominal — 0 Active Incident Towers</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 2: Feature #3 (Energy/Token Meter) + Feature #6 (Context Life Points) + Feature #4/#5 (Multi-Brain & Batching) + Feature #8 (Telegram Bot) -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:14px;">
+          <!-- Energy, Quota & Token Cost -->
+          <div style="background:#070a12;border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:0.76rem;font-weight:800;color:#fbbf24;text-transform:uppercase;">⚡ Energy &amp; Token Cost</span>
+              <span id="cr-energy-pct" style="font-size:0.78rem;font-weight:800;color:#34d399;">100%</span>
+            </div>
+            <div style="height:8px;background:#111827;border-radius:99px;overflow:hidden;margin-bottom:10px;">
+              <div id="cr-energy-bar" style="height:100%;width:100%;background:linear-gradient(90deg,#10b981,#38bdf8);transition:width 0.4s;"></div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:0.74rem;margin-bottom:10px;">
+              <div style="background:#0b101d;padding:7px 9px;border-radius:8px;"><div style="color:#94a3b8;font-size:0.66rem;">Calls Today</div><div id="cr-energy-calls" style="color:#f8fafc;font-weight:800;">0</div></div>
+              <div style="background:#0b101d;padding:7px 9px;border-radius:8px;"><div style="color:#94a3b8;font-size:0.66rem;">Est. Cost (USD)</div><div id="cr-energy-cost" style="color:#34d399;font-weight:800;">$0.0000</div></div>
+            </div>
+            <div id="cr-energy-models" style="font-size:0.7rem;color:#94a3b8;font-family:'JetBrains Mono',monospace;">No model calls recorded yet today.</div>
+          </div>
+
+          <!-- Feature #6: Context Window Life Points & Auto-Compact -->
+          <div style="background:#070a12;border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <span style="font-size:0.76rem;font-weight:800;color:#34d399;text-transform:uppercase;">🔋 Context Life Points</span>
+                <span id="cr-context-lp" style="font-size:0.78rem;font-weight:800;color:#34d399;">100% LP</span>
+              </div>
+              <div style="height:8px;background:#111827;border-radius:99px;overflow:hidden;margin-bottom:10px;">
+                <div id="cr-context-bar" style="height:100%;width:100%;background:linear-gradient(90deg,#10b981,#a855f7);transition:width 0.4s;"></div>
+              </div>
+              <div id="cr-context-meta" style="font-size:0.73rem;color:#cbd5e1;line-height:1.5;margin-bottom:10px;">Active Sessions: 0 · Auto-Compactions: 0</div>
+            </div>
+            <button type="button" onclick="compactAllSessionsNow()" class="btn-secondary" style="width:100%;padding:7px 10px;font-size:0.74rem;font-weight:700;border-radius:8px;">🗜️ Compact Active Sessions Now</button>
+          </div>
+
+          <!-- Features #4 & #5: Multi-Brain Auto-Fallback & WhatsApp Message Batching -->
+          <div style="background:#070a12;border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:14px;">
+            <div style="font-size:0.76rem;font-weight:800;color:#a855f7;text-transform:uppercase;margin-bottom:8px;">🧠 Backup Brains &amp; WA Batching</div>
+            <div style="display:flex;flex-direction:column;gap:7px;font-size:0.73rem;">
+              <label style="display:flex;align-items:center;justify-content:space-between;color:#cbd5e1;">
+                <span>Auto-Fallback on Gemini Error</span>
+                <input type="checkbox" id="cr-auto-fallback" checked>
+              </label>
+              <label style="display:flex;align-items:center;justify-content:space-between;color:#cbd5e1;">
+                <span>WA Batch Debounce (ms)</span>
+                <input type="number" id="cr-wa-batch-ms" value="2500" min="0" max="8000" step="500" style="width:82px;background:#0b101d;border:1px solid rgba(255,255,255,0.14);color:#fff;padding:3px 6px;border-radius:6px;font-size:0.72rem;">
+              </label>
+              <input type="password" id="cr-groq-key" placeholder="Groq Backup API Key (gsk_...)" style="background:#0b101d;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:5px 8px;border-radius:6px;font-size:0.72rem;">
+              <input type="password" id="cr-openai-key" placeholder="OpenAI Backup API Key (sk-...)" style="background:#0b101d;border:1px solid rgba(255,255,255,0.12);color:#fff;padding:5px 8px;border-radius:6px;font-size:0.72rem;">
+              <button type="button" onclick="saveControlRoomBrainConfig()" class="btn-primary" style="padding:6px 10px;font-size:0.74rem;font-weight:700;border-radius:8px;margin-top:2px;">💾 Save Brain &amp; Batching</button>
+            </div>
+          </div>
+
+          <!-- Feature #8: Telegram Bot Channel Integration -->
+          <div style="background:#070a12;border:1px solid rgba(56,189,248,0.2);border-radius:14px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <span style="font-size:0.76rem;font-weight:800;color:#38bdf8;text-transform:uppercase;">✈️ Telegram Bot Channel</span>
+                <span id="cr-tg-status-pill" style="background:rgba(148,163,184,0.15);color:#94a3b8;padding:2px 8px;border-radius:12px;font-size:0.66rem;font-weight:800;">STANDBY</span>
+              </div>
+              <div id="cr-tg-meta" style="font-size:0.72rem;color:#94a3b8;margin-bottom:8px;">Connect a @BotFather token to route Telegram chats through your 20 AI Agents &amp; Shared Inbox.</div>
+              <input type="password" id="cr-tg-token" placeholder="123456789:AAH... (BotFather Token)" style="width:100%;background:#0b101d;border:1px solid rgba(255,255,255,0.14);color:#fff;padding:6px 8px;border-radius:6px;font-size:0.72rem;margin-bottom:8px;box-sizing:border-box;">
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" onclick="saveTelegramBotConfig(true)" class="btn-primary" style="flex:1;padding:6px 8px;font-size:0.73rem;font-weight:700;border-radius:8px;">🔌 Connect Bot</button>
+              <button type="button" onclick="saveTelegramBotConfig(false)" class="btn-secondary" style="padding:6px 8px;font-size:0.73rem;font-weight:700;border-radius:8px;">Stop</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Department Filter Pills Bar -->
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
         <div style="font-size:0.86rem;font-weight:700;color:#f8fafc;display:flex;align-items:center;gap:8px;">
@@ -6837,6 +6946,8 @@ async function loadAgentFleet() {
       renderLiveAgentRadar();
       fetchAgentDecisions();
       startAgentLiveStream();
+      loadControlRoomStatus();
+      startSectorMapLoop();
     }
   } catch (err) {
     console.error('Error loading agent fleet:', err);
@@ -7142,11 +7253,33 @@ function startAgentLiveStream() {
     agentStreamSource = new EventSource(url);
     agentStreamSource.addEventListener('snapshot', (e) => {
       setAgentStreamStatus('● LIVE STREAM', '#34d399', 'rgba(16,185,129,0.16)');
-      try { applyAgentTelemetryPayload(JSON.parse(e.data), false); } catch (_) {}
+      try {
+        const snap = JSON.parse(e.data);
+        applyAgentTelemetryPayload(snap, false);
+        if (snap.incidents) renderControlRoomIncidents(snap.incidents);
+        if (snap.energy) renderControlRoomEnergy(snap.energy);
+        if (snap.context) renderControlRoomContext(snap.context);
+      } catch (_) {}
     });
     agentStreamSource.addEventListener('decision', (e) => {
       setAgentStreamStatus('● LIVE STREAM', '#34d399', 'rgba(16,185,129,0.16)');
-      try { applyAgentTelemetryPayload(JSON.parse(e.data), true); } catch (_) {}
+      wakeFromStandby();
+      try {
+        const ev = JSON.parse(e.data);
+        applyAgentTelemetryPayload(ev, true);
+        if (ev.decision) triggerSectorMapBeam(ev.decision.agentId, ev.decision.dept);
+        if (ev.context) renderControlRoomContext(ev.context);
+      } catch (_) {}
+    });
+    agentStreamSource.addEventListener('incident', (e) => {
+      wakeFromStandby();
+      try {
+        const ev = JSON.parse(e.data);
+        if (ev.activeIncidents) renderControlRoomIncidents(ev.activeIncidents);
+      } catch (_) {}
+    });
+    agentStreamSource.addEventListener('energy', (e) => {
+      try { renderControlRoomEnergy(JSON.parse(e.data)); } catch (_) {}
     });
     agentStreamSource.onerror = () => {
       setAgentStreamStatus('● RECONNECTING...', '#fbbf24', 'rgba(245,158,11,0.15)');
@@ -7184,6 +7317,306 @@ function toggleAgentStreamPause() {
 function clearAgentLiveFeed() {
   liveFeedItems = [];
   renderLiveAgentFeed();
+}
+
+// ─── 🎛️ Control Room Suite Client Engine (Features #1-#8) ────────────────────
+let crActiveIncidents = [];
+let crMapBeams = [];
+let crMapAnimStarted = false;
+let crStandbyMode = false;
+let crIdleTimer = null;
+
+function wakeFromStandby() {
+  crStandbyMode = false;
+  const badge = document.getElementById('cr-standby-badge');
+  if (badge) {
+    badge.textContent = '● ACTIVE MODE';
+    badge.style.color = '#34d399';
+    badge.style.background = 'rgba(16,185,129,0.14)';
+    badge.style.borderColor = 'rgba(16,185,129,0.35)';
+  }
+  clearTimeout(crIdleTimer);
+  crIdleTimer = setTimeout(() => {
+    crStandbyMode = true;
+    const b = document.getElementById('cr-standby-badge');
+    if (b) {
+      b.textContent = '🌙 STANDBY (LOW CPU)';
+      b.style.color = '#fbbf24';
+      b.style.background = 'rgba(245,158,11,0.14)';
+      b.style.borderColor = 'rgba(245,158,11,0.35)';
+    }
+  }, 180000); // 3 min idle standby
+}
+['mousemove', 'keydown', 'click'].forEach(ev => window.addEventListener(ev, wakeFromStandby, { passive: true }));
+
+function triggerSectorMapBeam(agentId, dept) {
+  crMapBeams.push({ agentId, dept, createdAt: performance.now(), duration: 2200 });
+  if (crMapBeams.length > 15) crMapBeams.shift();
+}
+
+function startSectorMapLoop() {
+  if (crMapAnimStarted) return;
+  crMapAnimStarted = true;
+  const canvas = document.getElementById('agent-sector-map-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const sectors = [
+    { name: 'Sales & Revenue', short: 'SALES', angle: -Math.PI / 2, color: '#10b981' },
+    { name: 'Customer Support', short: 'SUPPORT', angle: -Math.PI / 2 + (Math.PI * 2) / 5, color: '#38bdf8' },
+    { name: 'Logistics & Finance', short: 'LOGISTICS', angle: -Math.PI / 2 + (Math.PI * 4) / 5, color: '#fbbf24' },
+    { name: 'Marketing & Growth', short: 'MARKETING', angle: -Math.PI / 2 + (Math.PI * 6) / 5, color: '#f472b6' },
+    { name: 'Intelligence & Supervision', short: 'INTEL', angle: -Math.PI / 2 + (Math.PI * 8) / 5, color: '#a855f7' }
+  ];
+
+  function draw(now) {
+    requestAnimationFrame(draw);
+    if (document.hidden || crStandbyMode) return;
+    const w = canvas.width, h = canvas.height;
+    const cx = w / 2, cy = h / 2;
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle radar rings
+    ctx.strokeStyle = 'rgba(56,189,248,0.09)';
+    ctx.lineWidth = 1;
+    [45, 95, 130].forEach(r => {
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    });
+
+    const nodePos = {};
+    sectors.forEach((sec) => {
+      const sx = cx + Math.cos(sec.angle) * 102;
+      const sy = cy + Math.sin(sec.angle) * 92;
+
+      // Connector line from core
+      ctx.strokeStyle = 'rgba(148,163,184,0.18)';
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(sx, sy); ctx.stroke();
+
+      // Check if an active incident tower exists in this sector
+      const hasIncident = crActiveIncidents.some(inc => inc.sector === sec.name);
+      if (hasIncident) {
+        const pulse = 0.5 + 0.5 * Math.sin(now / 180);
+        ctx.fillStyle = `rgba(244,63,94,${0.18 + pulse * 0.25})`;
+        ctx.beginPath(); ctx.arc(sx, sy, 26 + pulse * 6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(sx, sy, 22, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      // Sector hub
+      ctx.fillStyle = hasIncident ? '#f43f5e' : sec.color;
+      ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = hasIncident ? '#fda4af' : '#cbd5e1';
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(hasIncident ? '⚠ ' + sec.short : sec.short, sx, sy + 20);
+
+      // Orbiting agent nodes for this sector
+      const secAgents = (allFleetAgents || []).filter(a => a.dept === sec.name);
+      secAgents.forEach((ag, idx) => {
+        const spread = (idx - (secAgents.length - 1) / 2) * 0.42;
+        const aAng = sec.angle + spread;
+        const ax = sx + Math.cos(aAng) * 34;
+        const ay = sy + Math.sin(aAng) * 28;
+        nodePos[ag.id] = { x: ax, y: ay, sx, sy, color: sec.color };
+
+        const isWorking = liveWorkingAgentId === ag.id;
+        ctx.fillStyle = !ag.active ? '#334155' : (isWorking ? '#34d399' : sec.color);
+        ctx.beginPath(); ctx.arc(ax, ay, isWorking ? 6.5 : 4, 0, Math.PI * 2); ctx.fill();
+        if (isWorking) {
+          ctx.strokeStyle = 'rgba(52,211,153,0.8)';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(ax, ay, 11 + Math.sin(now / 120) * 3, 0, Math.PI * 2); ctx.stroke();
+        }
+      });
+    });
+
+    // Animated beams from Core -> Working Agent
+    crMapBeams = crMapBeams.filter(b => now - b.createdAt < b.duration);
+    crMapBeams.forEach(b => {
+      const pos = nodePos[b.agentId];
+      if (!pos) return;
+      const t = (now - b.createdAt) / b.duration;
+      const bx = cx + (pos.x - cx) * Math.min(1, t * 2);
+      const by = cy + (pos.y - cy) * Math.min(1, t * 2);
+      ctx.strokeStyle = `rgba(52,211,153,${1 - t})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(pos.x, pos.y); ctx.stroke();
+      ctx.fillStyle = '#ecfdf5';
+      ctx.beginPath(); ctx.arc(bx, by, 4, 0, Math.PI * 2); ctx.fill();
+    });
+
+    // Center OmniSix Prime Core
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(cx, cy, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#34d399';
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('CORE', cx, cy + 3);
+  }
+  requestAnimationFrame(draw);
+}
+
+function renderControlRoomIncidents(incidents) {
+  crActiveIncidents = Array.isArray(incidents) ? incidents : [];
+  const badge = document.getElementById('cr-incident-count-badge');
+  const list = document.getElementById('cr-incidents-list');
+  if (badge) {
+    badge.textContent = crActiveIncidents.length + ' Active';
+    badge.style.color = crActiveIncidents.length > 0 ? '#fda4af' : '#34d399';
+    badge.style.background = crActiveIncidents.length > 0 ? 'rgba(244,63,94,0.22)' : 'rgba(16,185,129,0.16)';
+  }
+  if (!list) return;
+  if (crActiveIncidents.length === 0) {
+    list.innerHTML = '<div style="color:#34d399;font-size:0.78rem;text-align:center;padding:32px 10px;background:rgba(16,185,129,0.06);border:1px dashed rgba(16,185,129,0.25);border-radius:10px;">✅ All Systems Nominal — 0 Active Incident Towers</div>';
+    return;
+  }
+  list.innerHTML = crActiveIncidents.map(inc => `
+    <div style="background:rgba(244,63,94,0.1);border:1px solid rgba(244,63,94,0.38);border-radius:10px;padding:9px 11px;font-size:0.74rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px;">
+        <span style="color:#fda4af;font-weight:800;">🗼 ${escapeAgentHtml(inc.title)} (x${inc.count || 1})</span>
+        <button type="button" onclick="resolveControlRoomIncident('${escapeAgentHtml(inc.code)}')" style="background:rgba(16,185,129,0.2);border:1px solid rgba(16,185,129,0.4);color:#34d399;padding:2px 7px;border-radius:6px;font-size:0.66rem;font-weight:700;cursor:pointer;">Resolve</button>
+      </div>
+      <div style="color:#cbd5e1;font-size:0.7rem;">${escapeAgentHtml(inc.detail || '')}</div>
+    </div>
+  `).join('');
+}
+
+function renderControlRoomEnergy(energy) {
+  if (!energy) return;
+  const pct = typeof energy.remainingPct === 'number' ? energy.remainingPct : 100;
+  const pctEl = document.getElementById('cr-energy-pct');
+  const barEl = document.getElementById('cr-energy-bar');
+  const callsEl = document.getElementById('cr-energy-calls');
+  const costEl = document.getElementById('cr-energy-cost');
+  const modelsEl = document.getElementById('cr-energy-models');
+  if (pctEl) pctEl.textContent = pct + '% Quota';
+  if (barEl) {
+    barEl.style.width = pct + '%';
+    barEl.style.background = pct <= 20 ? '#f43f5e' : 'linear-gradient(90deg,#10b981,#38bdf8)';
+  }
+  if (callsEl) callsEl.textContent = `${energy.totalCalls || 0} (${(energy.totalTokens || 0).toLocaleString()} tok)`;
+  if (costEl) costEl.textContent = '$' + Number(energy.estimatedCostUsd || 0).toFixed(4);
+  if (modelsEl) {
+    const entries = Object.entries(energy.models || {});
+    modelsEl.innerHTML = entries.length === 0
+      ? 'No model calls recorded yet today.'
+      : entries.map(([m, st]) => `<div>• ${escapeAgentHtml(m)}: <b>${st.calls}</b> calls · ${st.avgLatencyMs}ms</div>`).join('');
+  }
+}
+
+function renderControlRoomContext(ctx) {
+  if (!ctx) return;
+  const lpEl = document.getElementById('cr-context-lp');
+  const barEl = document.getElementById('cr-context-bar');
+  const metaEl = document.getElementById('cr-context-meta');
+  if (lpEl) lpEl.textContent = (ctx.lifePointsPct ?? 100) + '% LP';
+  if (barEl) barEl.style.width = (ctx.lifePointsPct ?? 100) + '%';
+  if (metaEl) metaEl.textContent = `Active Sessions: ${ctx.activeSessions || 0} · Est. Tokens: ${(ctx.estimatedTokens || 0).toLocaleString()} · Compactions: ${ctx.compactionsCount || 0}`;
+}
+
+function renderTelegramWidget(tg) {
+  if (!tg) return;
+  const pill = document.getElementById('cr-tg-status-pill');
+  const meta = document.getElementById('cr-tg-meta');
+  const connected = Boolean(tg.status && tg.status.connected);
+  if (pill) {
+    pill.textContent = connected ? '● LIVE' : 'STANDBY';
+    pill.style.color = connected ? '#34d399' : '#94a3b8';
+    pill.style.background = connected ? 'rgba(16,185,129,0.16)' : 'rgba(148,163,184,0.15)';
+  }
+  if (meta) {
+    meta.textContent = connected
+      ? `Connected as @${tg.status.botUsername} · In: ${tg.status.messagesIn || 0} | Out: ${tg.status.messagesOut || 0}`
+      : (tg.status?.lastError ? `Error: ${tg.status.lastError}` : 'Connect a @BotFather token to route Telegram chats through your 20 AI Agents & Shared Inbox.');
+  }
+}
+
+async function loadControlRoomStatus() {
+  try {
+    const res = await fetch('/api/control-room/status');
+    const data = await res.json();
+    if (!data.ok) return;
+    const checksBar = document.getElementById('cr-boot-checks-bar');
+    if (checksBar && Array.isArray(data.bootChecks)) {
+      checksBar.innerHTML = data.bootChecks.map(c => `
+        <span style="background:${c.ok ? 'rgba(16,185,129,0.12)' : 'rgba(244,63,94,0.12)'};border:1px solid ${c.ok ? 'rgba(16,185,129,0.35)' : 'rgba(244,63,94,0.35)'};color:${c.ok ? '#34d399' : '#fda4af'};padding:3px 9px;border-radius:20px;font-size:0.68rem;font-weight:700;">
+          ${c.ok ? '✓' : '✕'} ${escapeAgentHtml(c.label)}: ${escapeAgentHtml(c.detail)}
+        </span>
+      `).join('');
+    }
+    renderControlRoomIncidents(data.incidents);
+    renderControlRoomEnergy(data.energy);
+    renderControlRoomContext(data.context);
+    renderTelegramWidget(data.telegram);
+    if (data.brainConfig) {
+      const fb = document.getElementById('cr-auto-fallback');
+      const bm = document.getElementById('cr-wa-batch-ms');
+      if (fb) fb.checked = data.brainConfig.autoFallback !== false;
+      if (bm) bm.value = data.brainConfig.waBatchWindowMs ?? 2500;
+    }
+  } catch (_) {}
+}
+
+async function resolveControlRoomIncident(code) {
+  const res = await fetch('/api/control-room/incidents/' + encodeURIComponent(code) + '/resolve', { method: 'POST' });
+  const data = await res.json();
+  if (data.ok) renderControlRoomIncidents(data.incidents);
+}
+
+async function triggerTestIncident() {
+  const res = await fetch('/api/control-room/incidents/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: 'diag_tower', title: 'Diagnostic Red Tower Test', severity: 'warn', detail: 'Testing live red tower on Intelligence sector.', sector: 'Intelligence & Supervision' })
+  });
+  const data = await res.json();
+  if (data.ok) renderControlRoomIncidents(data.incidents);
+}
+
+async function compactAllSessionsNow() {
+  const res = await fetch('/api/control-room/compact', { method: 'POST' });
+  const data = await res.json();
+  if (data.ok) {
+    renderControlRoomContext(data.context);
+    alert(`🗜️ Compacted ${data.compactedSessions} active session(s). Context Life Points: ${data.context.lifePointsPct}%`);
+  }
+}
+
+async function saveControlRoomBrainConfig() {
+  const payload = {
+    autoFallback: Boolean(document.getElementById('cr-auto-fallback')?.checked),
+    waBatchWindowMs: parseInt(document.getElementById('cr-wa-batch-ms')?.value || '2500', 10),
+    groqApiKey: document.getElementById('cr-groq-key')?.value?.trim() || undefined,
+    openaiApiKey: document.getElementById('cr-openai-key')?.value?.trim() || undefined
+  };
+  const res = await fetch('/api/control-room/brain', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (data.ok) {
+    alert('✅ Backup Brains & WhatsApp Message Batching saved!');
+    loadControlRoomStatus();
+  }
+}
+
+async function saveTelegramBotConfig(enabled) {
+  const token = document.getElementById('cr-tg-token')?.value?.trim();
+  const res = await fetch('/api/telegram/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ botToken: token || undefined, enabled })
+  });
+  const data = await res.json();
+  if (data.ok) {
+    renderTelegramWidget(data.telegram);
+    loadControlRoomStatus();
+    alert(enabled ? (data.telegram.status.connected ? `✈️ Telegram Bot @${data.telegram.status.botUsername} Connected!` : `⚠️ Could not connect: ${data.telegram.status.lastError || 'Check token'}`) : 'Telegram Bot stopped.');
+  }
 }
 
 async function fetchAgentDecisions() {

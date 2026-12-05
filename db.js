@@ -219,7 +219,7 @@ class Database {
             'contacts', 'contactGroups', 'kanbanDeals', 'forms', 'apiKeys',
             'webhooks', 'webhookLogs', 'agents', 'chatMetadata', 'quickReplies',
             'callLogs', 'staff', 'warmer', 'agentFleet', 'agentFleetMode',
-            'customerNotes', 'blacklist'
+            'customerNotes', 'blacklist', 'brainConfig', 'telegramConfig'
           ];
           for (const key of extraCollections) {
             if (parsed[key] !== undefined) this.data[key] = parsed[key];
