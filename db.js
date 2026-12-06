@@ -1252,6 +1252,7 @@ class Database {
         customerName: customerName,
         customerPhone: customerPhone || chatId,
         remoteJid: extra.remoteJid || (chatId.includes('@') ? chatId : (chatId.length > 13 ? (chatId + '@lid') : (chatId + '@s.whatsapp.net'))),
+        ...(extra.remoteJidAlt ? { remoteJidAlt: extra.remoteJidAlt } : {}),
         accountId: extra.accountId || 'default',
         accountPhone: extra.accountPhone || '',
         accountLabel: extra.accountLabel || '',
@@ -1273,6 +1274,7 @@ class Database {
       if (extra.accountLabel) chat.accountLabel = extra.accountLabel;
       if (extra.channel) chat.channel = extra.channel;
       if (extra.remoteJid) chat.remoteJid = extra.remoteJid;
+      if (extra.remoteJidAlt) chat.remoteJidAlt = extra.remoteJidAlt;
       if (!chat.remoteJid && chat.id && chat.id.length > 13) chat.remoteJid = chat.id + '@lid';
     }
 

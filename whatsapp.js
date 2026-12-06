@@ -9,14 +9,15 @@ const {
   fetchLatestBaileysVersion,
   delay,
   Browsers,
-  downloadMediaMessage
+  downloadMediaMessage,
+  normalizeMessageContent
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const QRCode = require('qrcode');
 const path = require('path');
 const fs = require('fs');
 const db = require('./db.js');
-const { LanguageDetectionEngine } = require('./ai_engines.js');
+const { LanguageDetectionEngine, PromptInjectionShield } = require('./ai_engines.js');
 const { verifyBankSlipWithGeminiVision } = require('./slipVerifier.js');
 const mediaStore = require('./mediaStore.js');
 const { extractStructuredOrderFromText } = require('./aiAdvancedFeatures.js');
@@ -226,50 +227,81 @@ class WhatsAppAccountSession {
       });
 
       // ─── Incoming Messages & Routing ─────────────────────────────────────────
-      this.sock.ev.on('messages.upsert', async ({ messages }) => {
+      this.sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (!messages || messages.length === 0) return;
 
-        for (const msg of messages) {
-          try {
-            if (msg.key.fromMe) continue;
-            const remoteJid = msg.key.remoteJid;
-            if (!remoteJid || remoteJid.includes('@g.us') || remoteJid === 'status@broadcast') continue;
+        // Ignore historical sync bursts unless recent (< 90s)
+        const nowSec = Math.floor(Date.now() / 1000);
+        const liveMessages = messages.filter(m => {
+          if (!m || !m.key || m.key.fromMe) return false;
+          if (!type || type === 'notify') return true;
+          const ts = Number(m.messageTimestamp || 0);
+          return ts > 0 && (nowSec - ts) <= 90;
+        });
 
-            // [WA-TRIAL-GUARD] Stop all WhatsApp automation if trial or subscription is expired
-            const storeBiz = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
-            const subStatus = db.isBusinessSubscriptionActive(storeBiz.id);
-            if (!subStatus.active) {
-              console.warn(`[WA-TRIAL-GUARD] Trial or Subscription expired for store ${storeBiz.name} (${storeBiz.id}). Stopping AI auto-reply.`);
-              continue;
-            }
+        // Process each message without blocking sibling messages on debounce timers
+        for (const msg of liveMessages) {
+          this._processSingleIncomingMessage(msg).catch((msgErr) => {
+            console.error(`[whatsapp-acc:${this.id}] Message handling error:`, msgErr && msgErr.stack ? msgErr.stack : msgErr);
+          });
+        }
+      });
 
-            // WhatsApp Message Deduplication (drops replayed events on reconnect)
-            const msgId = msg.key?.id;
-            if (msgId && this.manager && this.manager.isMessageProcessed(msgId)) {
-              continue;
-            }
-            if (msgId && this.manager) {
-              this.manager.markMessageProcessed(msgId);
-            }
+    } catch (err) {
+      console.error(`[whatsapp-acc:${this.id}] Failed to start session:`, err.message);
+      this.statusText = 'Init error: ' + err.message;
+    } finally {
+      this.isStarting = false;
+    }
+  }
 
-            const audioMsg = msg.message?.audioMessage;
-            const isVoiceNote = !!audioMsg;
-            let rawAudioBuffer = null;
+  async _processSingleIncomingMessage(msg) {
+    try {
+      if (msg.key.fromMe) return;
+      const remoteJid = msg.key.remoteJid;
+      const remoteJidAlt = msg.key.remoteJidAlt || msg.key.senderPn || '';
+      if (!remoteJid || remoteJid.includes('@g.us') || remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) return;
 
-            let text = msg.message?.conversation ||
-                         msg.message?.extendedTextMessage?.text ||
-                         msg.message?.imageMessage?.caption ||
-                         msg.message?.buttonsResponseMessage?.selectedButtonId ||
-                         msg.message?.buttonsResponseMessage?.selectedDisplayText ||
-                         msg.message?.templateButtonReplyMessage?.selectedId ||
-                         msg.message?.templateButtonReplyMessage?.selectedDisplayText ||
-                         msg.message?.listResponseMessage?.singleSelectReply?.selectedRowId ||
-                         msg.message?.listResponseMessage?.title ||
-                         msg.message?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson ||
-                         '';
+      // [WA-TRIAL-GUARD] Stop all WhatsApp automation if trial or subscription is expired
+      const storeBiz = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
+      const subStatus = db.isBusinessSubscriptionActive(storeBiz.id);
+      if (!subStatus.active) {
+        console.warn(`[WA-TRIAL-GUARD] Trial or Subscription expired for store ${storeBiz.name} (${storeBiz.id}). Stopping AI auto-reply.`);
+        return;
+      }
 
-            // Download & inspect ANY incoming image via Gemini Multimodal Vision (Bank slips, product photos, screenshots, etc.)
-            const imgMsg = msg.message?.imageMessage;
+      // WhatsApp Message Deduplication (drops replayed events on reconnect)
+      const msgId = msg.key?.id;
+      if (msgId && this.manager && this.manager.isMessageProcessed(msgId)) {
+        return;
+      }
+      if (msgId && this.manager) {
+        this.manager.markMessageProcessed(msgId);
+      }
+
+      // Unwrap ephemeral / disappearing / viewOnce / edited / documentWithCaption wrappers (Baileys v7)
+      const unwrappedMsg = (typeof normalizeMessageContent === 'function' ? normalizeMessageContent(msg.message) : msg.message) || msg.message || {};
+
+      const audioMsg = unwrappedMsg?.audioMessage;
+      const isVoiceNote = !!audioMsg;
+      let rawAudioBuffer = null;
+
+      let text = unwrappedMsg?.conversation ||
+                   unwrappedMsg?.extendedTextMessage?.text ||
+                   unwrappedMsg?.imageMessage?.caption ||
+                   unwrappedMsg?.videoMessage?.caption ||
+                   unwrappedMsg?.documentMessage?.caption ||
+                   unwrappedMsg?.buttonsResponseMessage?.selectedButtonId ||
+                   unwrappedMsg?.buttonsResponseMessage?.selectedDisplayText ||
+                   unwrappedMsg?.templateButtonReplyMessage?.selectedId ||
+                   unwrappedMsg?.templateButtonReplyMessage?.selectedDisplayText ||
+                   unwrappedMsg?.listResponseMessage?.singleSelectReply?.selectedRowId ||
+                   unwrappedMsg?.listResponseMessage?.title ||
+                   unwrappedMsg?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson ||
+                   '';
+
+      // Download & inspect ANY incoming image via Gemini Multimodal Vision (Bank slips, product photos, screenshots, etc.)
+      const imgMsg = unwrappedMsg?.imageMessage;
             const isImage = !!imgMsg;
             let slipResult = null;
             let rawImgBase64 = null;
@@ -352,9 +384,13 @@ class WhatsAppAccountSession {
 
             // Strip ORDER tags from customer input to prevent order forgery via prompt injection
             const sanitizedText = text.replace(/\[\[ORDER:.*?\]\]/gi, '').replace(/\[\[CONFIRM_ORDER:.*?\]\]/gi, '').trim();
-            if (!sanitizedText) continue;
+            if (!sanitizedText) return;
 
-            const senderPhone = remoteJid.split('@')[0];
+            // Baileys v7 LID resolution: prefer real phone number from remoteJidAlt when remoteJid is @lid
+            const pnSource = (remoteJid.endsWith('@lid') && remoteJidAlt && remoteJidAlt.includes('@s.whatsapp.net'))
+              ? remoteJidAlt
+              : remoteJid;
+            const senderPhone = pnSource.split('@')[0].split(':')[0];
             const senderName = msg.pushName || 'Customer';
             const accountTag = this.phoneNumber ? `Line: +${this.phoneNumber}` : this.label;
 
@@ -396,15 +432,15 @@ class WhatsAppAccountSession {
               }
               const slipInlineB64 = (rawImgBase64 && (!savedSlipMedia || rawImgBase64.length <= 250000)) ? rawImgBase64 : null;
 
-              await this.sock.sendMessage(remoteJid, { text: confirmText });
+              await this.sendWithJidFallback(remoteJid, async () => ({ text: confirmText }), remoteJidAlt);
               db.addChatMessage(senderPhone, 'customer', `📷 [Bank Slip Attached: Rs. ${slipResult.amount}]`, senderName, senderPhone, activeBiz.id, {
-                accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, channel: 'whatsapp',
+                accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, remoteJidAlt: remoteJidAlt || undefined, channel: 'whatsapp',
                 ...(savedSlipMedia ? { mediaUrl: savedSlipMedia.url } : {}),
                 ...(slipInlineB64 ? { imageBase64: slipInlineB64, imageMimeType: rawImgMime } : (rawImgBase64 ? { imageMimeType: rawImgMime } : {})),
                 ...(rawImgBase64 ? { visionSummary: imageVisionDescription || `Bank Slip Verified: Rs. ${slipResult.amount}` } : {})
               });
-              db.addChatMessage(senderPhone, 'ai', confirmText, senderName, senderPhone, activeBiz.id, { accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, channel: 'whatsapp' });
-              continue;
+              db.addChatMessage(senderPhone, 'ai', confirmText, senderName, senderPhone, activeBiz.id, { accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, remoteJidAlt: remoteJidAlt || undefined, channel: 'whatsapp' });
+              return;
             }
 
             // Store message in unified database with receiving account tag, Cloud Media offload & AI Vision summary
@@ -448,6 +484,7 @@ class WhatsAppAccountSession {
                 accountPhone: this.phoneNumber || '',
                 accountLabel: this.label || '',
                 remoteJid: remoteJid,
+                ...(remoteJidAlt ? { remoteJidAlt } : {}),
                 channel: 'whatsapp',
                 ...(savedInboundMedia ? { mediaUrl: savedInboundMedia.url } : {}),
                 ...(voiceExtractedOrder ? { extractedOrder: voiceExtractedOrder } : {}),
@@ -459,21 +496,21 @@ class WhatsAppAccountSession {
             // Check if AI Bot is disabled for this specific account
             if (!this.botActive) {
               console.log(`[whatsapp-acc:${this.id}] ⏸️ Bot disabled on this line. Human manual mode active.`);
-              continue;
+              return;
             }
 
             // Check Human Takeover Mode
             const chat = db.getChat(senderPhone);
             if (chat && chat.aiMuted && Date.now() < (chat.aiMuteUntil || Infinity)) {
               console.log(`[whatsapp-acc:${this.id}] 🛑 Chat ${senderPhone} is Human-Takeover Muted. Skipping AI.`);
-              continue;
+              return;
             }
 
             // 💬 Feature #4: WhatsApp Message Batching / Debounce Queue
             // Merges rapid consecutive text messages (e.g. "hi" -> "price kiyada" -> "delivery free da") into 1 smart AI reply.
             const batchWindowMs = (db.data && db.data.brainConfig && typeof db.data.brainConfig.waBatchWindowMs === 'number')
               ? db.data.brainConfig.waBatchWindowMs
-              : 2500;
+              : 1800;
             if (!isImage && !isVoiceNote && batchWindowMs > 0) {
               if (!this._msgBatchBuffer) this._msgBatchBuffer = new Map();
               const prevEntry = this._msgBatchBuffer.get(senderPhone) || { texts: [], gen: 0 };
@@ -484,7 +521,7 @@ class WhatsAppAccountSession {
               await new Promise(r => setTimeout(r, batchWindowMs));
               const latest = this._msgBatchBuffer.get(senderPhone);
               if (!latest || latest.gen !== myGen) {
-                continue; // Newer message arrived within batch window; let the latest handler reply once for all
+                return; // Newer message arrived within batch window; let the latest handler reply once for all
               }
               text = latest.texts.join('\n');
               this._msgBatchBuffer.delete(senderPhone);
@@ -554,18 +591,20 @@ class WhatsAppAccountSession {
 
             if (!isQuickActionHandled) {
               if (this.manager.aiReplyHandler) {
+                const freshChat = db.getChat(senderPhone) || chat;
                 const tempSess = {
                   storeName: activeBiz.name,
                   businessId: activeBiz.id,
                   business: activeBiz,
                   customerName: senderName,
                   customerPhone: senderPhone,
+                  apiKey: bizSettings.geminiApiKey || activeBiz.geminiApiKey || settings.geminiApiKey || '',
                   dataset: activeBiz.dataset,
                   isWhatsApp: true,
                   isVoiceCall: false,
                   isCustomerImage: isImage,
                   rawCaption: customerOriginalCaption,
-                  history: (chat?.messages || []).slice(0, -1).slice(-8).map(m => ({
+                  history: (freshChat?.messages || []).slice(0, -1).slice(-8).map(m => ({
                     role: m.sender === 'customer' ? 'user' : 'model',
                     parts: [{ text: m.text }]
                   }))
@@ -699,21 +738,23 @@ class WhatsAppAccountSession {
               }
 
               if (voiceAudioBase64) {
-                await this.sock.sendPresenceUpdate('recording', remoteJid);
-                await delay(1000);
-                await this.sock.sendPresenceUpdate('paused', remoteJid);
+                try {
+                  await this.sock.sendPresenceUpdate('recording', remoteJid);
+                  await delay(800);
+                  await this.sock.sendPresenceUpdate('paused', remoteJid);
+                } catch (_) {}
 
                 const voiceBuf = Buffer.from(voiceAudioBase64, 'base64');
-                await this.sock.sendMessage(remoteJid, {
+                await this.sendWithJidFallback(remoteJid, async () => ({
                   audio: voiceBuf,
                   mimetype: voiceMimeType,
                   ptt: true
-                });
+                }), remoteJidAlt);
                 console.log(`[whatsapp-acc:${this.id}] 🎙️ Sent Gemini Voice Note (${voiceMimeType}) to ${senderPhone}!`);
 
                 if (voiceMode === 'both' || !isVoiceNote) {
                   await delay(600);
-                  await this.sendInteractiveMessage(remoteJid, aiReply, effectiveLang, settings);
+                  await this.sendInteractiveMessage(remoteJid, aiReply, effectiveLang, settings, remoteJidAlt);
                 }
 
                 const savedAiVoice = await mediaStore.saveMedia(voiceBuf, voiceMimeType, {
@@ -724,33 +765,30 @@ class WhatsAppAccountSession {
                 const inlineAiVoiceB64 = (!savedAiVoice || voiceBuf.length <= 250000) ? voiceAudioBase64 : null;
 
                 db.addChatMessage(senderPhone, 'ai', `🎙️ ${aiReply}`, senderName, senderPhone, activeBiz.id, {
-                  accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, channel: 'whatsapp',
+                  accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, ...(remoteJidAlt ? { remoteJidAlt } : {}), channel: 'whatsapp',
                   ...(savedAiVoice ? { mediaUrl: savedAiVoice.url } : {}),
                   ...(inlineAiVoiceB64 ? { audioBase64: inlineAiVoiceB64 } : {}),
                   mimeType: voiceMimeType
                 });
               } else {
-                await this.sock.sendPresenceUpdate('composing', remoteJid);
-                await delay(600);
-                await this.sock.sendPresenceUpdate('paused', remoteJid);
+                try {
+                  await this.sock.sendPresenceUpdate('composing', remoteJid);
+                  await delay(500);
+                  await this.sock.sendPresenceUpdate('paused', remoteJid);
+                } catch (_) {}
 
-                await this.sendInteractiveMessage(remoteJid, aiReply, effectiveLang, settings);
-                console.log(`[whatsapp-acc:${this.id}] 🤖 Replied [${detectedL}] to ${senderPhone}: "${aiReply.slice(0, 50)}..."`);
+                const sendRes = await this.sendInteractiveMessage(remoteJid, aiReply, effectiveLang, settings, remoteJidAlt);
+                if (sendRes && sendRes.ok) {
+                  console.log(`[whatsapp-acc:${this.id}] 🤖 Replied [${detectedL}] to ${senderPhone}: "${aiReply.slice(0, 50)}..."`);
+                } else {
+                  console.error(`[whatsapp-acc:${this.id}] ❌ Failed to deliver reply to ${senderPhone} (${remoteJid}):`, sendRes?.error);
+                }
 
-                db.addChatMessage(senderPhone, 'ai', aiReply, senderName, senderPhone, activeBiz.id, { accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', channel: 'whatsapp' });
+                db.addChatMessage(senderPhone, 'ai', aiReply, senderName, senderPhone, activeBiz.id, { accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, ...(remoteJidAlt ? { remoteJidAlt } : {}), channel: 'whatsapp' });
               }
             }
-          } catch (msgErr) {
-            console.error(`[whatsapp-acc:${this.id}] Message handling error:`, msgErr.message);
-          }
-        }
-      });
-
-    } catch (err) {
-      console.error(`[whatsapp-acc:${this.id}] Failed to start session:`, err.message);
-      this.statusText = 'Init error: ' + err.message;
-    } finally {
-      this.isStarting = false;
+    } catch (msgErr) {
+      console.error(`[whatsapp-acc:${this.id}] Message handling error:`, msgErr && msgErr.stack ? msgErr.stack : msgErr);
     }
   }
 
@@ -776,7 +814,7 @@ class WhatsAppAccountSession {
     }
   }
 
-  async sendInteractiveMessage(remoteJid, text, detectedLang = 'Sinhala', settings = null) {
+  async sendInteractiveMessage(remoteJid, text, detectedLang = 'Sinhala', settings = null, remoteJidAlt = '') {
     if (!this.sock || !this.connected) return { ok: false, error: 'Not connected' };
     const jid = remoteJid.includes('@') ? remoteJid : `${remoteJid.replace(/\D/g, '')}@s.whatsapp.net`;
 
@@ -797,8 +835,7 @@ class WhatsAppAccountSession {
       finalMsg += `\n\n━━━━━━━━━━━━━━━\n${optHeader}\n${lines.join('\n')}`;
     }
 
-    await this.sock.sendMessage(jid, { text: finalMsg });
-    return { ok: true };
+    return await this.sendWithJidFallback(jid, async () => ({ text: finalMsg }), remoteJidAlt);
   }
 
     async sendMessage(toPhone, text) {
@@ -822,7 +859,7 @@ class WhatsAppAccountSession {
     return `${clean}@s.whatsapp.net`;
   }
 
-  async sendWithJidFallback(toPhoneOrJid, payloadBuilder) {
+  async sendWithJidFallback(toPhoneOrJid, payloadBuilder, explicitAltJid = '') {
     const jid = this.resolveJid(toPhoneOrJid);
     if (!jid) return { ok: false, error: 'Invalid recipient phone/JID' };
     try {
@@ -830,12 +867,15 @@ class WhatsAppAccountSession {
       await this.sock.sendMessage(jid, payload);
       return { ok: true, jid };
     } catch (e) {
-      if (jid.endsWith('@lid')) {
-        const altJid = `${jid.split('@')[0]}@s.whatsapp.net`;
+      // Try explicit remoteJidAlt or saved chat.remoteJidAlt (never convert a 15-digit LID directly into @s.whatsapp.net)
+      const digitsOnly = String(toPhoneOrJid || '').split('@')[0].replace(/\D/g, '');
+      const savedChat = db.getChat(digitsOnly) || (db.data.chats || []).find(c => c.remoteJid === jid);
+      const fallbackJid = explicitAltJid || savedChat?.remoteJidAlt || (savedChat?.customerPhone && savedChat.customerPhone.length <= 13 ? `${savedChat.customerPhone.replace(/\D/g, '')}@s.whatsapp.net` : '');
+      if (fallbackJid && fallbackJid !== jid) {
         try {
-          const altPayload = await payloadBuilder(altJid);
-          await this.sock.sendMessage(altJid, altPayload);
-          return { ok: true, jid: altJid };
+          const altPayload = await payloadBuilder(fallbackJid);
+          await this.sock.sendMessage(fallbackJid, altPayload);
+          return { ok: true, jid: fallbackJid };
         } catch (_) {}
       }
       return { ok: false, error: e.message, jid };

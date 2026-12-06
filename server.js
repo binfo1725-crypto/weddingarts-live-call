@@ -139,9 +139,8 @@ const GEMINI_TEXT_MODELS = [
   'gemini-flash-lite-latest'
 ];
 const GEMINI_TTS_MODELS = [
-  'gemini-3.1-flash-tts-preview',
-  'gemini-3.8-flash-lite-tts',
-  'gemini-3.8-flash-tts'
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-pro-preview-tts'
 ];
 const VOICE_NAME = 'Leda'; // Exact soft, youthful, warm female voice profile from the app
 
@@ -163,21 +162,27 @@ function markKeyCooldown(key, durationMs = 15 * 60 * 1000) {
 let keyRoundRobin = 0;
 function getOrderedKeys(sessionKey) {
   const now = Date.now();
+  const cleanSessionKey = (typeof sessionKey === 'string' && sessionKey.trim().length >= 15) ? sessionKey.trim() : '';
   const available = POOLED_GEMINI_API_KEYS.filter(k => {
     const cd = keyCooldowns.get(k);
     return !cd || cd <= now;
   });
 
   const activePool = available.length > 0 ? available : POOLED_GEMINI_API_KEYS;
+  let rotatedPool = [];
+  if (activePool.length > 0) {
+    const start = keyRoundRobin % activePool.length;
+    keyRoundRobin = (keyRoundRobin + 1) % activePool.length;
+    rotatedPool = [...activePool.slice(start), ...activePool.slice(0, start)];
+  }
 
-  const base = sessionKey && !activePool.includes(sessionKey)
-    ? [sessionKey, ...activePool]
-    : [...activePool];
-  if (base.length === 0) return [];
-
-  const start = keyRoundRobin % base.length;
-  keyRoundRobin = (keyRoundRobin + 1) % base.length;
-  return [...base.slice(start), ...base.slice(0, start)];
+  if (cleanSessionKey) {
+    const sessCd = keyCooldowns.get(cleanSessionKey);
+    const others = rotatedPool.filter(k => k !== cleanSessionKey);
+    // Always try the store's own configured Dashboard API key FIRST when not on cooldown
+    return (!sessCd || sessCd <= now) ? [cleanSessionKey, ...others] : [...others, cleanSessionKey];
+  }
+  return rotatedPool;
 }
 
 // ─── Session Store ───────────────────────────────────────────────────────────
@@ -1834,12 +1839,6 @@ app.post('/api/webhook/koko', async (req, res) => {
 
     if (!orderId) return res.sendStatus(400);
 
-    // Replay protection: require unique nonce per webhook call
-    if (!checkAndStoreNonce(nonce)) {
-      console.warn(`[webhook-koko] Replay attack detected - duplicate nonce: ${nonce}`);
-      return res.status(409).json({ ok: false, error: 'Duplicate webhook notification (replay detected)' });
-    }
-
     const order = (db.data.orders || []).find(o => o.id === orderId);
     if (!order) return res.sendStatus(404);
     const biz = db.getBusiness(order.businessId) || db.getActiveBusiness();
@@ -1856,6 +1855,13 @@ app.post('/api/webhook/koko', async (req, res) => {
       }
     } else if (!isAdminReq(req) && !isTenantReq(req)) {
       return res.status(401).json({ ok: false, error: 'Configure Koko API Key or authenticate.' });
+    }
+
+    // Replay protection AFTER signature verification (prevents unsigned requests from poisoning replay set)
+    const kokoReplayKey = nonce ? `koko:${nonce}` : `koko:${orderId}:${status}:${String(body.signature || '').slice(0, 16)}`;
+    if (!checkAndStoreNonce(kokoReplayKey)) {
+      console.warn(`[webhook-koko] Replay attack detected - duplicate key: ${kokoReplayKey}`);
+      return res.status(409).json({ ok: false, error: 'Duplicate webhook notification (replay detected)' });
     }
 
     // Validate amount matches expected order total
@@ -1896,12 +1902,6 @@ app.post('/api/webhook/payhere', async (req, res) => {
     const { order_id, status_code, payment_id } = body;
     if (!order_id) return res.sendStatus(400);
 
-    // Replay protection using payment_id as nonce
-    if (!checkAndStoreNonce(payment_id || order_id)) {
-      console.warn(`[webhook-payhere] Replay attack detected - duplicate payment: ${payment_id || order_id}`);
-      return res.status(409).json({ ok: false, error: 'Duplicate webhook notification (replay detected)' });
-    }
-
     const order = (db.data.orders || []).find(o => o.id === order_id);
     if (!order) return res.sendStatus(404);
     const biz = db.getBusiness(order.businessId) || db.getActiveBusiness();
@@ -1910,6 +1910,13 @@ app.post('/api/webhook/payhere', async (req, res) => {
 
     if (!commerce.verifyPayHereNotifySignature(body, gwCfg.merchantSecret)) {
       return res.status(403).json({ ok: false, error: 'Invalid PayHere MD5 signature' });
+    }
+
+    // Replay protection AFTER signature verification
+    const payhereReplayKey = `payhere:${payment_id || `${order_id}:${status_code}:${String(body.md5sig || '').slice(0, 16)}`}`;
+    if (!checkAndStoreNonce(payhereReplayKey)) {
+      console.warn(`[webhook-payhere] Replay attack detected - duplicate payment: ${payhereReplayKey}`);
+      return res.status(409).json({ ok: false, error: 'Duplicate webhook notification (replay detected)' });
     }
 
     // Validate amount matches expected order total
@@ -2993,12 +3000,26 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
     return res.status(400).json({ ok: false, error: lastErrMsg || 'Failed to verify key with Google AI Studio' });
   }
 
-  // Key is verified and has live quota!
+  // Key is verified and has live quota! Clear any cooldown and persist for active tenant + global settings
+  keyCooldowns.delete(keyToTest);
+  controlRoom.resolveIncident('gemini_error');
+  controlRoom.resolveIncident('gemini_key_missing');
   const bId = resolveReqBusinessId(req);
   if (bId) {
     db.updateTenantSettings(bId, { geminiApiKey: keyToTest });
+    const biz = db.getBusiness(bId);
+    if (biz) {
+      biz.geminiApiKey = keyToTest;
+      db.saveBusiness(biz);
+    }
   } else {
     db.updateSettings({ geminiApiKey: keyToTest });
+    const activeBiz = db.getActiveBusiness();
+    if (activeBiz) {
+      db.updateTenantSettings(activeBiz.id, { geminiApiKey: keyToTest });
+      activeBiz.geminiApiKey = keyToTest;
+      db.saveBusiness(activeBiz);
+    }
   }
 
   res.json({
@@ -3630,8 +3651,20 @@ app.post('/api/webhook/meta', async (req, res) => {
         }
       }
     } else if (body && (body.object === 'page' || body.object === 'instagram')) {
-      // Verify Meta webhook signature for Messenger/Instagram (same as WhatsApp branch)
-      const appSecret = process.env.META_APP_SECRET || (db.getSettings()?.metaCloudApi?.appSecret);
+      const channelName = body.object === 'instagram' ? 'instagram' : 'messenger';
+      const entry = body.entry?.[0];
+      const msgEvt = entry?.messaging?.[0];
+      const senderId = msgEvt?.sender?.id;
+      const recipientId = msgEvt?.recipient?.id;
+      const allBiz = db.getAllBusinesses();
+      const explicitMatchedBiz = allBiz.find(b => {
+        const ts = db.getTenantSettings(b.id) || {};
+        const mo = ts.metaOmnichannel || {};
+        return recipientId && (mo.pageId === recipientId || mo.igAccountId === recipientId);
+      });
+      const matchedBiz = explicitMatchedBiz || db.getActiveBusiness();
+      const matchedSettings = db.getTenantSettings(matchedBiz.id) || db.getSettings();
+      const appSecret = (matchedSettings?.metaOmnichannel?.appSecret) || (matchedSettings?.metaCloudApi?.appSecret) || process.env.META_APP_SECRET || (db.getSettings()?.metaCloudApi?.appSecret);
       if (appSecret) {
         const sigHeader = String(req.headers['x-hub-signature-256'] || '');
         const expectedSig = 'sha256=' + crypto.createHmac('sha256', appSecret).update(req.rawBody || '').digest('hex');
@@ -3641,25 +3674,14 @@ app.post('/api/webhook/meta', async (req, res) => {
           console.warn('[meta-webhook] Invalid signature on Messenger/Instagram branch');
           return res.status(403).json({ ok: false, error: 'Invalid Meta webhook signature' });
         }
-      } else if (!isAdminReq(req) && !isTenantReq(req)) {
-        return res.status(401).json({ ok: false, error: 'Configure META_APP_SECRET or authenticate.' });
+      } else if (!explicitMatchedBiz && !isAdminReq(req) && !isTenantReq(req)) {
+        return res.status(401).json({ ok: false, error: 'Configure META_APP_SECRET or bind recipient Page/IG ID in Omnichannel settings.' });
       }
 
-      const channelName = body.object === 'instagram' ? 'instagram' : 'messenger';
-      const entry = body.entry?.[0];
-      const msgEvt = entry?.messaging?.[0];
-      const senderId = msgEvt?.sender?.id;
-      const recipientId = msgEvt?.recipient?.id;
       const attachments = Array.isArray(msgEvt?.message?.attachments) ? msgEvt.message.attachments : [];
       let incomingText = msgEvt?.message?.text || '';
       if (senderId && (incomingText || attachments.length > 0) && !msgEvt?.message?.is_echo) {
-        const allBiz = db.getAllBusinesses();
-        const matchedBiz = allBiz.find(b => {
-          const ts = db.getTenantSettings(b.id) || {};
-          const mo = ts.metaOmnichannel || {};
-          return recipientId && (mo.pageId === recipientId || mo.igAccountId === recipientId);
-        }) || db.getActiveBusiness();
-        const settings = db.getTenantSettings(matchedBiz.id) || db.getSettings();
+        const settings = matchedSettings;
         const moCfg = settings.metaOmnichannel || {};
         const chatKey = `${channelName}_${senderId}`;
         const extraMsgData = { accountId: 'wa_' + matchedBiz.id, channel: channelName };
@@ -4647,7 +4669,12 @@ wss.on('connection', (browserWs, req) => {
         if (!data || data.length > 16384) return;
         const msg = JSON.parse(data.toString());
         if (msg.type === 'subscribe_inbox') {
-          if (msg.adminToken && isAdminTokenValid(msg.adminToken)) {
+          const cookieAdminTok = parseCookies(req).omnisix_admin_token;
+          const candidateAdmin = String(msg.adminToken || cookieAdminTok || '').trim();
+          const masterMatch = candidateAdmin && ADMIN_MASTER_PASSWORD &&
+            Buffer.byteLength(candidateAdmin) === Buffer.byteLength(ADMIN_MASTER_PASSWORD) &&
+            crypto.timingSafeEqual(Buffer.from(candidateAdmin), Buffer.from(ADMIN_MASTER_PASSWORD));
+          if (candidateAdmin && (isAdminTokenValid(candidateAdmin) || masterMatch)) {
             browserWs.inboxSub = { isAdmin: true, businessId: msg.businessId || 'all' };
             return safeSend(browserWs, JSON.stringify({ type: 'inbox_subscribed', ok: true, isAdmin: true }));
           }
@@ -4847,8 +4874,10 @@ async function getGeminiReply(userMessage, sess, userLang) {
   db.recordAiReplyUsage(activeBiz.id, 1);
   const settings = (sess && sess.businessId && db.getTenantSettings(sess.businessId)) || db.getSettings();
   const storeName = sess.storeName || activeBiz.name || 'WEDDING ARTS';
-  if (!sess.apiKey && (settings.geminiApiKey || activeBiz.geminiApiKey)) {
-    sess.apiKey = settings.geminiApiKey || activeBiz.geminiApiKey;
+  // Always prioritize the store's live Dashboard Gemini API key over any stale DEFAULT_GEMINI_API_KEY
+  const liveTenantKey = (settings && settings.geminiApiKey) || (activeBiz && activeBiz.geminiApiKey) || '';
+  if (liveTenantKey) {
+    sess.apiKey = liveTenantKey;
   }
 
   // Detect customer's actual contextual language using raw caption when an image was uploaded (so English AI Vision description doesn't force English!)
@@ -5194,9 +5223,9 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey) {
   // 1. Exclusive Engine: Official Google Gemini Live Voice AI (Leda HD)
   for (const model of GEMINI_TTS_MODELS) {
     for (const key of keysToTry) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const payload = {
-        contents: [{ parts: [{ text: speechText }] }],
+        contents: [{ role: 'user', parts: [{ text: speechText }] }],
         generationConfig: {
           responseModalities: ['AUDIO'],
           speechConfig: {
@@ -5210,9 +5239,12 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey) {
       try {
         const res = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key
+          },
           body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(5000)
+          signal: AbortSignal.timeout(8000)
         });
         const data = await res.json();
         if (data.error) {
@@ -5438,11 +5470,16 @@ ${deliveryEnabled ? `6. 🏷️ If order is confirmed, append: [[ORDER: name=${c
 function checkForOrderTag(text, sess, sessionId) {
   let cleanText = text || '';
 
-  // First, check for ORDER tags and process them
+  // First, check for ORDER tags and process them (ONLY when delivery details / checkout are enabled)
   const orderMatch = cleanText.match(/\[\[ORDER:\s*([^\]]+)\]\]/i);
   if (orderMatch) {
     const activeBiz = (sess && sess.businessId && (db.getBusiness(sess.businessId) || db.getAllBusinesses().find(b => b.id === sess.businessId))) || db.getActiveBusiness();
     const settings = (activeBiz && db.getTenantSettings(activeBiz.id)) || db.getSettings();
+    if (!isDeliveryEnabled(settings)) {
+      cleanText = cleanText.replace(/\[\[(?:ORDER|CONFIRM_ORDER):\s*[^\]]+\]\]/gi, '');
+      cleanText = cleanText.replace(/\[\[(?:SEND_PHOTO|SEND_PRODUCT_IMAGE|SEND_IMAGE):?\s*[^\]]*\]\]/gi, '').trim();
+      return cleanText;
+    }
 
     const rawPairs = orderMatch[1];
     const fields = {};
@@ -5533,9 +5570,10 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
 
   for (const model of GEMINI_TEXT_MODELS) {
     for (const key of keysToTry) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const payload = {
         contents: [{
+          role: 'user',
           parts: [
             { text: "Carefully listen to and accurately transcribe this WhatsApp voice note from a Sri Lankan customer speaking colloquial Sinhala (සිංහල), Singlish, or English (commonly asking about prices, discounts, offers, packages, products, free trials, or delivery). Pay close attention to Sinhala phonetics (e.g. ඔයාලගේ vs යාලුවගේ, ඩිස්කවුන්ට්/ඔෆර්ස්, ෆ්‍රී ට්‍රයල්). Return ONLY the exact transcribed text, nothing else." },
             { inlineData: { mimeType: cleanMime, data: audioBase64 } }
@@ -5546,7 +5584,10 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
       try {
         const res = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key
+          },
           body: JSON.stringify(payload),
           signal: AbortSignal.timeout(10000)
         });
