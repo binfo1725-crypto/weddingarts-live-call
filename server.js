@@ -142,12 +142,13 @@ const WHATSAPP_PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
 const CALL_SERVER_URL = process.env.CALL_SERVER_URL || `http://localhost:${PORT}`;
 
 const GEMINI_TEXT_MODELS = [
-  'gemini-4-hydrogen',
   'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
+  'gemini-4-hydrogen',
   'gemini-flash-lite-latest'
 ];
+const modelUnavailableUntil = new Map(); // model -> epoch ms (skip 404 models for 30m)
 const GEMINI_TTS_MODELS = [
   'gemini-3.8-flash-tts',
   'gemini-3.8-flash-lite-tts',
@@ -4848,47 +4849,88 @@ async function getGeminiReply(userMessage, sess, userLang) {
   let lastError = null;
 
   // Auto-failover across available latest models and key pool
+  const nowTs = Date.now();
   for (const model of modelsToTry) {
+    if ((modelUnavailableUntil.get(model) || 0) > nowTs) {
+      continue; // Skip recently 404/unavailable model without wasting round-trips
+    }
     for (const key of keysToTry) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const callStart = Date.now();
+      const buildBody = (allowThinkingConfig) => {
+        const generationConfig = {
+          temperature: 0.6,
+          maxOutputTokens: sess.isVoiceCall ? 450 : 2048
+        };
+        // Disable hidden thinking tokens on Flash chat models for fast, full-length (never cut-off) replies
+        if (allowThinkingConfig && /-flash/i.test(model)) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
+        return JSON.stringify({
+          // Use systemInstruction field for system prompt (prevents jailbreak)
+          systemInstruction: {
+            role: 'system',
+            parts: [{ text: systemInstruction }]
+          },
+          contents: [
+            ...cleanHistory,
+            { role: 'user', parts: [{ text: sanitizedUserMessage + turnInstruction }] }
+          ],
+          generationConfig
+        });
+      };
+
       try {
-        const response = await fetch(url, {
+        let response = await fetch(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'x-goog-api-key': key
           },
-          body: JSON.stringify({
-            // Use systemInstruction field for system prompt (prevents jailbreak)
-            systemInstruction: {
-              role: 'system',
-              parts: [{ text: systemInstruction }]
-            },
-            contents: [
-              ...cleanHistory,
-              { role: 'user', parts: [{ text: sanitizedUserMessage + turnInstruction }] }
-            ],
-            generationConfig: {
-              temperature: 0.6,
-              maxOutputTokens: sess.isVoiceCall ? 250 : 800
-            }
-          }),
-          signal: AbortSignal.timeout(12000)
+          body: buildBody(true),
+          signal: AbortSignal.timeout(15000)
         });
 
-        const data = await response.json();
+        let data = await response.json();
+        // If a specific Flash model rejects thinkingConfig with 400, immediately retry once without it
+        if (data.error && data.error.code === 400 && /thinking/i.test(data.error.message || '')) {
+          response = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key
+            },
+            body: buildBody(false),
+            signal: AbortSignal.timeout(15000)
+          });
+          data = await response.json();
+        }
+
         if (data.error) {
           lastError = data.error.message;
           controlRoom.recordAiUsage({ model, latencyMs: Date.now() - callStart, ok: false, provider: 'gemini' });
+          if (data.error.code === 404 || data.error.status === 'NOT_FOUND') {
+            modelUnavailableUntil.set(model, Date.now() + 30 * 60 * 1000);
+            console.warn(`[Gemini Text] Model ${model} returned 404 — caching unavailable for 30m`);
+            break; // Immediately move to next model without retrying dead model across all keys
+          }
           if (data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED' || data.error.code === 401) {
             markKeyCooldown(key, 20 * 60 * 1000);
           }
           continue; // Try next key
         }
 
-        const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        const candidate = data?.candidates?.[0];
+        const parts = candidate?.content?.parts || [];
+        const replyText = parts
+          .filter(p => p && !p.thought && typeof p.text === 'string')
+          .map(p => p.text)
+          .join('')
+          .trim();
         if (replyText) {
+          if (candidate?.finishReason === 'MAX_TOKENS') {
+            console.warn(`[Gemini Text] Warning: ${model} hit MAX_TOKENS (${replyText.length} chars)`);
+          }
           controlRoom.recordAiUsage({
             model,
             promptChars: systemInstruction.length + sanitizedUserMessage.length,
@@ -4901,7 +4943,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
           controlRoom.resolveIncident('gemini_failover');
           sess.history.push({ role: 'user', parts: [{ text: userMessage }] });
           sess.history.push({ role: 'model', parts: [{ text: replyText }] });
-          console.log(`[Gemini Text] Success using model: ${model} (language: ${detectedLang})`);
+          console.log(`[Gemini Text] Success using model: ${model} (${Date.now() - callStart}ms, ${replyText.length} chars, lang: ${detectedLang})`);
           return replyText;
         }
       } catch (err) {

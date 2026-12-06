@@ -174,7 +174,7 @@ class ControlRoomEngine {
     const cfg = {
       primaryGeminiModel: saved.primaryGeminiModel || 'auto',
       autoFallback: saved.autoFallback !== false,
-      waBatchWindowMs: typeof saved.waBatchWindowMs === 'number' ? saved.waBatchWindowMs : 2500,
+      waBatchWindowMs: typeof saved.waBatchWindowMs === 'number' ? saved.waBatchWindowMs : 800,
       autoCompactThreshold: typeof saved.autoCompactThreshold === 'number' ? saved.autoCompactThreshold : 10,
       groqApiKey: saved.groqApiKey || process.env.GROQ_API_KEY || '',
       groqModel: saved.groqModel || 'llama-3.3-70b-versatile',
@@ -266,8 +266,8 @@ class ControlRoomEngine {
           body: JSON.stringify({
             model: p.model,
             messages,
-            temperature: 0.4,
-            max_tokens: 450
+            temperature: 0.5,
+            max_tokens: 1500
           }),
           signal: AbortSignal.timeout(12000)
         });

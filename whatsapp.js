@@ -551,7 +551,7 @@ class WhatsAppAccountSession {
             // Merges rapid consecutive text messages (e.g. "hi" -> "price kiyada" -> "delivery free da") into 1 smart AI reply.
             const batchWindowMs = (db.data && db.data.brainConfig && typeof db.data.brainConfig.waBatchWindowMs === 'number')
               ? db.data.brainConfig.waBatchWindowMs
-              : 1800;
+              : 800;
             if (!isImage && !isVoiceNote && batchWindowMs > 0) {
               if (!this._msgBatchBuffer) this._msgBatchBuffer = new Map();
               const prevEntry = this._msgBatchBuffer.get(senderPhone) || { texts: [], gen: 0 };
@@ -650,6 +650,7 @@ class WhatsAppAccountSession {
                     parts: [{ text: m.text }]
                   }))
                 };
+                try { await this.sock.sendPresenceUpdate('composing', remoteJid); } catch (_) {}
                 aiReply = await this.manager.aiReplyHandler(text.trim(), tempSess);
                 if (this.manager.orderCheckHandler) {
                   this.manager.orderCheckHandler(aiReply, tempSess, senderPhone);
@@ -813,8 +814,6 @@ class WhatsAppAccountSession {
                 });
               } else {
                 try {
-                  await this.sock.sendPresenceUpdate('composing', remoteJid);
-                  await delay(500);
                   await this.sock.sendPresenceUpdate('paused', remoteJid);
                 } catch (_) {}
 
