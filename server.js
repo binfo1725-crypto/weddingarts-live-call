@@ -4839,6 +4839,12 @@ async function getGeminiReply(userMessage, sess, userLang) {
   // Strip any [[ORDER:...]] tags from user input to prevent order forgery
   const sanitizedUserMessage = userMessage.replace(/\[\[ORDER:.*?\]\]/gi, '').replace(/\[\[CONFIRM_ORDER:.*?\]\]/gi, '').trim();
 
+  // Enforce strict unbreakable language mirror rule on every turn (unless owner locked a single language mode)
+  const activeLangMode = settings.languageReplyMode || 'smart_match';
+  if (!sess.isVoiceCall && activeLangMode === 'smart_match') {
+    turnInstruction += `\n[STRICT LANGUAGE MIRROR RULE: Reply 100% in the EXACT SAME language and script (${detectedLang}) as the customer's message above — even if the dataset is written in a different language. NEVER switch scripts!]`;
+  }
+
   const keysToTry = getOrderedKeys(sess.apiKey);
   const preferredModel = (controlRoom.getBrainConfig(false).primaryGeminiModel || 'auto').trim();
   const modelsToTry = (preferredModel && preferredModel !== 'auto')

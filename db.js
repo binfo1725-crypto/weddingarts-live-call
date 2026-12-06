@@ -401,6 +401,7 @@ class Database {
       this.mongoBaileysCol = this.mongoDb.collection('baileys_auth');
       this.mongoAuditCol = this.mongoDb.collection('audit_logs');
       this.isMongoConnected = true;
+      this.isMongoHydrated = false;
       this.isMongoConnecting = false;
       this.mongoError = null;
       this.mongoReconnectAttempts = 0;
@@ -553,8 +554,10 @@ class Database {
         if (cloudData.warmer && !this.data.warmer) this.data.warmer = cloudData.warmer;
 
         this.saveToDiskSync();
+        this.isMongoHydrated = true;
         console.log(`🍃 [MongoDB Atlas] Restored & reconciled state from cloud: ${(this.data.orders || []).length} orders, ${(this.data.products || []).length} products, ${(this.data.licenses || []).length} licenses.`);
       } else {
+        this.isMongoHydrated = true;
         await this.syncToMongo();
         console.log('🌱 [MongoDB Atlas] Initialized and seeded cloud database with baseline records.');
       }
@@ -573,7 +576,7 @@ class Database {
   }
 
   async syncToMongo() {
-    if (!this.mongoStateCol || !this.isMongoConnected) return;
+    if (!this.mongoStateCol || !this.isMongoConnected || !this.isMongoHydrated) return;
     if (this._mongoSyncing) {
       this._mongoSyncQueued = true;
       return;

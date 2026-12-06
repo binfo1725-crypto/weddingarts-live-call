@@ -113,6 +113,9 @@ const AngryCustomerEscalationEngine = {
     if (detectedLang === 'Tamil') {
       return `🙏 *ஏற்பட்ட சிரமத்திற்கு நாங்கள் மிகவும் வருந்துகிறோம்!*\n\nஉங்கள் பிரச்சினை குறித்து நாங்கள் மிகவும் அக்கறை கொண்டுள்ளோம்.\n\n🚨 இது தொடர்பாக எமது Store Manager / Owner அவர்களுக்கு அவசர அறிவிப்பு (*Urgent Alert*) உடனடியாக அனுப்பப்பட்டுள்ளது.\n\nஉங்களின் இந்த பிரச்சினையை உடனடியாக தீர்த்து வைக்க எமது பொறுப்புள்ள அதிகாரி ஒருவர் சற்று நேரத்தில் உங்களை நேரடியாக தொடர்பு கொள்வார். தயவுசெய்து சிறிது நேரம் காத்திருங்கள்! 💕`;
     }
+    if (detectedLang === 'Singlish') {
+      return `🙏 *Ape sewaya nisa oyata athi una apahasuthawaya gana api hadawathinma samawa illanawa!*\n\nOyage me gataluwa ikmanata wisadanna ${sName} Store Owner / Manager ta danma *Urgent Escalation Alert* ekak yawuwa.\n\nSulu mohothakin ape senior team member kenek oya ekka direct contact wela meka wisadala dei. Karunakara poddak randi sitinna. Sthuthi! 💕`;
+    }
     if (detectedLang === 'Tanglish') {
       return `🙏 *Ungalukku erpatta shiramathirkku naanga romba mannikkanum!*\n\nUngaloda issue pathi naanga romba care panrom.\n\n🚨 Idhu sambandhama Store Manager / Owner ku ippave *Urgent Alert* anuppiyachu.\n\nSeekirame engaloda senior team member ungalukku direct call panni idhai solve panni tharuvaanga. Please konjam wait pannunga! Romba nandri! 💕`;
     }
@@ -357,9 +360,11 @@ const LanguageDetectionEngine = {
 
   resolveLanguageFromHistory(chatHistory = []) {
     if (!Array.isArray(chatHistory) || chatHistory.length === 0) return null;
-    // Check backwards from customer messages first
-    for (let i = chatHistory.length - 1; i >= 0; i--) {
-      const msg = chatHistory[i];
+    // ONLY inspect customer messages first so a previous AI greeting never overrides the customer's chosen language
+    const customerOnly = chatHistory.filter(m => m && (m.role === 'user' || m.sender === 'customer'));
+    const scanList = customerOnly.length > 0 ? customerOnly : chatHistory;
+    for (let i = scanList.length - 1; i >= 0; i--) {
+      const msg = scanList[i];
       const text = (msg.parts?.[0]?.text || msg.text || msg.messageText || '').trim();
       if (!text || text.startsWith('[Photo') || text.startsWith('[Voice') || text.startsWith('[OFFICIAL')) continue;
       if (/[\u0D80-\u0DFF]/.test(text)) return "Sinhala";
