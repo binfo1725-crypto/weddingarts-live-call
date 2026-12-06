@@ -142,14 +142,16 @@ const WHATSAPP_PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
 const CALL_SERVER_URL = process.env.CALL_SERVER_URL || `http://localhost:${PORT}`;
 
 const GEMINI_TEXT_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
   'gemini-flash-lite-latest'
 ];
 const GEMINI_TTS_MODELS = [
-  'gemini-2.5-flash-preview-tts',
-  'gemini-2.5-pro-preview-tts'
+  'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-lite-tts',
+  'gemini-2.5-flash-preview-tts'
 ];
 const VOICE_NAME = 'Leda'; // Exact soft, youthful, warm female voice profile from the app
 
@@ -4839,10 +4841,14 @@ async function getGeminiReply(userMessage, sess, userLang) {
   const sanitizedUserMessage = userMessage.replace(/\[\[ORDER:.*?\]\]/gi, '').replace(/\[\[CONFIRM_ORDER:.*?\]\]/gi, '').trim();
 
   const keysToTry = getOrderedKeys(sess.apiKey);
+  const preferredModel = (controlRoom.getBrainConfig(false).primaryGeminiModel || 'auto').trim();
+  const modelsToTry = (preferredModel && preferredModel !== 'auto')
+    ? [preferredModel, ...GEMINI_TEXT_MODELS.filter(m => m !== preferredModel)]
+    : GEMINI_TEXT_MODELS;
   let lastError = null;
 
-  // Auto-failover across available models and key pool
-  for (const model of GEMINI_TEXT_MODELS) {
+  // Auto-failover across available latest models and key pool
+  for (const model of modelsToTry) {
     for (const key of keysToTry) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const callStart = Date.now();

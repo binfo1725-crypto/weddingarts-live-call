@@ -82,7 +82,7 @@ Return strict JSON matching these keys:
     }
   };
 
-  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-flash-lite-latest'];
+  const models = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-lite-latest'];
   for (const model of models) {
     for (const key of keys) {
       try {

@@ -4,7 +4,7 @@
 
 const { parseLkrAmount } = require('./commerceIntegrations.js');
 
-const GEMINI_TEXT_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const GEMINI_ADV_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-2.5-flash'];
 
 async function callGeminiJsonOrText(prompt, apiKey, imagePart = null, expectJson = false) {
   const key = String(apiKey || process.env.GEMINI_API_KEY || '').trim();
@@ -15,32 +15,36 @@ async function callGeminiJsonOrText(prompt, apiKey, imagePart = null, expectJson
   }
   parts.push({ text: prompt });
 
-  try {
-    const res = await fetch(`${GEMINI_TEXT_URL}?key=${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.4,
-          maxOutputTokens: 700,
-          ...(expectJson ? { responseMimeType: 'application/json' } : {})
-        }
-      }),
-      signal: AbortSignal.timeout(15000)
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    if (!text) return null;
-    if (expectJson) {
-      const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-      return JSON.parse(cleaned);
-    }
-    return text.trim();
-  } catch (_) {
-    return null;
+  for (const model of GEMINI_ADV_MODELS) {
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.4,
+            maxOutputTokens: 700,
+            ...(expectJson ? { responseMimeType: 'application/json' } : {})
+          }
+        }),
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      if (!text) continue;
+      if (expectJson) {
+        const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        return JSON.parse(cleaned);
+      }
+      return text.trim();
+    } catch (_) {}
   }
+  return null;
 }
 
 // ─── 1. AI Live Chat Copilot (Suggest Replies & 1-Click Polish) ───────────────

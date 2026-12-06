@@ -34,11 +34,15 @@ function registerControlRoomRoutes(app, {
     }
 
     const tgCfg = controlRoom.getTelegramConfig(true);
+    const activeModelLabel = (() => {
+      const m = controlRoom.getBrainConfig(false).primaryGeminiModel || 'auto';
+      return m === 'auto' ? 'Gemini 4 Hydrogen (Auto)' : m;
+    })();
     res.json({
       ok: true,
       bootChecks: [
         { id: 'mongo', label: 'Database', ok: true, detail: db.isMongoConnected ? 'MongoDB Atlas Live' : 'Local JSON Active' },
-        { id: 'gemini', label: 'Primary Brain', ok: hasGeminiKey, detail: hasGeminiKey ? 'Gemini 2.5 Flash Armed' : 'API Key Missing' },
+        { id: 'gemini', label: 'Primary Brain', ok: hasGeminiKey, detail: hasGeminiKey ? `${activeModelLabel} Armed` : 'API Key Missing' },
         { id: 'whatsapp', label: 'WhatsApp Lines', ok: waConnectedCount > 0, detail: `${waConnectedCount}/${waAccounts.length} Connected` },
         { id: 'agents', label: '20 AI Agents', ok: activeAgentsCount > 0, detail: `${activeAgentsCount}/${fleet.length} Active (${agentFleet.getOperatingMode().toUpperCase()})` },
         { id: 'telegram', label: 'Telegram Bot', ok: Boolean(tgCfg.status && tgCfg.status.connected), detail: tgCfg.status?.connected ? `@${tgCfg.status.botUsername}` : 'Standby' }

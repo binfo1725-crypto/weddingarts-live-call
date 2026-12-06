@@ -10,6 +10,12 @@ const { EventEmitter } = require('events');
 
 // Approximate USD per 1M tokens (blended) for live cost estimation
 const MODEL_COST_PER_1M = {
+  'gemini-4-hydrogen': 0.35,
+  'gemini-4-argon': 0.90,
+  'gemini-4-neon': 1.50,
+  'gemini-4-carbon': 2.50,
+  'gemini-3.8-flash': 0.30,
+  'gemini-3.5-flash-lite': 0.10,
   'gemini-2.5-flash': 0.30,
   'gemini-2.5-flash-lite': 0.10,
   'gemini-2.0-flash': 0.15,
@@ -166,6 +172,7 @@ class ControlRoomEngine {
   getBrainConfig(maskKeys = false) {
     const saved = (this.db && this.db.data && this.db.data.brainConfig) || {};
     const cfg = {
+      primaryGeminiModel: saved.primaryGeminiModel || 'auto',
       autoFallback: saved.autoFallback !== false,
       waBatchWindowMs: typeof saved.waBatchWindowMs === 'number' ? saved.waBatchWindowMs : 2500,
       autoCompactThreshold: typeof saved.autoCompactThreshold === 'number' ? saved.autoCompactThreshold : 10,
@@ -192,6 +199,9 @@ class ControlRoomEngine {
   saveBrainConfig(patch = {}) {
     if (!this.db.data.brainConfig) this.db.data.brainConfig = {};
     const cur = this.db.data.brainConfig;
+    if (typeof patch.primaryGeminiModel === 'string' && patch.primaryGeminiModel.trim()) {
+      cur.primaryGeminiModel = patch.primaryGeminiModel.trim();
+    }
     if (patch.autoFallback !== undefined) cur.autoFallback = Boolean(patch.autoFallback);
     if (patch.waBatchWindowMs !== undefined) cur.waBatchWindowMs = Math.max(0, Math.min(8000, parseInt(patch.waBatchWindowMs, 10) || 0));
     if (patch.autoCompactThreshold !== undefined) cur.autoCompactThreshold = Math.max(4, Math.min(40, parseInt(patch.autoCompactThreshold, 10) || 10));
