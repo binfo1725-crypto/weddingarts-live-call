@@ -141,11 +141,12 @@ const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN || '';
 const WHATSAPP_PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
 const CALL_SERVER_URL = process.env.CALL_SERVER_URL || `http://localhost:${PORT}`;
 
+const GEMINI_API_BASE = (process.env.GEMINI_API_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
 const GEMINI_TEXT_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
   'gemini-4-hydrogen',
+  'gemini-flash-latest',
   'gemini-flash-lite-latest'
 ];
 const modelUnavailableUntil = new Map(); // model -> epoch ms (skip 404 models for 30m)
@@ -2756,7 +2757,7 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
 
   for (const model of modelsToTry) {
     try {
-      const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const testUrl = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
       const testRes = await fetch(testUrl, {
         method: 'POST',
         headers: {
@@ -2765,7 +2766,7 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
         },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: 'Say OK' }] }],
-          generationConfig: { maxOutputTokens: 64 }
+          generationConfig: { maxOutputTokens: 256 }
         }),
         signal: AbortSignal.timeout(10000)
       });
@@ -2783,7 +2784,11 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
   }
 
   if (!verifiedModel) {
-    return res.status(400).json({ ok: false, error: lastErrMsg || 'Failed to verify key with Google AI Studio' });
+    const isGeoBlock = /location is not supported/i.test(lastErrMsg || '');
+    const friendlyErr = isGeoBlock
+      ? 'Google AI Studio blocked this server region ("User location is not supported"). Your API key is valid — move your Render service to a US region (Oregon / Ohio) or enable billing on Google AI Studio.'
+      : (lastErrMsg || 'Failed to verify key with Google AI Studio');
+    return res.status(400).json({ ok: false, error: friendlyErr });
   }
 
   // Key is verified and has live quota! Clear any cooldown and persist for active tenant + global settings
@@ -4848,7 +4853,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
       continue; // Skip recently 404/unavailable model without wasting round-trips
     }
     for (const key of keysToTry) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
       const callStart = Date.now();
       const buildBody = (allowThinkingConfig) => {
         const generationConfig = {
@@ -4885,8 +4890,8 @@ async function getGeminiReply(userMessage, sess, userLang) {
         });
 
         let data = await response.json();
-        // If a specific Flash model rejects thinkingConfig with 400, immediately retry once without it
-        if (data.error && data.error.code === 400 && /thinking/i.test(data.error.message || '')) {
+        // If a Flash model rejects thinkingConfig with HTTP 400 (e.g. "Request contains an invalid argument"), immediately retry once without it
+        if (data.error && data.error.code === 400 && /-flash/i.test(model)) {
           response = await fetch(url, {
             method: 'POST',
             headers: {
@@ -5059,7 +5064,7 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey) {
   // 1. Exclusive Engine: Official Google Gemini Live Voice AI (Leda HD)
   for (const model of GEMINI_TTS_MODELS) {
     for (const key of keysToTry) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
       const payload = {
         contents: [{ role: 'user', parts: [{ text: speechText }] }],
         generationConfig: {
@@ -5413,7 +5418,7 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
 
   for (const model of GEMINI_TEXT_MODELS) {
     for (const key of keysToTry) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
       const payload = {
         contents: [{
           role: 'user',
