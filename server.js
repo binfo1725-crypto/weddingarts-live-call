@@ -4718,16 +4718,9 @@ async function getGeminiReply(userMessage, sess, userLang) {
     return matchedFlow.response;
   }
 
-  // 4. Ultra-Fast Zero-Latency Hybrid Fast-Cache Engine (skip for image inputs so Vision context goes to Gemini)
+  // 4. Load store products & delivery setting (ALWAYS let live Gemini AI read the full dataset first — never bypass dataset with static canned replies!)
   const storeProducts = db.getProducts(activeBiz.id);
-  const fastReply = sess.isCustomerImage ? null : HybridFastCacheEngine.resolve(userMessage, activeBiz, storeProducts, detectedLang, settings);
   const deliveryEnabled = isDeliveryEnabled(settings);
-  if (fastReply) {
-    console.log(`[ai-engine] ⚡ Hybrid Fast-Cache instant reply (0ms API latency) for: "${(userMessage || '').substring(0, 40)}"`);
-    sess.history.push({ role: 'user', parts: [{ text: userMessage }] });
-    sess.history.push({ role: 'model', parts: [{ text: fastReply }] });
-    return fastReply;
-  }
 
   // 5. Live 20-Agent Autonomous Enterprise Fleet Routing & Audit
   const customerOrdersCount = sess.customerPhone
@@ -5144,7 +5137,7 @@ function buildSystemPrompt(sess, datasetText, userLang, userMessage, detectedLan
   const customerName = sess.customerName || 'Customer';
   const deliveryEnabled = isDeliveryEnabled(settings);
   const rawDataset = (typeof datasetText === 'string') ? datasetText : (activeBiz.dataset || '');
-  const ragDataset = retrieveRelevantDatasetChunks(rawDataset, userMessage || '', 4500);
+  const ragDataset = retrieveRelevantDatasetChunks(rawDataset, userMessage || '', 24000);
   const dataset = deliveryEnabled ? ragDataset : stripDeliveryDetailsFromDataset(ragDataset);
   const deliveryDisabledDirective = deliveryEnabled ? '' : buildDeliveryDisabledPromptBlock(activeBiz, settings);
 
@@ -5312,7 +5305,7 @@ CORE PRINCIPLES FOR CONSULTATIVE & INTELLIGENT SALES:
 2. 🧠 THOUGHTFUL CONVERSATION (හිතලා බලලා කතා කිරීම): Carefully analyze the customer's intent, tone, and specific inquiry. Do NOT give robotic or generic replies. Specifically address what they asked, acknowledge their needs, and explain clearly and patiently.
 3. 🤝 WARMTH, RESPECT & EMOTIONAL INTELLIGENCE: Treat every customer like a valued guest. Use polite, warm Sri Lankan hospitality in the customer's exact script (${detectedLang === 'Singlish' ? 'e.g. "Bohoma sthuthi!", "Mama oyata pahadili karannam", "Oyata wadath galapenne..."' : detectedLang === 'English' ? 'e.g. "Thank you!", "I would be happy to explain...", "The best option for you..."' : 'e.g. "ස්තූතියි", "ඔබට මම පැහැදිලි කරන්නම්", "ඔබට වඩාත් ගැළපෙන්නේ..."'}). Use gentle friendly emojis (😊, 🙏, ✨, 💼).
 4. ${sess.isVoiceCall ? '🎙️ VOICE CONVERSATION: Keep answers to 1 to 2 natural spoken sentences (around 20-35 words) so customer hears crystal-clear information.' : '📱 ELEGANT WHATSAPP FORMATTING: Use clean WhatsApp formatting with *bold* headers, • bullet points, and neat paragraph breaks. Do NOT use markdown # or **double asterisks**.'}
-5. 🚀 VALUE-DRIVEN SALES GUIDANCE: At the end of your answer, ${deliveryEnabled ? 'kindly ask a polite guiding question (e.g. ask if they would like to activate the 3-day free trial, view a demo, or have any questions) to help them move forward with confidence.' : 'if the customer is interested in ordering/buying, direct them straight to the Store Owner contact number listed above (never ask for their checkout details).'}
+5. 🚀 VALUE-DRIVEN SALES GUIDANCE: At the end of your answer, ${deliveryEnabled ? 'kindly ask a polite, relevant follow-up question based on what the customer asked to help them move forward with confidence.' : 'if the customer is interested in ordering/buying, direct them straight to the Store Owner contact number listed above (never ask for their checkout details).'}
 ${deliveryEnabled ? `6. 🏷️ If order is confirmed, append: [[ORDER: name=${customerName}|item=ITEM_NAME|amount=TOTAL_RS]]` : `6. 🚫 ORDER CHECKOUT DISABLED: NEVER ask for customer details or output order tags — always refer ready buyers to the Store Owner number above!`}
 7. 📸 If customer asks for photos of products with [PHOTO AVAILABLE], append: [[SEND_PHOTO: ProductName]]`;
 }

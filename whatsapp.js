@@ -724,7 +724,7 @@ class WhatsAppAccountSession {
               try {
                 if (typeof db.getAbTests === 'function' && typeof db.selectAbVariant === 'function') {
                   const runningTests = db.getAbTests(activeBiz.id).filter(t => t.status === 'running');
-                  const lowerMsg = (sanitizedText || '').toLowerCase();
+                  const lowerMsg = (cleanText || '').toLowerCase();
                   for (const ab of runningTests) {
                     const trig = (ab.trigger || 'general').toLowerCase().trim();
                     const matchesTrigger = trig === 'general' || trig === '*' || lowerMsg.includes(trig);
