@@ -84,4 +84,63 @@
       window.__nativeAlert(msg);
     }
   };
+
+  // ─── Crisp Light / Dark Executive Theme Toggle ─────────────────────────────
+  const THEME_STORAGE_KEY = 'omnisix_pro_theme';
+
+  function applyProTheme(mode, notify = false) {
+    const theme = mode === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-pro-theme', theme);
+    try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch (_) {}
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#f8fafc' : '#09090b');
+    const btn = document.getElementById('omnisix-theme-toggle-btn');
+    if (btn) {
+      btn.textContent = theme === 'light' ? '🌙 Dark' : '☀️ Light';
+      btn.title = theme === 'light' ? 'Switch to Obsidian Dark Mode' : 'Switch to Crisp Light Mode';
+    }
+    if (notify) {
+      showToast(theme === 'light' ? 'Switched to Crisp Light Mode' : 'Switched to Obsidian Dark Mode', 'info');
+    }
+  }
+
+  window.setProTheme = (mode) => applyProTheme(mode, true);
+  window.toggleProTheme = () => {
+    const cur = document.documentElement.getAttribute('data-pro-theme') === 'light' ? 'light' : 'dark';
+    applyProTheme(cur === 'light' ? 'dark' : 'light', true);
+  };
+
+  function mountThemeToggleButton() {
+    if (document.getElementById('omnisix-theme-toggle-btn')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'omnisix-theme-toggle-btn';
+    btn.onclick = window.toggleProTheme;
+    const header = document.getElementById('admin-header') || document.querySelector('header.navbar');
+    if (header) {
+      header.appendChild(btn);
+    } else {
+      btn.style.position = 'fixed';
+      btn.style.bottom = '16px';
+      btn.style.right = '16px';
+      btn.style.zIndex = '99999';
+      document.body.appendChild(btn);
+    }
+    const saved = (function () {
+      try { return localStorage.getItem(THEME_STORAGE_KEY) || 'dark'; } catch (_) { return 'dark'; }
+    })();
+    applyProTheme(saved, false);
+  }
+
+  // Apply saved theme immediately to avoid flash
+  try {
+    const initTheme = localStorage.getItem(THEME_STORAGE_KEY) || 'dark';
+    document.documentElement.setAttribute('data-pro-theme', initTheme);
+  } catch (_) {}
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mountThemeToggleButton);
+  } else {
+    mountThemeToggleButton();
+  }
 })();
