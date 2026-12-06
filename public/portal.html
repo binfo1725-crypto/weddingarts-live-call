@@ -3536,7 +3536,7 @@ table tr:hover td {
             <button type="button" onclick="insertCannedSnippet('/cod')">📦 COD Policy</button>
             <button type="button" onclick="insertCannedSnippet('/dispatch')">🚚 Courier Time</button>
             <button type="button" onclick="insertCannedSnippet('/thanks')">🙏 Sthuthiyi</button>
-            <button type="button" onclick="runInboxAiCopilot('suggest')" style="background:rgba(139,92,246,0.18);border-color:rgba(139,92,246,0.4);color:#ddd6fe;">✨ AI Suggest</button>
+            <button type="button" onclick="runInboxAiCopilot('suggest')" style="background:rgba(139,92,246,0.22);border-color:rgba(139,92,246,0.5);color:#ddd6fe;font-weight:700;">✨ 3-Tone Co-Pilot</button>
             <button type="button" onclick="runInboxAiCopilot('polish')" style="background:rgba(16,185,129,0.16);border-color:rgba(16,185,129,0.4);color:#6ee7b7;">🪄 Polish Draft</button>
             <button type="button" onclick="extractOrderFromActiveChat()" style="background:rgba(56,189,248,0.16);border-color:rgba(56,189,248,0.4);color:#7dd3fc;">⚡ Extract Order</button>
           </div>
@@ -7421,6 +7421,20 @@ async function askAiBusinessAnalyst() {
   } catch (e) { box.textContent = '⚠️ ' + e.message; }
 }
 
+let _lastCopilotDrafts = [];
+function applyCopilotDraft(idx, sendNow = false) {
+  const item = _lastCopilotDrafts[idx];
+  const input = document.getElementById('chat-reply-input');
+  const bar = document.getElementById('copilot-suggestions-bar');
+  if (!item || !input) return;
+  input.value = item.text;
+  input.focus();
+  if (bar) bar.classList.add('hidden');
+  if (sendNow && typeof sendAgentReply === 'function') {
+    sendAgentReply();
+  }
+}
+
 async function runInboxAiCopilot(mode) {
   const input = document.getElementById('chat-reply-input');
   const bar = document.getElementById('copilot-suggestions-bar');
@@ -7429,6 +7443,52 @@ async function runInboxAiCopilot(mode) {
     alert('කරුණාකර මුලින් කෙටි reply එකක් type කරන්න!');
     return;
   }
+  if (mode === 'suggest') {
+    if (!activeChatId) return alert('Select a chat first!');
+    if (bar) {
+      bar.classList.remove('hidden');
+      bar.innerHTML = '<div style="font-size:0.76rem;color:#c4b5fd;padding:4px 0;">⏳ Generating 3-Tone Co-Pilot Whisper drafts (Friendly / Executive / Sales Closer)...</div>';
+    }
+    try {
+      const res = await fetch('/api/copilot/suggest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chatId: activeChatId, draftText: draft })
+      });
+      const data = await res.json();
+      if (!data.ok || !Array.isArray(data.drafts) || data.drafts.length === 0) {
+        if (bar) bar.innerHTML = '<div style="font-size:0.75rem;color:#fca5a5;">⚠️ Could not generate Co-Pilot drafts right now.</div>';
+        return;
+      }
+      _lastCopilotDrafts = data.drafts;
+      const agentTag = data.recommendedAgent ? ` • 🤖 ${escapeHtml(data.recommendedAgent.name)}` : '';
+      if (bar) {
+        bar.innerHTML = `
+          <div style="width:100%;display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span style="font-size:0.74rem;font-weight:700;color:#c4b5fd;">⚡ Live Multi-Agent Co-Pilot (${escapeHtml(data.detectedLang || 'Auto')}${agentTag})</span>
+            <button type="button" onclick="document.getElementById('copilot-suggestions-bar').classList.add('hidden')" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:0.8rem;">✕</button>
+          </div>
+          <div style="width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;">
+            ${data.drafts.map((d, i) => `
+              <div style="background:rgba(15,23,42,0.75);border:1px solid ${escapeHtml(d.color || '#8b5cf6')}55;border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                <div>
+                  <div style="font-size:0.72rem;font-weight:800;color:${escapeHtml(d.color || '#c4b5fd')};margin-bottom:4px;">${escapeHtml(d.icon || '✨')} ${escapeHtml(d.tone || 'Draft')}</div>
+                  <div style="font-size:0.76rem;color:#e2e8f0;line-height:1.4;white-space:pre-wrap;">${escapeHtml(d.text)}</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn-secondary" style="flex:1;padding:4px 8px;font-size:0.72rem;" onclick="applyCopilotDraft(${i}, false)">📝 Edit</button>
+                  <button type="button" class="btn-primary" style="flex:1;padding:4px 8px;font-size:0.72rem;" onclick="applyCopilotDraft(${i}, true)">⚡ Send Now</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>`;
+      }
+    } catch (e) {
+      if (bar) bar.innerHTML = `<div style="font-size:0.75rem;color:#fca5a5;">⚠️ Co-Pilot error: ${escapeHtml(e.message)}</div>`;
+    }
+    return;
+  }
+
   try {
     const res = await fetch('/api/ai/copilot', {
       method: 'POST',
@@ -7440,10 +7500,6 @@ async function runInboxAiCopilot(mode) {
     if (mode === 'polish' && data.polished && input) {
       input.value = data.polished;
       input.focus();
-    } else if (bar && Array.isArray(data.suggestions)) {
-      bar.classList.remove('hidden');
-      bar.innerHTML = '<span style="font-size:0.72rem;font-weight:700;color:#c4b5fd;">✨ AI Copilot:</span>' +
-        data.suggestions.map(s => `<button type="button" class="btn-secondary" style="padding:4px 9px;font-size:0.74rem;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(s.text)}" onclick="document.getElementById('chat-reply-input').value=this.title;document.getElementById('chat-reply-input').focus();"><strong>${escapeHtml(s.label)}:</strong> ${escapeHtml(s.text)}</button>`).join('');
     }
   } catch (_) {}
 }

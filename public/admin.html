@@ -3360,6 +3360,13 @@ table tr:hover td {
     <span>Security &amp; Audit Logs</span>
     <span class="whatzi-badge-new" style="background:#10b981;">SOC2</span>
   </button>
+  <button class="tab-btn" onclick="showTab('agency')">
+    <div class="nav-pro-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+    </div>
+    <span>White-Label Agency</span>
+    <span class="whatzi-badge-new" style="background:#8b5cf6;">PRO</span>
+  </button>
   <button class="tab-btn" onclick="showTab('developer')">
     <div class="nav-pro-icon">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
@@ -3898,7 +3905,7 @@ table tr:hover td {
             <button type="button" onclick="insertCannedSnippet('/cod')">📦 COD Policy</button>
             <button type="button" onclick="insertCannedSnippet('/dispatch')">🚚 Courier Time</button>
             <button type="button" onclick="insertCannedSnippet('/thanks')">🙏 Sthuthiyi</button>
-            <button type="button" onclick="runInboxAiCopilot('suggest')" style="background:rgba(139,92,246,0.18);border-color:rgba(139,92,246,0.4);color:#ddd6fe;">✨ AI Suggest</button>
+            <button type="button" onclick="runInboxAiCopilot('suggest')" style="background:rgba(139,92,246,0.22);border-color:rgba(139,92,246,0.5);color:#ddd6fe;font-weight:700;">✨ 3-Tone Co-Pilot</button>
             <button type="button" onclick="runInboxAiCopilot('polish')" style="background:rgba(16,185,129,0.16);border-color:rgba(16,185,129,0.4);color:#6ee7b7;">🪄 Polish Draft</button>
             <button type="button" onclick="extractOrderFromActiveChat()" style="background:rgba(56,189,248,0.16);border-color:rgba(56,189,248,0.4);color:#7dd3fc;">⚡ Extract Order</button>
           </div>
@@ -6010,6 +6017,160 @@ table tr:hover td {
       </div>
     </div>
 
+    <!-- WHITE-LABEL AGENCY & SUB-RESELLER PANEL -->
+    <section id="tab-agency" class="glass-card hidden" style="padding:24px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;margin-bottom:20px;">
+        <div>
+          <h2 style="font-family:'Space Grotesk',sans-serif;font-size:1.4rem;font-weight:700;margin:0;">🌐 White-Label Agency &amp; Sub-Reseller Hub</h2>
+          <p style="font-size:0.84rem;color:var(--text-secondary);margin-top:4px;">Rebrand OmniSix AI with your own logo, colors &amp; custom domain, manage multi-tier agency partners, and generate monthly commission invoices.</p>
+        </div>
+        <button type="button" class="btn-secondary" onclick="loadAgencyPanel()">🔄 Refresh Agency Data</button>
+      </div>
+
+      <!-- KPI Summary -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:22px;">
+        <div style="background:#10121b;border:1px solid var(--card-border);border-radius:14px;padding:16px;">
+          <div style="font-size:0.74rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;">Active Agencies</div>
+          <div id="ag-kpi-resellers" style="font-size:1.6rem;font-weight:800;color:#10b981;margin-top:6px;">0</div>
+        </div>
+        <div style="background:#10121b;border:1px solid var(--card-border);border-radius:14px;padding:16px;">
+          <div style="font-size:0.74rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;">Assigned Client Seats</div>
+          <div id="ag-kpi-seats" style="font-size:1.6rem;font-weight:800;color:#38bdf8;margin-top:6px;">0</div>
+        </div>
+        <div style="background:#10121b;border:1px solid var(--card-border);border-radius:14px;padding:16px;">
+          <div style="font-size:0.74rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;">Agency Gross MRR</div>
+          <div id="ag-kpi-mrr" style="font-size:1.6rem;font-weight:800;color:#a78bfa;margin-top:6px;">Rs. 0</div>
+        </div>
+        <div style="background:#10121b;border:1px solid var(--card-border);border-radius:14px;padding:16px;">
+          <div style="font-size:0.74rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;">Partner Commissions</div>
+          <div id="ag-kpi-comm" style="font-size:1.6rem;font-weight:800;color:#f59e0b;margin-top:6px;">Rs. 0</div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px;margin-bottom:22px;">
+        <!-- White-Label Brand Studio -->
+        <div style="background:#10121b;border:1px solid var(--card-border);border-radius:16px;padding:20px;">
+          <h3 style="font-size:1.05rem;font-weight:700;margin:0 0 12px;">🎨 White-Label Brand Studio</h3>
+          <form onsubmit="saveAgencyBranding(event)" style="display:grid;gap:10px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Brand Name</label>
+                <input id="wl-brand-name" type="text" class="form-control" placeholder="e.g. Apex AI Cloud" required />
+              </div>
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Custom Domain (CNAME)</label>
+                <input id="wl-custom-domain" type="text" class="form-control" placeholder="app.youragency.lk" />
+              </div>
+            </div>
+            <div>
+              <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Tagline</label>
+              <input id="wl-tagline" type="text" class="form-control" placeholder="Autonomous WhatsApp & Voice AI Platform" />
+            </div>
+            <div>
+              <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Custom Logo URL (HTTPS PNG/SVG)</label>
+              <input id="wl-logo-url" type="url" class="form-control" placeholder="https://yourdomain.com/logo.png" />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Primary Color</label>
+                <input id="wl-primary-color" type="color" value="#10b981" style="width:100%;height:38px;border-radius:8px;border:1px solid var(--card-border);background:transparent;cursor:pointer;" />
+              </div>
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Accent Color</label>
+                <input id="wl-accent-color" type="color" value="#6366f1" style="width:100%;height:38px;border-radius:8px;border:1px solid var(--card-border);background:transparent;cursor:pointer;" />
+              </div>
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Support Phone</label>
+                <input id="wl-support-phone" type="text" class="form-control" placeholder="076 210 7801" />
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Support Email</label>
+                <input id="wl-support-email" type="email" class="form-control" placeholder="support@youragency.lk" />
+              </div>
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Custom Footer Text</label>
+                <input id="wl-footer-text" type="text" class="form-control" placeholder="© 2026 Your Agency" />
+              </div>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--text-secondary);cursor:pointer;margin-top:2px;">
+              <input id="wl-hide-powered" type="checkbox" style="accent-color:#10b981;" />
+              <span>Hide "Powered by OmniSix" badge across tenant portals</span>
+            </label>
+            <button type="submit" class="btn-primary" style="margin-top:4px;padding:10px;">💾 Save &amp; Apply White-Label Branding</button>
+          </form>
+        </div>
+
+        <!-- Add New Sub-Reseller / Agency Partner -->
+        <div style="background:#10121b;border:1px solid var(--card-border);border-radius:16px;padding:20px;">
+          <h3 style="font-size:1.05rem;font-weight:700;margin:0 0 12px;">🤝 Add Sub-Reseller / Agency Partner</h3>
+          <form onsubmit="createAgencyReseller(event)" style="display:grid;gap:10px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Partner Name</label>
+                <input id="res-name" type="text" class="form-control" placeholder="e.g. Kasun Perera" required />
+              </div>
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Agency Brand Name</label>
+                <input id="res-brand" type="text" class="form-control" placeholder="e.g. LankaBot Digital" required />
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Email</label>
+                <input id="res-email" type="email" class="form-control" placeholder="partner@agency.lk" />
+              </div>
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">WhatsApp Phone</label>
+                <input id="res-phone" type="text" class="form-control" placeholder="94771234567" />
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1.4fr 0.8fr 0.8fr;gap:10px;">
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Partner Custom Domain</label>
+                <input id="res-domain" type="text" class="form-control" placeholder="ai.lankabot.lk" />
+              </div>
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Seat Limit</label>
+                <input id="res-seats" type="number" class="form-control" value="15" min="1" max="500" />
+              </div>
+              <div>
+                <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Commission %</label>
+                <input id="res-comm" type="number" class="form-control" value="25" min="0" max="80" />
+              </div>
+            </div>
+            <div>
+              <label style="font-size:0.76rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Assign Client Stores (Hold Ctrl for multiple)</label>
+              <select id="res-businesses" multiple class="form-control" style="min-height:76px;"></select>
+            </div>
+            <button type="submit" class="btn-primary" style="margin-top:4px;padding:10px;">➕ Create Sub-Reseller Partner</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Resellers Table -->
+      <div style="background:#10121b;border:1px solid var(--card-border);border-radius:16px;padding:18px;overflow-x:auto;">
+        <h3 style="font-size:1rem;font-weight:700;margin:0 0 12px;">📋 Active Sub-Resellers &amp; Monthly Billing Statements</h3>
+        <table style="width:100%;border-collapse:collapse;font-size:0.82rem;">
+          <thead>
+            <tr style="border-bottom:1px solid var(--card-border);color:var(--text-muted);text-align:left;">
+              <th style="padding:10px 8px;">Agency &amp; Partner</th>
+              <th style="padding:10px 8px;">Domain / Contact</th>
+              <th style="padding:10px 8px;">Seats</th>
+              <th style="padding:10px 8px;">Gross MRR</th>
+              <th style="padding:10px 8px;">Commission</th>
+              <th style="padding:10px 8px;">Net Payable</th>
+              <th style="padding:10px 8px;">Status</th>
+              <th style="padding:10px 8px;text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="agency-resellers-tbody">
+            <tr><td colspan="8" style="padding:20px;text-align:center;color:var(--text-muted);">Click Refresh or add your first agency partner above.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -7971,6 +8132,7 @@ function showTab(tabName) {
       products: 'Products & Pricing Catalog',
       business: 'Business Knowledge Dataset',
       stores: 'Multi-Store Management Hub',
+      agency: 'White-Label Agency & Resellers',
       licenses: 'License KeyGen & SaaS Clients'
     },
     si: {
@@ -8062,6 +8224,7 @@ function showTab(tabName) {
   }
 
   if (tabName === 'agents') loadAgentFleet();
+  if (tabName === 'agency') loadAgencyPanel();
   if (tabName === 'roi') calculateROI();
   if (tabName === 'walinks') generateWALink();
   if (tabName === 'overview') fetchOverview();
@@ -10164,6 +10327,20 @@ async function askAiBusinessAnalyst() {
   } catch (e) { box.textContent = '⚠️ ' + e.message; }
 }
 
+let _lastCopilotDrafts = [];
+function applyCopilotDraft(idx, sendNow = false) {
+  const item = _lastCopilotDrafts[idx];
+  const input = document.getElementById('chat-reply-input');
+  const bar = document.getElementById('copilot-suggestions-bar');
+  if (!item || !input) return;
+  input.value = item.text;
+  input.focus();
+  if (bar) bar.classList.add('hidden');
+  if (sendNow && typeof sendAgentReply === 'function') {
+    sendAgentReply();
+  }
+}
+
 async function runInboxAiCopilot(mode) {
   const input = document.getElementById('chat-reply-input');
   const bar = document.getElementById('copilot-suggestions-bar');
@@ -10172,6 +10349,52 @@ async function runInboxAiCopilot(mode) {
     alert('කරුණාකර මුලින් කෙටි reply එකක් type කරන්න!');
     return;
   }
+  if (mode === 'suggest') {
+    if (!activeChatId) return alert('Select a chat first!');
+    if (bar) {
+      bar.classList.remove('hidden');
+      bar.innerHTML = '<div style="font-size:0.76rem;color:#c4b5fd;padding:4px 0;">⏳ Generating 3-Tone Co-Pilot Whisper drafts (Friendly / Executive / Sales Closer)...</div>';
+    }
+    try {
+      const res = await fetch('/api/copilot/suggest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chatId: activeChatId, draftText: draft })
+      });
+      const data = await res.json();
+      if (!data.ok || !Array.isArray(data.drafts) || data.drafts.length === 0) {
+        if (bar) bar.innerHTML = '<div style="font-size:0.75rem;color:#fca5a5;">⚠️ Could not generate Co-Pilot drafts right now.</div>';
+        return;
+      }
+      _lastCopilotDrafts = data.drafts;
+      const agentTag = data.recommendedAgent ? ` • 🤖 ${escapeHtml(data.recommendedAgent.name)}` : '';
+      if (bar) {
+        bar.innerHTML = `
+          <div style="width:100%;display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span style="font-size:0.74rem;font-weight:700;color:#c4b5fd;">⚡ Live Multi-Agent Co-Pilot (${escapeHtml(data.detectedLang || 'Auto')}${agentTag})</span>
+            <button type="button" onclick="document.getElementById('copilot-suggestions-bar').classList.add('hidden')" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:0.8rem;">✕</button>
+          </div>
+          <div style="width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;">
+            ${data.drafts.map((d, i) => `
+              <div style="background:rgba(15,23,42,0.75);border:1px solid ${escapeHtml(d.color || '#8b5cf6')}55;border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                <div>
+                  <div style="font-size:0.72rem;font-weight:800;color:${escapeHtml(d.color || '#c4b5fd')};margin-bottom:4px;">${escapeHtml(d.icon || '✨')} ${escapeHtml(d.tone || 'Draft')}</div>
+                  <div style="font-size:0.76rem;color:#e2e8f0;line-height:1.4;white-space:pre-wrap;">${escapeHtml(d.text)}</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn-secondary" style="flex:1;padding:4px 8px;font-size:0.72rem;" onclick="applyCopilotDraft(${i}, false)">📝 Edit</button>
+                  <button type="button" class="btn-primary" style="flex:1;padding:4px 8px;font-size:0.72rem;" onclick="applyCopilotDraft(${i}, true)">⚡ Send Now</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>`;
+      }
+    } catch (e) {
+      if (bar) bar.innerHTML = `<div style="font-size:0.75rem;color:#fca5a5;">⚠️ Co-Pilot error: ${escapeHtml(e.message)}</div>`;
+    }
+    return;
+  }
+
   try {
     const res = await fetch('/api/ai/copilot', {
       method: 'POST',
@@ -10183,10 +10406,6 @@ async function runInboxAiCopilot(mode) {
     if (mode === 'polish' && data.polished && input) {
       input.value = data.polished;
       input.focus();
-    } else if (bar && Array.isArray(data.suggestions)) {
-      bar.classList.remove('hidden');
-      bar.innerHTML = '<span style="font-size:0.72rem;font-weight:700;color:#c4b5fd;">✨ AI Copilot:</span>' +
-        data.suggestions.map(s => `<button type="button" class="btn-secondary" style="padding:4px 9px;font-size:0.74rem;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(s.text)}" onclick="document.getElementById('chat-reply-input').value=this.title;document.getElementById('chat-reply-input').focus();"><strong>${escapeHtml(s.label)}:</strong> ${escapeHtml(s.text)}</button>`).join('');
     }
   } catch (_) {}
 }
@@ -11116,6 +11335,154 @@ async function restartWhatsAppSession() {
       qrLoading.innerHTML = `<div style="font-size:1.6rem;margin-bottom:8px;">⚠️</div><div>QR request failed. Click Refresh Barcode to retry.</div>`;
     }
   }
+}
+
+async function loadAgencyPanel() {
+  try {
+    const [bRes, rRes] = await Promise.all([
+      fetch('/api/agency/branding'),
+      fetch('/api/agency/resellers')
+    ]);
+    const bData = await bRes.json();
+    if (bData.ok && bData.branding) {
+      const b = bData.branding;
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+      setVal('wl-brand-name', b.brandName);
+      setVal('wl-custom-domain', b.customDomain);
+      setVal('wl-tagline', b.tagline);
+      setVal('wl-logo-url', b.logoUrl);
+      setVal('wl-primary-color', b.primaryColor || '#10b981');
+      setVal('wl-accent-color', b.accentColor || '#6366f1');
+      setVal('wl-support-phone', b.supportPhone);
+      setVal('wl-support-email', b.supportEmail);
+      setVal('wl-footer-text', b.footerText);
+      const hp = document.getElementById('wl-hide-powered');
+      if (hp) hp.checked = !!b.hidePoweredBy;
+    }
+
+    const rData = await rRes.json();
+    if (rData.ok) {
+      const s = rData.summary || {};
+      const setText = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+      setText('ag-kpi-resellers', `${s.activeResellers || 0} / ${s.totalResellers || 0}`);
+      setText('ag-kpi-seats', String(s.totalAssignedSeats || 0));
+      setText('ag-kpi-mrr', `Rs. ${(s.totalGrossMrrLkr || 0).toLocaleString()}`);
+      setText('ag-kpi-comm', `Rs. ${(s.totalCommissionLkr || 0).toLocaleString()}`);
+
+      const bizSel = document.getElementById('res-businesses');
+      if (bizSel && Array.isArray(rData.businesses)) {
+        bizSel.innerHTML = rData.businesses.map(biz => `<option value="${escapeHtml(biz.id)}">${escapeHtml(biz.name)} (${escapeHtml(biz.plan)})</option>`).join('');
+      }
+
+      const tbody = document.getElementById('agency-resellers-tbody');
+      if (tbody) {
+        if (!rData.resellers || rData.resellers.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="8" style="padding:20px;text-align:center;color:var(--text-muted);">No sub-reseller partners yet. Add your first white-label agency above!</td></tr>';
+        } else {
+          tbody.innerHTML = rData.resellers.map(r => {
+            const m = r.metrics || {};
+            const isAct = r.active !== false;
+            return `<tr style="border-bottom:1px solid var(--card-border);">
+              <td style="padding:10px 8px;"><strong>${escapeHtml(r.agencyBrand)}</strong><div style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(r.name)}</div></td>
+              <td style="padding:10px 8px;"><div>${escapeHtml(r.customDomain || 'Default Domain')}</div><div style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(r.phone || r.email || '-')}</div></td>
+              <td style="padding:10px 8px;font-weight:700;">${m.assignedCount || 0} / ${m.seatLimit || 10}</td>
+              <td style="padding:10px 8px;">Rs. ${(m.grossMrrLkr || 0).toLocaleString()}</td>
+              <td style="padding:10px 8px;color:#f59e0b;font-weight:700;">${m.commissionPct || 0}% (Rs. ${(m.commissionLkr || 0).toLocaleString()})</td>
+              <td style="padding:10px 8px;color:#10b981;font-weight:800;">Rs. ${(m.netPayableLkr || 0).toLocaleString()}</td>
+              <td style="padding:10px 8px;"><span style="padding:3px 8px;border-radius:12px;font-size:0.72rem;font-weight:700;background:${isAct ? 'rgba(16,185,129,0.16)' : 'rgba(244,63,94,0.16)'};color:${isAct ? '#10b981' : '#f43f5e'};">${isAct ? 'ACTIVE' : 'PAUSED'}</span></td>
+              <td style="padding:10px 8px;text-align:right;white-space:nowrap;">
+                <a href="/api/agency/resellers/${encodeURIComponent(r.id)}/invoice" target="_blank" class="btn-secondary" style="padding:4px 8px;font-size:0.72rem;text-decoration:none;">🖨️ Invoice</a>
+                <button type="button" class="btn-secondary" style="padding:4px 8px;font-size:0.72rem;margin-left:4px;" onclick="toggleAgencyReseller('${escapeHtml(r.id)}', ${!isAct})">${isAct ? '⏸️' : '▶️'}</button>
+                <button type="button" class="btn-secondary" style="padding:4px 8px;font-size:0.72rem;margin-left:4px;color:#f43f5e;" onclick="deleteAgencyReseller('${escapeHtml(r.id)}')">🗑️</button>
+              </td>
+            </tr>`;
+          }).join('');
+        }
+      }
+    }
+  } catch (e) {
+    console.error('loadAgencyPanel error:', e);
+  }
+}
+
+async function saveAgencyBranding(e) {
+  e.preventDefault();
+  try {
+    const payload = {
+      brandName: document.getElementById('wl-brand-name')?.value?.trim(),
+      customDomain: document.getElementById('wl-custom-domain')?.value?.trim(),
+      tagline: document.getElementById('wl-tagline')?.value?.trim(),
+      logoUrl: document.getElementById('wl-logo-url')?.value?.trim(),
+      primaryColor: document.getElementById('wl-primary-color')?.value,
+      accentColor: document.getElementById('wl-accent-color')?.value,
+      supportPhone: document.getElementById('wl-support-phone')?.value?.trim(),
+      supportEmail: document.getElementById('wl-support-email')?.value?.trim(),
+      footerText: document.getElementById('wl-footer-text')?.value?.trim(),
+      hidePoweredBy: !!document.getElementById('wl-hide-powered')?.checked
+    };
+    const res = await fetch('/api/agency/branding', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok && data.branding) {
+      if (typeof window.applyWhiteLabelBranding === 'function') window.applyWhiteLabelBranding(data.branding);
+      alert('✅ White-Label Branding saved & applied live!');
+    } else {
+      alert('⚠️ ' + (data.error || 'Failed to save branding'));
+    }
+  } catch (err) { alert('⚠️ ' + err.message); }
+}
+
+async function createAgencyReseller(e) {
+  e.preventDefault();
+  try {
+    const sel = document.getElementById('res-businesses');
+    const assignedBusinessIds = sel ? Array.from(sel.selectedOptions).map(o => o.value) : [];
+    const payload = {
+      name: document.getElementById('res-name')?.value?.trim(),
+      agencyBrand: document.getElementById('res-brand')?.value?.trim(),
+      email: document.getElementById('res-email')?.value?.trim(),
+      phone: document.getElementById('res-phone')?.value?.trim(),
+      customDomain: document.getElementById('res-domain')?.value?.trim(),
+      seatLimit: parseInt(document.getElementById('res-seats')?.value || '15', 10),
+      commissionPct: parseFloat(document.getElementById('res-comm')?.value || '25'),
+      assignedBusinessIds
+    };
+    const res = await fetch('/api/agency/resellers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      e.target.reset();
+      alert('✅ Sub-Reseller Agency Partner created!');
+      loadAgencyPanel();
+    } else {
+      alert('⚠️ ' + (data.error || 'Failed to create reseller'));
+    }
+  } catch (err) { alert('⚠️ ' + err.message); }
+}
+
+async function toggleAgencyReseller(id, active) {
+  try {
+    await fetch(`/api/agency/resellers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active })
+    });
+    loadAgencyPanel();
+  } catch (_) {}
+}
+
+async function deleteAgencyReseller(id) {
+  if (!confirm('Remove this sub-reseller partner?')) return;
+  try {
+    await fetch(`/api/agency/resellers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    loadAgencyPanel();
+  } catch (_) {}
 }
 
 async function logoutAccount(accId) {

@@ -138,9 +138,56 @@
     document.documentElement.setAttribute('data-pro-theme', initTheme);
   } catch (_) {}
 
+  // ─── White-Label Agency Live Branding Auto-Apply ────────────────────────────
+  function applyWhiteLabelBranding(brand) {
+    if (!brand || typeof brand !== 'object') return;
+    try {
+      if (brand.brandName) {
+        document.querySelectorAll('.whatzi-brand-title').forEach(el => { el.textContent = brand.brandName; });
+        if (document.title && /OmniSix/i.test(document.title)) {
+          document.title = document.title.replace(/OmniSix AI/gi, brand.brandName);
+        }
+      }
+      if (brand.footerText || brand.brandName) {
+        document.querySelectorAll('.whatzi-footer-title').forEach(el => {
+          el.textContent = brand.footerText || (brand.brandName + ' CRM');
+        });
+      }
+      if (brand.logoUrl && /^https?:\/\//i.test(brand.logoUrl)) {
+        document.querySelectorAll('.whatzi-brand-logo-circle').forEach(el => {
+          el.innerHTML = '';
+          const img = document.createElement('img');
+          img.src = brand.logoUrl;
+          img.alt = brand.brandName || 'Brand';
+          img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:50%;';
+          el.appendChild(img);
+        });
+      }
+      if (brand.primaryColor && /^#[0-9a-fA-F]{6}$/.test(brand.primaryColor)) {
+        document.documentElement.style.setProperty('--accent-emerald', brand.primaryColor);
+        document.documentElement.style.setProperty('--brand-primary', brand.primaryColor);
+      }
+      if (brand.accentColor && /^#[0-9a-fA-F]{6}$/.test(brand.accentColor)) {
+        document.documentElement.style.setProperty('--brand-accent', brand.accentColor);
+      }
+    } catch (_) {}
+  }
+  window.applyWhiteLabelBranding = applyWhiteLabelBranding;
+
+  function fetchAndApplyWhiteLabel() {
+    fetch('/api/agency/branding')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d && d.ok && d.branding) applyWhiteLabelBranding(d.branding); })
+      .catch(() => {});
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mountThemeToggleButton);
+    document.addEventListener('DOMContentLoaded', () => {
+      mountThemeToggleButton();
+      fetchAndApplyWhiteLabel();
+    });
   } else {
     mountThemeToggleButton();
+    fetchAndApplyWhiteLabel();
   }
 })();

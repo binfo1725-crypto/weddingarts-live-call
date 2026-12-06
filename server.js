@@ -111,6 +111,7 @@ const {
 const { registerHealthRoutes } = require('./routes/health.js');
 const { registerAgentRoutes } = require('./routes/agents.js');
 const { registerControlRoomRoutes } = require('./routes/controlRoom.js');
+const { registerCopilotAgencyRoutes } = require('./routes/copilotAgency.js');
 const waEngine = require('./whatsapp.js');
 const { generateInvoicePdf } = require('./invoiceGenerator.js');
 const categoryProfiles = require('./categoryProfiles.js');
@@ -2421,6 +2422,21 @@ registerControlRoomRoutes(app, {
   getOrderedKeys,
   resolveReqBusinessId,
   isTenantReq,
+  requireSessionAuth,
+  requireAdminAuth
+});
+registerCopilotAgencyRoutes(app, {
+  db,
+  agentFleet,
+  controlRoom,
+  LanguageDetectionEngine,
+  buildCustomerMemoryProfile,
+  buildCustomerMemoryPromptBlock,
+  retrieveRelevantDatasetChunks,
+  getOrderedKeys,
+  GEMINI_API_BASE,
+  GEMINI_TEXT_MODELS,
+  resolveReqBusinessId,
   requireSessionAuth,
   requireAdminAuth
 });

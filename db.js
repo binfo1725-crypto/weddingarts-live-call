@@ -535,7 +535,7 @@ class Database {
         }
 
         // Reconcile array collections by id cleanly
-        for (const col of ['contacts', 'broadcasts', 'leads', 'callLogs', 'kanbanDeals', 'forms', 'webhooks', 'quickReplies', 'staff', 'apiKeys']) {
+        for (const col of ['contacts', 'broadcasts', 'leads', 'callLogs', 'kanbanDeals', 'forms', 'webhooks', 'quickReplies', 'staff', 'apiKeys', 'agencyResellers']) {
           if (Array.isArray(cloudData[col])) {
             const localList = Array.isArray(this.data[col]) ? this.data[col] : [];
             const idMap = new Map(localList.map(item => [item.id || item.key, item]));
@@ -551,6 +551,7 @@ class Database {
             this.data[mapKey] = { ...cloudData[mapKey], ...(this.data[mapKey] || {}) };
           }
         }
+        if (cloudData.agencyBranding && !this.data.agencyBranding) this.data.agencyBranding = cloudData.agencyBranding;
         if (cloudData.warmer && !this.data.warmer) this.data.warmer = cloudData.warmer;
 
         this.saveToDiskSync();
