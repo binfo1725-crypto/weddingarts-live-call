@@ -7,6 +7,7 @@ const {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   delay,
   Browsers,
   downloadMediaMessage,
@@ -38,6 +39,31 @@ if (!fs.existsSync(DEFAULT_AUTH_DIR)) {
 }
 if (!fs.existsSync(MULTI_AUTH_DIR)) {
   try { fs.mkdirSync(MULTI_AUTH_DIR, { recursive: true }); } catch (e) {}
+}
+
+let _cachedWaVersion = null;
+let _cachedWaVersionAt = 0;
+
+async function resolveLiveWaVersion(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && _cachedWaVersion && (now - _cachedWaVersionAt) < 30 * 60 * 1000) {
+    return _cachedWaVersion;
+  }
+  try {
+    const live = await fetchLatestWaWebVersion();
+    if (live && Array.isArray(live.version) && live.version.length === 3 && live.isLatest) {
+      _cachedWaVersion = live.version;
+      _cachedWaVersionAt = now;
+      console.log(`[whatsapp] Resolved live WA Web version: [${live.version.join(', ')}]`);
+      return live.version;
+    }
+  } catch (e) {
+    console.warn('[whatsapp] fetchLatestWaWebVersion warning:', e.message);
+  }
+  const fallback = await fetchLatestBaileysVersion();
+  _cachedWaVersion = fallback.version;
+  _cachedWaVersionAt = now;
+  return fallback.version;
 }
 
 // ─── Individual WhatsApp Account Session ─────────────────────────────────────
@@ -102,14 +128,14 @@ class WhatsAppAccountSession {
       this.state = state;
       this.saveCreds = saveCreds;
 
-      const { version } = await fetchLatestBaileysVersion();
+      const version = await resolveLiveWaVersion();
 
       this.sock = makeWASocket({
         version,
         auth: this.state,
         printQRInTerminal: false,
         logger: pino({ level: 'silent' }),
-        browser: ['OmniSix AI (' + this.id + ')', 'Chrome', '120.0.0'],
+        browser: ['OmniSix AI (' + this.id + ')', 'Chrome', '128.0.0'],
         syncFullHistory: false,
         generateHighQualityLinkPreview: false,
         connectTimeoutMs: 60000,
@@ -148,6 +174,9 @@ class WhatsAppAccountSession {
           this.qrDataUrl = null;
           if (this.isDestroyed) return;
           const statusCode = lastDisconnect?.error?.output?.statusCode;
+          if (statusCode === 405) {
+            _cachedWaVersion = null; // Force fresh WA Web version fetch on HTTP 405
+          }
           const isLoggedOut = statusCode === DisconnectReason.loggedOut;
           const isReplaced = statusCode === DisconnectReason.connectionReplaced;
           const shouldReconnect = !isLoggedOut && !isReplaced;
