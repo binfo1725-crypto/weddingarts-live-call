@@ -41,6 +41,7 @@ if (!fs.existsSync(MULTI_AUTH_DIR)) {
   try { fs.mkdirSync(MULTI_AUTH_DIR, { recursive: true }); } catch (e) {}
 }
 
+const FALLBACK_WA_VERSION = [2, 3000, 1057578925];
 let _cachedWaVersion = null;
 let _cachedWaVersionAt = 0;
 
@@ -50,7 +51,12 @@ async function resolveLiveWaVersion(forceRefresh = false) {
     return _cachedWaVersion;
   }
   try {
-    const live = await fetchLatestWaWebVersion();
+    const live = await fetchLatestWaWebVersion({
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+        'Accept': '*/*'
+      }
+    });
     if (live && Array.isArray(live.version) && live.version.length === 3 && live.isLatest) {
       _cachedWaVersion = live.version;
       _cachedWaVersionAt = now;
@@ -60,10 +66,10 @@ async function resolveLiveWaVersion(forceRefresh = false) {
   } catch (e) {
     console.warn('[whatsapp] fetchLatestWaWebVersion warning:', e.message);
   }
-  const fallback = await fetchLatestBaileysVersion();
-  _cachedWaVersion = fallback.version;
+  console.warn(`[whatsapp] Using verified fallback WA Web version: [${FALLBACK_WA_VERSION.join(', ')}]`);
+  _cachedWaVersion = FALLBACK_WA_VERSION;
   _cachedWaVersionAt = now;
-  return fallback.version;
+  return FALLBACK_WA_VERSION;
 }
 
 // ─── Individual WhatsApp Account Session ─────────────────────────────────────
@@ -154,6 +160,7 @@ class WhatsAppAccountSession {
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
+          this.isStarting = false;
           this.rawQr = qr;
           try {
             this.qrDataUrl = await QRCode.toDataURL(qr, {
@@ -172,6 +179,7 @@ class WhatsAppAccountSession {
         if (connection === 'close') {
           this.connected = false;
           this.qrDataUrl = null;
+          this.isStarting = false;
           if (this.isDestroyed) return;
           const statusCode = lastDisconnect?.error?.output?.statusCode;
           if (statusCode === 405) {
@@ -183,18 +191,21 @@ class WhatsAppAccountSession {
           console.warn(`[whatsapp-acc:${this.id}] Connection closed (${statusCode}). Reconnecting: ${shouldReconnect}`);
 
           if (isReplaced) {
-            this.statusText = 'Session replaced by another device. Scan QR to reconnect.';
+            this.statusText = 'Session replaced by another device. Click Refresh Barcode to reconnect.';
             this.syncDb();
             return;
           }
 
           this.statusText = shouldReconnect
-            ? 'Reconnecting to WhatsApp...'
-            : 'Logged out. Please scan new QR code.';
+            ? `Disconnected (code ${statusCode || 'network'}). Reconnecting for fresh QR...`
+            : 'Logged out. Generating new QR code...';
 
           this.syncDb();
 
           if (shouldReconnect) {
+            if (statusCode === 405 && this.reconnectAttempts >= 2) {
+              this.clearAuth();
+            }
             const waitMs = Math.min(10000, 2000 * Math.pow(1.5, this.reconnectAttempts++));
             setTimeout(() => {
               if (this.isDestroyed) return;
@@ -210,6 +221,7 @@ class WhatsAppAccountSession {
             }, 3000);
           }
         } else if (connection === 'open') {
+          this.isStarting = false;
           const userJid = this.sock.user?.id || '';
           const connectedPhone = userJid.split(':')[0] || userJid.split('@')[0];
 
@@ -1056,20 +1068,32 @@ class WhatsAppAccountSession {
     console.log(`[whatsapp-acc:${this.id}] Restarting session and requesting new QR code...`);
     this.cleanupSocket();
     this.isStarting = false;
+    this.reconnectAttempts = 0;
+    if (!this.connected) {
+      // Clear stale/corrupted Baileys auth state so WhatsApp always emits a fresh QR
+      this.clearAuth();
+    }
     this.qrDataUrl = null;
     this.rawQr = null;
     this.pairingCode = null;
     this.statusText = 'Generating fresh QR code...';
     this.syncDb();
-    await delay(1000);
+    await delay(800);
     await this.start();
 
-    // Await up to 5 seconds for fresh QR code
-    for (let i = 0; i < 10; i++) {
+    // Await up to 8 seconds for fresh QR code
+    for (let i = 0; i < 16; i++) {
       if (this.qrDataUrl || this.connected) break;
       await delay(500);
     }
-    return { ok: true, qrDataUrl: this.qrDataUrl, statusText: this.statusText };
+    return {
+      ok: true,
+      id: this.id,
+      connected: this.connected,
+      qrDataUrl: this.qrDataUrl,
+      pairingCode: this.pairingCode,
+      statusText: this.statusText
+    };
   }
 
   syncDb() {

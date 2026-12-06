@@ -8113,7 +8113,13 @@ function updatePairingModalDisplay(acc) {
   const qrLoading = document.getElementById('wa-qr-loading');
   const codeLabel = document.getElementById('wa-pairing-code-label');
 
-  if (acc.qrDataUrl) {
+  if (acc.connected) {
+    if (qrImg) qrImg.classList.add('hidden');
+    if (qrLoading) {
+      qrLoading.innerHTML = `<div style="font-size:1.8rem;margin-bottom:8px;">✅</div><div style="color:#10b981;font-weight:700;">WhatsApp Connected!</div><div style="font-size:0.74rem;margin-top:4px;opacity:0.85;">${escapeHtml(acc.phoneNumber ? ('+' + acc.phoneNumber) : 'Ready')}</div>`;
+      qrLoading.classList.remove('hidden');
+    }
+  } else if (acc.qrDataUrl) {
     if (qrImg) {
       qrImg.src = acc.qrDataUrl;
       qrImg.classList.remove('hidden');
@@ -8121,7 +8127,11 @@ function updatePairingModalDisplay(acc) {
     if (qrLoading) qrLoading.classList.add('hidden');
   } else {
     if (qrImg) qrImg.classList.add('hidden');
-    if (qrLoading) qrLoading.classList.remove('hidden');
+    if (qrLoading) {
+      const liveMsg = acc.statusText || 'Generating genuine WhatsApp QR Code...';
+      qrLoading.innerHTML = `<div style="font-size:1.6rem;margin-bottom:8px;">⏳</div><div>${escapeHtml(liveMsg)}</div>`;
+      qrLoading.classList.remove('hidden');
+    }
   }
 
   if (codeLabel && acc.pairingCode) {
@@ -8158,14 +8168,22 @@ async function openAddWhatsAppModal() {
   }
 }
 
-function openPairingForAccount(accId) {
+async function openPairingForAccount(accId) {
   activePairingAccountId = accId;
   const section = document.getElementById('wa-add-account-section');
   const title = document.getElementById('wa-pairing-title');
   if (title) title.innerHTML = `<span>📱</span> Pair Device (Account: ${escapeHtml(accId)})`;
   if (section) section.classList.remove('hidden');
-  section.scrollIntoView({ behavior: 'smooth' });
-  fetchWhatsAppStatus();
+  if (section) section.scrollIntoView({ behavior: 'smooth' });
+  await fetchWhatsAppStatus();
+  try {
+    const res = await fetch('/api/whatsapp/accounts');
+    const data = await res.json();
+    const acc = data?.accounts?.find(a => a.id === accId);
+    if (acc && !acc.connected && !acc.qrDataUrl) {
+      await restartWhatsAppSession();
+    }
+  } catch (e) {}
 }
 
 function closeAddWhatsAppSection() {
@@ -8208,18 +8226,24 @@ async function restartWhatsAppSession() {
   const qrImg = document.getElementById('wa-qr-img');
   const qrLoading = document.getElementById('wa-qr-loading');
   if (qrImg) qrImg.classList.add('hidden');
-  if (qrLoading) qrLoading.classList.remove('hidden');
+  if (qrLoading) {
+    qrLoading.innerHTML = `<div style="font-size:1.6rem;margin-bottom:8px;">🔄</div><div>Requesting fresh WhatsApp QR Code...</div>`;
+    qrLoading.classList.remove('hidden');
+  }
 
   try {
     const targetId = activePairingAccountId || 'store';
     const res = await fetch(`/api/whatsapp/accounts/${encodeURIComponent(targetId)}/restart`, { method: 'POST' });
     const data = await res.json();
-    if (data && data.qrDataUrl) {
+    if (data) {
       updatePairingModalDisplay(data);
     }
     setTimeout(fetchWhatsAppStatus, 1500);
   } catch(e) {
     console.error('restart error:', e);
+    if (qrLoading) {
+      qrLoading.innerHTML = `<div style="font-size:1.6rem;margin-bottom:8px;">⚠️</div><div>QR request failed. Click Refresh Barcode to retry.</div>`;
+    }
   }
 }
 
