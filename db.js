@@ -395,6 +395,7 @@ class Database {
       this.mongoDb = client.db('omnisix');
       mediaStore.initGridFs(this.mongoDb);
       this.mongoStateCol = this.mongoDb.collection('app_state');
+      this.mongoCollectionsCol = this.mongoDb.collection('app_collections');
       this.mongoOrdersCol = this.mongoDb.collection('orders');
       this.mongoProductsCol = this.mongoDb.collection('products');
       this.mongoBaileysCol = this.mongoDb.collection('baileys_auth');
@@ -410,9 +411,27 @@ class Database {
       console.log('🍃 [MongoDB Atlas] Connected successfully to Cloud Database (omnisix)!');
 
       // Reconcile state non-destructively (never overwrite newer local data)
+      // Supports both legacy single-doc omnisix_data and v2 per-collection sharded docs in app_collections
       const doc = await this.mongoStateCol.findOne({ _id: 'omnisix_data' });
-      if (doc && doc.data && doc.data.businesses && doc.data.businesses.length > 0) {
-        const cloudData = doc.data;
+      let shardedCollections = {};
+      try {
+        const colDocs = await this.mongoCollectionsCol.find({}).toArray();
+        const grouped = {};
+        for (const cd of colDocs) {
+          if (!cd || !cd.collection || !Array.isArray(cd.items)) continue;
+          if (!grouped[cd.collection]) grouped[cd.collection] = [];
+          grouped[cd.collection].push({ chunk: cd.chunk || 0, items: cd.items });
+        }
+        for (const [colName, chunks] of Object.entries(grouped)) {
+          chunks.sort((a, b) => a.chunk - b.chunk);
+          shardedCollections[colName] = chunks.flatMap(c => c.items);
+        }
+      } catch (shErr) {
+        console.warn('[MongoDB Atlas] Per-collection restore note:', shErr.message);
+      }
+
+      const cloudData = (doc && doc.data) ? { ...doc.data, ...shardedCollections } : null;
+      if (cloudData && cloudData.businesses && cloudData.businesses.length > 0) {
         // Merge Orders
         const orderMap = new Map((this.data.orders || []).map(o => [o.id, o]));
         if (Array.isArray(cloudData.orders)) {
@@ -584,9 +603,32 @@ class Database {
           });
         }
       }
+      // Upgrade #5: Per-collection chunked MongoDB persistence (eliminates 16MB single-doc BSON limit)
+      const SHARDED_COLS = ['businesses', 'products', 'orders', 'chats', 'contacts', 'leads', 'licenses'];
+      const CHUNK_SIZE = 200;
+      const metaSnapshot = { ...sanitized, shardedV2: true };
+
+      if (this.mongoCollectionsCol) {
+        for (const colName of SHARDED_COLS) {
+          const arr = Array.isArray(sanitized[colName]) ? sanitized[colName] : [];
+          delete metaSnapshot[colName];
+          const totalChunks = Math.max(1, Math.ceil(arr.length / CHUNK_SIZE));
+          for (let ci = 0; ci < totalChunks; ci++) {
+            const slice = arr.slice(ci * CHUNK_SIZE, (ci + 1) * CHUNK_SIZE);
+            await this.mongoCollectionsCol.updateOne(
+              { _id: `col_${colName}_${ci}` },
+              { $set: { collection: colName, chunk: ci, totalChunks, items: slice, lastUpdated: new Date() } },
+              { upsert: true }
+            );
+          }
+          // Clean up any stale higher chunks if collection shrank
+          await this.mongoCollectionsCol.deleteMany({ collection: colName, chunk: { $gte: totalChunks } });
+        }
+      }
+
       await this.mongoStateCol.updateOne(
         { _id: 'omnisix_data' },
-        { $set: { data: sanitized, lastUpdated: new Date() } },
+        { $set: { data: metaSnapshot, lastUpdated: new Date() } },
         { upsert: true }
       );
     } catch (err) {

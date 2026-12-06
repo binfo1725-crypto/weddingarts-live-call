@@ -102,6 +102,9 @@ const { AgentFleetManager } = require('./agentTeam.js');
 const agentFleet = new AgentFleetManager(db);
 const { ControlRoomEngine } = require('./controlRoom.js');
 const controlRoom = new ControlRoomEngine(db);
+const { registerHealthRoutes } = require('./routes/health.js');
+const { registerAgentRoutes } = require('./routes/agents.js');
+const { registerControlRoomRoutes } = require('./routes/controlRoom.js');
 const waEngine = require('./whatsapp.js');
 const { generateInvoicePdf } = require('./invoiceGenerator.js');
 const categoryProfiles = require('./categoryProfiles.js');
@@ -474,67 +477,8 @@ app.use(express.static(path.join(__dirname, 'public'), {
   }
 }));
 
-// ─── 📊 Production Observability & Health Probes ─────────────────────────────
-// Ultra-fast, zero-overhead 24/7 keep-alive endpoint for external uptime monitors (UptimeRobot, Cron-Job, etc.)
-app.all(['/ping', '/keepalive'], (req, res) => {
-  res.status(200).type('text/plain').send('PONG');
-});
-
-app.get('/health', (req, res) => {
-  if (!db.isMongoConnected) {
-    db.initMongo().catch(() => {});
-  }
-  const activeBiz = db.getActiveBusiness();
-  res.json({
-    status: 'ok',
-    database: db.isMongoConnected ? 'MongoDB Atlas (Connected)' : (db.mongoError ? `Local JSON (Atlas Error: ${db.mongoError})` : 'MongoDB Atlas (Connecting...)'),
-    activeBusiness: activeBiz.name,
-    sessions: sessions.size,
-    datasetChars: (activeBiz.dataset || '').length,
-    time: new Date().toISOString()
-  });
-});
-
-// Kubernetes / Render Readiness Probe
-app.get('/health/ready', (req, res) => {
-  res.status(200).json({
-    ready: true,
-    database: db.isMongoConnected ? 'MongoDB Atlas Connected' : 'Local JSON Fallback',
-    stores: (db.data.businesses || []).length
-  });
-});
-
-// Kubernetes / Render Liveness Probe
-app.get('/health/live', (req, res) => {
-  res.status(200).json({ live: true, uptime: Math.floor(process.uptime()) });
-});
-
-// Production System Metrics Endpoint
-app.get('/api/metrics', (req, res) => {
-  const mem = process.memoryUsage();
-  res.json({
-    ok: true,
-    uptimeSeconds: Math.floor(process.uptime()),
-    nodeVersion: process.version,
-    memory: {
-      rssMb: Math.round(mem.rss / 1024 / 1024),
-      heapTotalMb: Math.round(mem.heapTotal / 1024 / 1024),
-      heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024)
-    },
-    database: {
-      connected: db.isMongoConnected,
-      ordersCount: (db.data.orders || []).length,
-      productsCount: (db.data.products || []).length,
-      storesCount: (db.data.businesses || []).length
-    },
-    whatsapp: {
-      totalAccounts: waEngine && waEngine.manager ? waEngine.manager.sessions.size : 0,
-      connectedAccounts: waEngine && waEngine.manager ? Array.from(waEngine.manager.sessions.values()).filter(s => s.connected).length : 0
-    },
-    activeVoiceSessions: sessions.size,
-    timestamp: new Date().toISOString()
-  });
-});
+// ─── 📊 Production Observability & Health Probes (Modular routes/health.js) ──
+registerHealthRoutes(app, { db, sessions, waEngine });
 
 // Enterprise Audit Trail Log Endpoint
 app.get('/api/audit-logs', requireSessionAuth, (req, res) => {
@@ -2456,174 +2400,19 @@ app.post('/api/google-sheets/test-sync', requireSessionAuth, async (req, res) =>
   }
 });
 
-// ─── 🤖 Autonomous 20-Agent Enterprise Fleet Endpoints ───────────────────────
-app.get('/api/agents', requireSessionAuth, (req, res) => {
-  const fleet = agentFleet.getFleet();
-  const mode = agentFleet.getOperatingMode();
-  const departments = {};
-  fleet.forEach(a => {
-    departments[a.dept] = (departments[a.dept] || 0) + 1;
-  });
-  const activeCount = fleet.filter(a => a.active).length;
-  res.json({
-    ok: true,
-    totalAgents: fleet.length,
-    activeAgents: activeCount,
-    mode,
-    departments,
-    agents: fleet
-  });
-});
-
-app.post('/api/agents/:id/toggle', requireAdminAuth, (req, res) => {
-  const { active } = req.body;
-  const updated = agentFleet.toggleAgent(req.params.id, active);
-  if (!updated) return res.status(404).json({ ok: false, error: 'Agent not found' });
-  res.json({ ok: true, agent: updated });
-});
-
-app.post('/api/agents/mode', requireAdminAuth, (req, res) => {
-  const { mode } = req.body;
-  const currentMode = agentFleet.setOperatingMode(mode);
-  res.json({ ok: true, mode: currentMode });
-});
-
-app.get('/api/agents/decisions', requireSessionAuth, (req, res) => {
-  const limit = parseInt(req.query.limit) || 30;
-  const telemetry = agentFleet.getLiveTelemetry(limit);
-  res.json({ ok: true, ...telemetry });
-});
-
-app.get('/api/agents/stream', requireSessionAuth, (req, res) => {
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-  if (typeof res.flushHeaders === 'function') res.flushHeaders();
-
-  const sendEvent = (eventName, payload) => {
-    try {
-      res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
-    } catch (_) {}
-  };
-
-  // Send immediate live telemetry snapshot
-  sendEvent('snapshot', {
-    ...agentFleet.getLiveTelemetry(30),
-    incidents: controlRoom.getActiveIncidents(),
-    energy: controlRoom.getEnergyMetrics(),
-    context: controlRoom.computeContextLifePoints(sessions)
-  });
-
-  const onDecision = (payload) => sendEvent('decision', {
-    ...payload,
-    context: controlRoom.computeContextLifePoints(sessions)
-  });
-  const onIncident = (payload) => sendEvent('incident', payload);
-  const onEnergy = (payload) => sendEvent('energy', payload);
-  agentFleet.events.on('decision', onDecision);
-  controlRoom.events.on('incident', onIncident);
-  controlRoom.events.on('energy', onEnergy);
-
-  const heartbeat = setInterval(() => {
-    try { res.write(': keepalive\n\n'); } catch (_) {}
-  }, 25000);
-
-  req.on('close', () => {
-    clearInterval(heartbeat);
-    agentFleet.events.off('decision', onDecision);
-    controlRoom.events.off('incident', onIncident);
-    controlRoom.events.off('energy', onEnergy);
-  });
-});
-
-// ─── 🎛️ Control Room Endpoints (Boot Health, Incidents, Energy, Brains, Compact, Telegram) ─
-app.get('/api/control-room/status', requireSessionAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
-  const biz = (bId && db.getBusiness(bId)) || db.getActiveBusiness();
-  const settings = (biz && db.getTenantSettings(biz.id)) || db.getSettings();
-  const hasGeminiKey = getOrderedKeys((settings && settings.geminiApiKey) || (biz && biz.geminiApiKey)).length > 0;
-  const waAccounts = waEngine && typeof waEngine.getAccounts === 'function' ? waEngine.getAccounts(bId) : [];
-  const waConnectedCount = waAccounts.filter(a => a.connected).length;
-  const fleet = agentFleet.getFleet();
-  const activeAgentsCount = fleet.filter(a => a.active).length;
-  const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
-
-  // Auto-sync live infrastructure incidents
-  if (!hasGeminiKey) {
-    controlRoom.raiseIncident('gemini_key_missing', 'Gemini API Key Missing', 'critical', 'Configure a valid Gemini API key in AI Settings or Render ENV.', 'Intelligence & Supervision');
-  } else {
-    controlRoom.resolveIncident('gemini_key_missing');
-  }
-  if (memMb > 480) {
-    controlRoom.raiseIncident('memory_pressure', 'High Memory Pressure', 'warn', `Server RSS memory at ${memMb} MB`, 'Intelligence & Supervision');
-  } else {
-    controlRoom.resolveIncident('memory_pressure');
-  }
-
-  const tgCfg = controlRoom.getTelegramConfig(true);
-  res.json({
-    ok: true,
-    bootChecks: [
-      { id: 'mongo', label: 'Database', ok: true, detail: db.isMongoConnected ? 'MongoDB Atlas Live' : 'Local JSON Active' },
-      { id: 'gemini', label: 'Primary Brain', ok: hasGeminiKey, detail: hasGeminiKey ? 'Gemini 2.5 Flash Armed' : 'API Key Missing' },
-      { id: 'whatsapp', label: 'WhatsApp Lines', ok: waConnectedCount > 0, detail: `${waConnectedCount}/${waAccounts.length} Connected` },
-      { id: 'agents', label: '20 AI Agents', ok: activeAgentsCount > 0, detail: `${activeAgentsCount}/${fleet.length} Active (${agentFleet.getOperatingMode().toUpperCase()})` },
-      { id: 'telegram', label: 'Telegram Bot', ok: Boolean(tgCfg.status && tgCfg.status.connected), detail: tgCfg.status?.connected ? `@${tgCfg.status.botUsername}` : 'Standby' }
-    ],
-    incidents: controlRoom.getActiveIncidents(),
-    energy: controlRoom.getEnergyMetrics(),
-    brainConfig: controlRoom.getBrainConfig(true),
-    context: controlRoom.computeContextLifePoints(sessions),
-    telegram: tgCfg,
-    memoryMb: memMb,
-    uptimeSeconds: Math.floor(process.uptime())
-  });
-});
-
-app.post('/api/control-room/incidents/:code/resolve', requireAdminAuth, (req, res) => {
-  const resolved = controlRoom.resolveIncident(req.params.code);
-  res.json({ ok: true, resolved, incidents: controlRoom.getActiveIncidents() });
-});
-
-app.post('/api/control-room/incidents/test', requireAdminAuth, (req, res) => {
-  const { code, title, severity, detail, sector } = req.body || {};
-  const inc = controlRoom.raiseIncident(
-    code || 'test_alert',
-    title || 'Simulated Diagnostic Alert',
-    severity || 'warn',
-    detail || 'Triggered from Control Room diagnostic panel.',
-    sector || 'Intelligence & Supervision'
-  );
-  res.json({ ok: true, incident: inc, incidents: controlRoom.getActiveIncidents() });
-});
-
-app.post('/api/control-room/brain', requireAdminAuth, (req, res) => {
-  const updated = controlRoom.saveBrainConfig(req.body || {});
-  res.json({ ok: true, brainConfig: updated });
-});
-
-app.post('/api/control-room/compact', requireSessionAuth, (req, res) => {
-  const compacted = controlRoom.compactAllSessions(sessions);
-  res.json({ ok: true, compactedSessions: compacted, context: controlRoom.computeContextLifePoints(sessions) });
-});
-
-app.get('/api/telegram/status', requireSessionAuth, (req, res) => {
-  res.json({ ok: true, telegram: controlRoom.getTelegramConfig(true) });
-});
-
-app.post('/api/telegram/config', requireAdminAuth, async (req, res) => {
-  try {
-    const bId = req.body.businessId || resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const cfg = await controlRoom.configureTelegram({
-      botToken: req.body.botToken,
-      enabled: req.body.enabled,
-      businessId: bId
-    });
-    res.json({ ok: true, telegram: cfg });
-  } catch (e) {
-    res.status(500).json({ ok: false, error: e.message });
-  }
+// ─── 🤖 20-Agent Fleet & Control Room Routes (Modular routes/agents.js + routes/controlRoom.js) ─
+registerAgentRoutes(app, { agentFleet, controlRoom, sessions, requireSessionAuth, requireAdminAuth });
+registerControlRoomRoutes(app, {
+  db,
+  waEngine,
+  agentFleet,
+  controlRoom,
+  sessions,
+  getOrderedKeys,
+  resolveReqBusinessId,
+  isTenantReq,
+  requireSessionAuth,
+  requireAdminAuth
 });
 
 // Wire Telegram incoming messages directly into Shared Inbox + 20 AI Agents + Gemini pipeline
@@ -2659,18 +2448,6 @@ controlRoom.setTelegramMessageHandler(async ({ chatId, senderName, text, busines
 if (controlRoom.getTelegramConfig(false).enabled && controlRoom.getTelegramConfig(false).botToken) {
   controlRoom.startTelegramBridge().catch(() => {});
 }
-
-app.post(['/api/agents/dispatch-test', '/api/agents/test-route'], requireSessionAuth, (req, res) => {
-  const { text, phone } = req.body;
-  const agent = agentFleet.resolveBestAgent(text, { phone });
-  const decision = agentFleet.recordDecision(
-    agent.id,
-    phone || 'Preview Test',
-    `Dispatched to ${agent.name} (${agent.title})`,
-    `Intent detected for ${agent.dept}. Action directive activated: ${agent.directive.slice(0, 80)}...`
-  );
-  res.json({ ok: true, agent, decision });
-});
 
 
 

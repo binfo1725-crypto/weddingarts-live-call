@@ -2962,6 +2962,12 @@ table tr:hover td {
   </button>
 
   <!-- Category 3: CRM & PIPELINES -->
+  <button class="tab-btn" onclick="showTab('agents')">
+    <div class="nav-pro-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/></svg>
+    </div>
+    <span>20 AI Agents Live</span>
+  </button>
   <div class="whatzi-nav-category">CRM &amp; Pipelines</div>
   <button class="tab-btn" onclick="showTab('inbox')">
     <div class="nav-pro-icon">
@@ -3945,7 +3951,55 @@ table tr:hover td {
     </section>
 
     <!-- 8. AI SETTINGS & PERSONA TAB (From APK) -->
-    <section id="tab-settings" class="glass-card hidden">
+    <!-- 🤖 PORTAL 20-AGENT LIVE OPERATIONS MONITOR TAB -->
+<section id="tab-agents" class="glass-card hidden" style="padding:22px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid rgba(255,255,255,0.07);">
+    <div>
+      <h2 style="margin:0;font-size:1.25rem;font-weight:600;color:#fafafa;">20 AI Agents — Live Operations Monitor</h2>
+      <p style="margin:4px 0 0;font-size:0.8rem;color:#a1a1aa;">Real-time specialist routing, live activity stream, and context health for your store.</p>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <span id="portal-agent-stream-pill" style="background:rgba(16,185,129,0.12);color:#34d399;border:1px solid rgba(16,185,129,0.3);padding:4px 10px;border-radius:20px;font-size:0.72rem;font-weight:600;">● CONNECTING</span>
+      <button type="button" onclick="portalCompactContext()" class="btn-secondary" style="padding:6px 12px;font-size:0.76rem;">Compact Context</button>
+    </div>
+  </div>
+
+  <!-- Live Health & Context Strip -->
+  <div id="portal-cr-health-bar" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;"></div>
+
+  <!-- Active Working Agent Spotlight -->
+  <div id="portal-agent-spotlight" style="background:#0c0c0f;border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:12px 16px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+    <div style="display:flex;align-items:center;gap:12px;">
+      <span id="portal-spot-avatar" style="font-size:1.4rem;">🧠</span>
+      <div>
+        <div style="font-size:0.68rem;color:#71717a;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">Active Specialist Agent</div>
+        <div id="portal-spot-name" style="font-size:0.9rem;font-weight:600;color:#fafafa;">Standing by — listening for live customer messages</div>
+        <div id="portal-spot-detail" style="font-size:0.75rem;color:#a1a1aa;margin-top:2px;">All 20 agents armed across 5 departments</div>
+      </div>
+    </div>
+    <span id="portal-context-lp-badge" style="font-size:0.75rem;font-family:'JetBrains Mono',monospace;color:#34d399;font-weight:600;">100% LP</span>
+  </div>
+
+  <!-- 20-Agent Live Radar + Live Feed -->
+  <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:14px;margin-bottom:16px;">
+    <div>
+      <div style="font-size:0.72rem;color:#71717a;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:8px;">20-Agent Live Radar</div>
+      <div id="portal-agent-radar" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(145px, 1fr));gap:7px;"></div>
+    </div>
+    <div>
+      <div style="font-size:0.72rem;color:#71717a;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:8px;">Live Execution Feed</div>
+      <div id="portal-agent-feed" style="background:#0c0c0f;border:1px solid rgba(255,255,255,0.07);border-radius:10px;padding:10px;height:240px;overflow-y:auto;display:flex;flex-direction:column;gap:7px;font-family:'JetBrains Mono',monospace;"></div>
+    </div>
+  </div>
+
+  <!-- Quick Route Tester -->
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:12px;border-top:1px solid rgba(255,255,255,0.06);">
+    <input type="text" id="portal-agent-test-input" placeholder="Test any customer message (e.g. gana adu karanna puluwanda?)" style="flex:1;min-width:220px;padding:8px 12px;font-size:0.8rem;">
+    <button type="button" onclick="portalTestAgentRoute()" class="btn-primary" style="padding:8px 14px;">Test Live Routing</button>
+  </div>
+</section>
+
+<section id="tab-settings" class="glass-card hidden">
       <h2 style="font-family:'Space Grotesk',sans-serif;font-size:1.35rem;font-weight:700;margin-bottom:4px;" data-i18n="settingsTitle">AI Personality & Operations Settings</h2>
       <p style="font-size:0.84rem;color:var(--text-secondary);margin-bottom:20px;" data-i18n="settingsDesc">
         OmniSix AI හඬ, ආමන්ත්‍රණ විලාසය (Persona), සහ කාර්යාල වේලාවන් සකසන්න.
@@ -5505,6 +5559,7 @@ function showTab(tabName) {
     broadcast: 'QR Bulk Marketing Campaigns',
     developer: 'Developer REST API & Webhooks',
     flows: 'Autonomous Automation Flows',
+    agents: '20 AI Agents — Live Operations',
     settings: 'AI Settings & Store Persona',
     calls: 'Live Voice Call Logs & AI Transcripts',
     kanban: 'Kanban CRM Deals Pipeline',
@@ -5561,6 +5616,7 @@ function showTab(tabName) {
     if (typeof fetchAbTests === 'function') fetchAbTests();
   }
   if (tabName === 'business') loadBusinessForm();
+  if (tabName === 'agents') loadPortalAgentsMonitor();
   if (tabName === 'settings') loadSettingsForm();
   if (tabName === 'whatsapp') {
     fetchWhatsAppStatus();
@@ -9163,6 +9219,142 @@ function insertCannedSnippet(text) {
   input.value = snippets[cleanType] || text;
   input.focus();
 }
+
+// ─── Portal 20-Agent Live Monitor & SSE Client ───────────────────────────────
+let portalFleetAgents = [];
+let portalAgentStats = {};
+let portalWorkingId = null;
+let portalAgentFeedItems = [];
+let portalSseSource = null;
+
+function portalEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderPortalAgentRadar() {
+  const grid = document.getElementById('portal-agent-radar');
+  if (!grid || !portalFleetAgents.length) return;
+  grid.innerHTML = portalFleetAgents.map(a => {
+    const st = portalAgentStats[a.id] || { count: 0 };
+    const working = portalWorkingId === a.id;
+    const shortName = String(a.name || a.id).split(' ')[0];
+    return `<div style="background:${working ? 'rgba(16,185,129,0.12)' : '#0c0c0f'};border:1px solid ${working ? 'rgba(16,185,129,0.55)' : 'rgba(255,255,255,0.07)'};border-radius:8px;padding:6px 9px;display:flex;justify-content:space-between;align-items:center;font-size:0.74rem;opacity:${a.active ? 1 : 0.45};">
+      <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.avatar || '🤖'} ${portalEsc(shortName)}</span>
+      <span style="color:${st.count > 0 ? '#34d399' : '#71717a'};font-family:'JetBrains Mono',monospace;font-size:0.68rem;font-weight:700;">${st.count}</span>
+    </div>`;
+  }).join('');
+}
+
+function renderPortalAgentFeed() {
+  const box = document.getElementById('portal-agent-feed');
+  if (!box) return;
+  if (!portalAgentFeedItems.length) {
+    box.innerHTML = '<div style="color:#71717a;font-size:0.74rem;text-align:center;padding:30px 8px;">Waiting for live customer activity...</div>';
+    return;
+  }
+  box.innerHTML = portalAgentFeedItems.slice(0, 35).map(d => `
+    <div style="background:#111115;border:1px solid rgba(255,255,255,0.07);border-left:2.5px solid #10b981;border-radius:7px;padding:7px 9px;font-size:0.72rem;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:2px;">
+        <span style="color:#34d399;font-weight:700;">${d.agentAvatar || '🤖'} ${portalEsc(d.agentName || d.agentId)}</span>
+        <span style="color:#71717a;font-size:0.66rem;">${new Date(d.timestamp || Date.now()).toLocaleTimeString()}</span>
+      </div>
+      <div style="color:#e4e4e7;">${portalEsc(d.summary || '')}</div>
+    </div>
+  `).join('');
+}
+
+function applyPortalTelemetry(payload, isSingle) {
+  if (!payload) return;
+  if (payload.agentStats) portalAgentStats = payload.agentStats;
+  if (payload.context) {
+    const lp = document.getElementById('portal-context-lp-badge');
+    if (lp) lp.textContent = `${payload.context.lifePointsPct ?? 100}% LP`;
+  }
+  if (isSingle && payload.decision) {
+    portalAgentFeedItems.unshift(payload.decision);
+    if (portalAgentFeedItems.length > 40) portalAgentFeedItems.pop();
+    portalWorkingId = payload.decision.agentId;
+    const av = document.getElementById('portal-spot-avatar');
+    const nm = document.getElementById('portal-spot-name');
+    const dt = document.getElementById('portal-spot-detail');
+    if (av) av.textContent = payload.decision.agentAvatar || '🤖';
+    if (nm) nm.textContent = `${payload.decision.agentName || payload.decision.agentId} — ${payload.decision.agentTitle || ''}`;
+    if (dt) dt.textContent = payload.decision.summary || '';
+    setTimeout(() => { portalWorkingId = null; renderPortalAgentRadar(); }, 6000);
+  } else if (Array.isArray(payload.decisions)) {
+    portalAgentFeedItems = payload.decisions.slice(0, 40);
+  }
+  renderPortalAgentRadar();
+  renderPortalAgentFeed();
+}
+
+async function loadPortalAgentsMonitor() {
+  try {
+    const [agRes, crRes] = await Promise.all([
+      fetch('/api/agents').then(r => r.json()),
+      fetch('/api/control-room/status').then(r => r.json())
+    ]);
+    if (agRes.ok) {
+      portalFleetAgents = agRes.agents || [];
+      renderPortalAgentRadar();
+    }
+    if (crRes.ok) {
+      const bar = document.getElementById('portal-cr-health-bar');
+      if (bar && Array.isArray(crRes.bootChecks)) {
+        bar.innerHTML = crRes.bootChecks.map(c => `<span style="background:#141418;border:1px solid ${c.ok ? 'rgba(16,185,129,0.28)' : 'rgba(244,63,94,0.3)'};color:${c.ok ? '#34d399' : '#fda4af'};padding:3px 9px;border-radius:16px;font-size:0.7rem;font-weight:600;">${c.ok ? '✓' : '✕'} ${portalEsc(c.label)}: ${portalEsc(c.detail)}</span>`).join('');
+      }
+      if (crRes.context) {
+        const lp = document.getElementById('portal-context-lp-badge');
+        if (lp) lp.textContent = `${crRes.context.lifePointsPct ?? 100}% LP`;
+      }
+    }
+    const decRes = await fetch('/api/agents/decisions').then(r => r.json());
+    if (decRes.ok) applyPortalTelemetry(decRes, false);
+
+    if (!portalSseSource && typeof EventSource !== 'undefined') {
+      const lic = localStorage.getItem('omnisix_license_key') || '';
+      const q = lic ? '?licenseKey=' + encodeURIComponent(lic) : '';
+      portalSseSource = new EventSource('/api/agents/stream' + q);
+      const pill = document.getElementById('portal-agent-stream-pill');
+      portalSseSource.addEventListener('snapshot', (e) => {
+        if (pill) pill.textContent = '● LIVE STREAM';
+        try { applyPortalTelemetry(JSON.parse(e.data), false); } catch (_) {}
+      });
+      portalSseSource.addEventListener('decision', (e) => {
+        if (pill) pill.textContent = '● LIVE STREAM';
+        try { applyPortalTelemetry(JSON.parse(e.data), true); } catch (_) {}
+      });
+    }
+  } catch (_) {}
+}
+
+async function portalTestAgentRoute() {
+  const inp = document.getElementById('portal-agent-test-input');
+  const txt = inp ? inp.value.trim() : '';
+  if (!txt) return showToast('Please enter a message to test routing.', 'warn');
+  const res = await fetch('/api/agents/test-route', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: txt, phone: 'Portal Test' })
+  });
+  const data = await res.json();
+  if (data.ok && data.agent) {
+    showToast(`Routed to ${data.agent.name} (${data.agent.title})`, 'success');
+    const decRes = await fetch('/api/agents/decisions').then(r => r.json());
+    if (decRes.ok) applyPortalTelemetry(decRes, false);
+  }
+}
+
+async function portalCompactContext() {
+  const res = await fetch('/api/control-room/compact', { method: 'POST' });
+  const data = await res.json();
+  if (data.ok) {
+    showToast(`Compacted ${data.compactedSessions} session(s) · ${data.context.lifePointsPct}% LP`, 'success');
+    const lp = document.getElementById('portal-context-lp-badge');
+    if (lp) lp.textContent = `${data.context.lifePointsPct}% LP`;
+  }
+}
 </script>
+<script src="/pro-ui.js?v=1"></script>
 </body>
 </html>

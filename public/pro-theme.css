@@ -330,3 +330,99 @@ table tbody tr:hover td {
   font-size: 0.84rem !important;
   line-height: 1.5 !important;
 }
+
+/* ─── Topbar De-Clutter & Uniform Pill Rhythm ───────────────────────────────── */
+header.navbar > *,
+#admin-header > * {
+  gap: 8px;
+}
+
+header.navbar .badge,
+header.navbar [id*="status"],
+header.navbar [id*="pin"] {
+  background: #141418 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  color: #d4d4d8 !important;
+  box-shadow: none !important;
+}
+
+/* ─── Enterprise Toast Notification Stack ───────────────────────────────────── */
+#omnisix-toast-stack {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 380px;
+  width: calc(100vw - 36px);
+  pointer-events: none;
+}
+
+.omnisix-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  background: rgba(17, 17, 21, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  color: #f4f4f5;
+  font-family: 'Inter', -apple-system, sans-serif;
+  font-size: 0.81rem;
+  line-height: 1.45;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  animation: omniToastIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  white-space: pre-line;
+}
+
+.omnisix-toast--out {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.omnisix-toast__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+  background: #3b82f6;
+}
+
+.omnisix-toast--success .omnisix-toast__dot { background: #10b981; }
+.omnisix-toast--success { border-color: rgba(16, 185, 129, 0.28); }
+.omnisix-toast--error .omnisix-toast__dot { background: #f43f5e; }
+.omnisix-toast--error { border-color: rgba(244, 63, 94, 0.32); }
+.omnisix-toast--warn .omnisix-toast__dot { background: #f59e0b; }
+.omnisix-toast--warn { border-color: rgba(245, 158, 11, 0.28); }
+
+.omnisix-toast__body {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.omnisix-toast__close {
+  background: transparent;
+  border: none;
+  color: #71717a;
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.omnisix-toast__close:hover {
+  color: #fafafa;
+}
+
+@keyframes omniToastIn {
+  from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
