@@ -6824,6 +6824,9 @@ function renderChatList(chats) {
 
     const initial = (c.customerName || 'C').charAt(0).toUpperCase();
     const escTag = c.isEscalated ? `<span style="font-size:0.65rem;color:var(--accent-rose);font-weight:700;">⚠️ Escalated</span>` : '';
+    const smartTagHtml = c.smartTag
+      ? `<span title="AI Lead Score: ${c.leadScore || 0}/100" style="font-size:0.64rem;padding:1px 6px;border-radius:6px;background:rgba(255,255,255,0.06);color:${c.smartTagColor || '#a1a1aa'};border:1px solid ${c.smartTagColor || 'rgba(255,255,255,0.12)'}44;font-weight:700;white-space:nowrap;">${escapeHtml(c.smartTag)}</span>`
+      : '';
     const lineLabel = escapeHtml(c.accountLabel || 'WhatsApp');
     const linePhone = c.accountPhone ? `+${c.accountPhone.slice(-4)}` : '';
     const timeStr = formatChatTime(c.lastTime);
@@ -6833,7 +6836,9 @@ function renderChatList(chats) {
       ? `<span style="font-size:0.65rem;padding:1px 6px;border-radius:6px;background:rgba(59,130,246,0.18);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;">💬 Messenger</span>`
       : (chLower === 'instagram'
         ? `<span style="font-size:0.65rem;padding:1px 6px;border-radius:6px;background:rgba(236,72,153,0.18);color:#f472b6;border:1px solid rgba(236,72,153,0.35);font-weight:700;">📸 Instagram</span>`
-        : `<span class="badge-wa-line" title="${lineLabel} ${c.accountPhone ? ('(+' + c.accountPhone + ')') : ''}">📱 ${lineLabel} ${linePhone ? `<span style="opacity:0.8;">(${linePhone})</span>` : ''}</span>`);
+        : (String(c.id || '').startsWith('tg_')
+          ? `<span style="font-size:0.65rem;padding:1px 6px;border-radius:6px;background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.35);font-weight:700;">✈️ Telegram</span>`
+          : `<span class="badge-wa-line" title="${lineLabel} ${c.accountPhone ? ('(+' + c.accountPhone + ')') : ''}">📱 ${lineLabel} ${linePhone ? `<span style="opacity:0.8;">(${linePhone})</span>` : ''}</span>`));
 
     div.innerHTML = `
       <div class="chat-item-avatar">${escapeHtml(initial)}</div>
@@ -6846,9 +6851,9 @@ function renderChatList(chats) {
           <span class="chat-item-last">${escapeHtml(c.lastMessage || 'New conversation')}</span>
           ${unreadPill}
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:3px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:3px;flex-wrap:wrap;">
           ${channelBadge}
-          ${escTag}
+          <span style="display:inline-flex;align-items:center;gap:4px;">${smartTagHtml}${escTag}</span>
         </div>
       </div>
     `;

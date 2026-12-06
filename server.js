@@ -102,6 +102,12 @@ const { AgentFleetManager } = require('./agentTeam.js');
 const agentFleet = new AgentFleetManager(db);
 const { ControlRoomEngine } = require('./controlRoom.js');
 const controlRoom = new ControlRoomEngine(db);
+const {
+  buildCustomerMemoryProfile,
+  buildCustomerMemoryPromptBlock,
+  retrieveRelevantDatasetChunks,
+  computeChatLeadScoreAndTag
+} = require('./aiMemoryRag.js');
 const { registerHealthRoutes } = require('./routes/health.js');
 const { registerAgentRoutes } = require('./routes/agents.js');
 const { registerControlRoomRoutes } = require('./routes/controlRoom.js');
@@ -2831,6 +2837,12 @@ app.get('/api/chats', requireSessionAuth, (req, res) => {
       c.accountId = (matchedAcc && matchedAcc.id) || c.accountId || 'default';
       c.accountLabel = (matchedAcc && matchedAcc.label) || c.accountLabel || 'WhatsApp Line';
       c.accountPhone = (matchedAcc && matchedAcc.phoneNumber) || c.accountPhone || '';
+      const mem = buildCustomerMemoryProfile(db, c.businessId || bId || db.getActiveBusiness().id, c.customerPhone || c.id, c);
+      const scoring = computeChatLeadScoreAndTag(c, mem);
+      c.leadScore = scoring.leadScore;
+      c.smartTag = scoring.smartTag;
+      c.smartTagColor = scoring.smartTagColor;
+      c.customerMemory = mem;
     });
 
     res.json({
@@ -2842,6 +2854,12 @@ app.get('/api/chats', requireSessionAuth, (req, res) => {
     console.error('[api/chats] Error:', err);
     res.status(500).json({ ok: false, error: err.message });
   }
+});
+
+app.get('/api/customers/:phone/memory', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
+  const memory = buildCustomerMemoryProfile(db, bId, req.params.phone);
+  res.json({ ok: true, memory });
 });
 
 app.post('/api/chats/reply', requireSessionAuth, async (req, res) => {
@@ -5078,8 +5096,15 @@ function buildSystemPrompt(sess, datasetText, userLang, userMessage, detectedLan
   const customerName = sess.customerName || 'Customer';
   const deliveryEnabled = isDeliveryEnabled(settings);
   const rawDataset = (typeof datasetText === 'string') ? datasetText : (activeBiz.dataset || '');
-  const dataset = deliveryEnabled ? rawDataset : stripDeliveryDetailsFromDataset(rawDataset);
+  const ragDataset = retrieveRelevantDatasetChunks(rawDataset, userMessage || '', 4500);
+  const dataset = deliveryEnabled ? ragDataset : stripDeliveryDetailsFromDataset(ragDataset);
   const deliveryDisabledDirective = deliveryEnabled ? '' : buildDeliveryDisabledPromptBlock(activeBiz, settings);
+
+  // 0. Per-Customer Long-Term AI Memory
+  const memoryProfile = sess && sess.customerPhone
+    ? buildCustomerMemoryProfile(db, activeBiz.id, sess.customerPhone)
+    : null;
+  const customerMemoryBlock = buildCustomerMemoryPromptBlock(memoryProfile, deliveryEnabled);
 
   // 1. Classify Customer Psychological Archetype
   const archetypeResult = CustomerArchetypeEngine.classify(userMessage || '', deliveryEnabled);
@@ -5228,7 +5253,7 @@ ${languageDirective}
 --- OFFICIAL MASTER DATASET (PRODUCTS, SERVICES & EXACT PRICES) ---
 ${dataset}
 --- END OFFICIAL MASTER DATASET ---
-${deliveryDisabledDirective}${catalogPhotoContext}
+${customerMemoryBlock}${deliveryDisabledDirective}${catalogPhotoContext}
 ${archetypeResult.promptDirective}
 ${upsellDirective}
 ${negotiationDirective}
