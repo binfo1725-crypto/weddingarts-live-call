@@ -8303,6 +8303,85 @@ async function restartWhatsAppSession() {
   }
 }
 
+function toggleRTLMode() {
+  const isRtl = document.documentElement.getAttribute('dir') === 'rtl';
+  document.documentElement.setAttribute('dir', isRtl ? 'ltr' : 'rtl');
+  try { localStorage.setItem('omnisix_dir', isRtl ? 'ltr' : 'rtl'); } catch (_) {}
+}
+
+function openAddDealModal() {
+  const m = document.getElementById('modal-add-deal');
+  if (m) m.style.display = 'flex';
+}
+function closeAddDealModal() {
+  const m = document.getElementById('modal-add-deal');
+  if (m) m.style.display = 'none';
+}
+
+function openAddContactModal() {
+  const m = document.getElementById('modal-add-contact');
+  if (m) m.style.display = 'flex';
+}
+function closeAddContactModal() {
+  const m = document.getElementById('modal-add-contact');
+  if (m) m.style.display = 'none';
+}
+
+function openCreateFormModal() {
+  const m = document.getElementById('modal-create-form');
+  if (m) m.style.display = 'flex';
+  const list = document.getElementById('form-fields-editor-list');
+  if (list && list.children.length === 0) addFieldToActiveForm('text');
+}
+function closeCreateFormModal() {
+  const m = document.getElementById('modal-create-form');
+  if (m) m.style.display = 'none';
+}
+function addFieldToActiveForm(type = 'text') {
+  const list = document.getElementById('form-fields-editor-list');
+  if (!list) return;
+  const row = document.createElement('div');
+  row.className = 'form-field-editor-row';
+  row.dataset.fieldType = type;
+  row.style.cssText = 'display:flex;gap:6px;align-items:center;';
+  row.innerHTML = `<span style="font-size:0.72rem;font-weight:700;padding:3px 7px;border-radius:6px;background:rgba(139,92,246,0.2);color:#c4b5fd;text-transform:uppercase;">${escapeHtml(type)}</span>
+    <input type="text" class="form-input form-field-label-input" placeholder="Question label (e.g. Your Name)" style="flex:1;padding:6px 8px;font-size:0.8rem;" required />
+    <button type="button" class="btn-secondary" style="padding:4px 8px;font-size:0.74rem;color:#f43f5e;" onclick="this.parentElement.remove()">✕</button>`;
+  list.appendChild(row);
+}
+
+function clearWarmerLogs() {
+  const box = document.getElementById('warmer-terminal-logs');
+  if (box) box.innerHTML = '<div style="color:#64748b;font-size:0.78rem;">🧹 Logs cleared. Waiting for next warmer cycle...</div>';
+}
+
+async function generateApiKey() {
+  const label = prompt('Enter a name for this REST API Key:', 'Store Integration');
+  if (!label) return;
+  try {
+    const res = await fetch('/api/developer/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: label.trim() })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      alert(`✅ New API Key generated!\n\n${data.apiKey?.key || data.key || ''}`);
+    } else {
+      alert('⚠️ ' + (data.error || 'Failed to generate API key'));
+    }
+  } catch (e) {
+    alert('⚠️ ' + e.message);
+  }
+}
+
+function copyWidgetSnippet() {
+  const el = document.getElementById('widget-embed-code') || document.getElementById('widget-snippet-preview');
+  const txt = el ? (el.value || el.textContent || '').trim() : '';
+  if (!txt) return alert('Widget snippet not ready yet.');
+  navigator.clipboard.writeText(txt).then(() => alert('✅ Website Widget code copied to clipboard!')).catch(() => alert('Copy failed. Please copy manually.'));
+}
+
 async function logoutAccount(accId) {
   if (!confirm('ඔබට මෙම WhatsApp ගිණුම Logout කිරීමට අවශ්‍ය බව තහවුරු කරන්නද?')) return;
   try {
