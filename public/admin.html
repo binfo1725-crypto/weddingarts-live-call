@@ -4069,13 +4069,16 @@ table tr:hover td {
 
         <!-- Row 1: Feature #1 (Live 2D Agent Sector Map) + Feature #2 (Red Incident Tower Monitor) -->
         <div style="display:grid;grid-template-columns:1.45fr 1fr;gap:16px;margin-bottom:16px;">
-          <!-- 2D Sector Map Canvas -->
-          <div style="background:#050811;border:1px solid rgba(56,189,248,0.2);border-radius:14px;padding:12px;position:relative;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-              <div style="font-size:0.75rem;font-weight:800;color:#38bdf8;text-transform:uppercase;letter-spacing:0.04em;">🗺️ Live 2D Agent Sector Map (5 Sectors · 20 Nodes)</div>
-              <span style="font-size:0.68rem;color:#94a3b8;">Emerald Beam = Active Agent · Red Tower = Incident</span>
+          <!-- 3D / 8D Interactive Holographic Sector Map Canvas -->
+          <div style="background:#050811;border:1px solid rgba(56,189,248,0.22);border-radius:14px;padding:12px;position:relative;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+              <div style="font-size:0.75rem;font-weight:800;color:#38bdf8;text-transform:uppercase;letter-spacing:0.04em;">🌐 Live 3D / 8D Holographic Agent Matrix (Drag to Orbit)</div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button type="button" id="btn-8d-audio-toggle" onclick="toggle8DSpatialAudio()" class="btn-secondary" style="padding:2px 8px;font-size:0.66rem;border-radius:6px;">🔇 8D Spatial Audio: OFF</button>
+                <span style="font-size:0.66rem;color:#94a3b8;">Emerald Arc = Live Agent · Red Pillar = Incident</span>
+              </div>
             </div>
-            <canvas id="agent-sector-map-canvas" width="640" height="270" style="width:100%;height:260px;display:block;border-radius:10px;background:radial-gradient(circle at center, #0a1622 0%, #04070e 100%);"></canvas>
+            <canvas id="agent-sector-map-canvas" width="720" height="320" style="width:100%;height:300px;display:block;border-radius:10px;cursor:grab;background:radial-gradient(ellipse at center, #081523 0%, #03060c 72%, #020308 100%);"></canvas>
           </div>
 
           <!-- Red Incident Tower Monitor -->
@@ -7350,9 +7353,54 @@ function wakeFromStandby() {
 }
 ['mousemove', 'keydown', 'click'].forEach(ev => window.addEventListener(ev, wakeFromStandby, { passive: true }));
 
+let cr8DAudioEnabled = false;
+let crAudioCtx = null;
+
+function toggle8DSpatialAudio() {
+  cr8DAudioEnabled = !cr8DAudioEnabled;
+  const btn = document.getElementById('btn-8d-audio-toggle');
+  if (btn) btn.textContent = cr8DAudioEnabled ? '🔊 8D Spatial Audio: ON' : '🔇 8D Spatial Audio: OFF';
+  if (cr8DAudioEnabled) play8DAgentPing(0, 520);
+}
+
+function play8DAgentPing(panVal = 0, freq = 580) {
+  if (!cr8DAudioEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!crAudioCtx) crAudioCtx = new AudioCtx();
+    if (crAudioCtx.state === 'suspended') crAudioCtx.resume();
+    const osc = crAudioCtx.createOscillator();
+    const gain = crAudioCtx.createGain();
+    const panner = crAudioCtx.createStereoPanner ? crAudioCtx.createStereoPanner() : null;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, crAudioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.35, crAudioCtx.currentTime + 0.16);
+    gain.gain.setValueAtTime(0.001, crAudioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.06, crAudioCtx.currentTime + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, crAudioCtx.currentTime + 0.28);
+    if (panner) {
+      panner.pan.setValueAtTime(Math.max(-1, Math.min(1, panVal)), crAudioCtx.currentTime);
+      osc.connect(gain); gain.connect(panner); panner.connect(crAudioCtx.destination);
+    } else {
+      osc.connect(gain); gain.connect(crAudioCtx.destination);
+    }
+    osc.start();
+    osc.stop(crAudioCtx.currentTime + 0.3);
+  } catch (_) {}
+}
+
 function triggerSectorMapBeam(agentId, dept) {
-  crMapBeams.push({ agentId, dept, createdAt: performance.now(), duration: 2200 });
-  if (crMapBeams.length > 15) crMapBeams.shift();
+  crMapBeams.push({ agentId, dept, createdAt: performance.now(), duration: 2600 });
+  if (crMapBeams.length > 18) crMapBeams.shift();
+  const sectorPanMap = {
+    'Sales & Revenue': -0.8,
+    'Customer Support': -0.35,
+    'Logistics & Finance': 0.2,
+    'Marketing & Growth': 0.75,
+    'Intelligence & Supervision': 0.0
+  };
+  play8DAgentPing(sectorPanMap[dept] || 0, 540 + Math.random() * 180);
 }
 
 function startSectorMapLoop() {
@@ -7361,101 +7409,265 @@ function startSectorMapLoop() {
   const canvas = document.getElementById('agent-sector-map-canvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
+
+  // HiDPI scaling for razor-sharp 3D rendering
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const logicalW = 720, logicalH = 300;
+  canvas.width = logicalW * dpr;
+  canvas.height = logicalH * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // Interactive 3D Orbit Camera (drag + smooth inertia + gentle auto-spin)
+  let rotY = 0.4;
+  let rotX = 0.42;
+  let dragging = false;
+  let lastMx = 0, lastMy = 0;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true; lastMx = e.clientX; lastMy = e.clientY;
+    canvas.style.cursor = 'grabbing';
+  });
+  window.addEventListener('pointerup', () => {
+    if (dragging) { dragging = false; canvas.style.cursor = 'grab'; }
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    rotY += (e.clientX - lastMx) * 0.008;
+    rotX = Math.max(-0.9, Math.min(1.1, rotX + (e.clientY - lastMy) * 0.006));
+    lastMx = e.clientX; lastMy = e.clientY;
+  });
+
+  // 3D Starfield / Volumetric Ambient Data Particles
+  const stars = Array.from({ length: 75 }, () => ({
+    x: (Math.random() - 0.5) * 460,
+    y: (Math.random() - 0.5) * 260,
+    z: (Math.random() - 0.5) * 420,
+    r: 0.7 + Math.random() * 1.4,
+    phase: Math.random() * Math.PI * 2
+  }));
+
   const sectors = [
-    { name: 'Sales & Revenue', short: 'SALES', angle: -Math.PI / 2, color: '#10b981' },
-    { name: 'Customer Support', short: 'SUPPORT', angle: -Math.PI / 2 + (Math.PI * 2) / 5, color: '#38bdf8' },
-    { name: 'Logistics & Finance', short: 'LOGISTICS', angle: -Math.PI / 2 + (Math.PI * 4) / 5, color: '#fbbf24' },
-    { name: 'Marketing & Growth', short: 'MARKETING', angle: -Math.PI / 2 + (Math.PI * 6) / 5, color: '#f472b6' },
-    { name: 'Intelligence & Supervision', short: 'INTEL', angle: -Math.PI / 2 + (Math.PI * 8) / 5, color: '#a855f7' }
+    { name: 'Sales & Revenue', short: 'SALES', angle: 0, elev: -22, color: '#10b981' },
+    { name: 'Customer Support', short: 'SUPPORT', angle: (Math.PI * 2) / 5, elev: 20, color: '#38bdf8' },
+    { name: 'Logistics & Finance', short: 'LOGISTICS', angle: (Math.PI * 4) / 5, elev: -14, color: '#fbbf24' },
+    { name: 'Marketing & Growth', short: 'MARKETING', angle: (Math.PI * 6) / 5, elev: 24, color: '#f472b6' },
+    { name: 'Intelligence & Supervision', short: 'INTEL', angle: (Math.PI * 8) / 5, elev: -18, color: '#a855f7' }
   ];
+
+  const FOV = 460;
+  function project3D(x, y, z, rY, rX) {
+    // Rotate around Y axis
+    const cosY = Math.cos(rY), sinY = Math.sin(rY);
+    const x1 = x * cosY - z * sinY;
+    const z1 = x * sinY + z * cosY;
+    // Rotate around X axis
+    const cosX = Math.cos(rX), sinX = Math.sin(rX);
+    const y2 = y * cosX - z1 * sinX;
+    const z2 = y * sinX + z1 * cosX;
+    const scale = FOV / (FOV + z2 + 120);
+    return {
+      x: logicalW / 2 + x1 * scale,
+      y: logicalH / 2 + y2 * scale,
+      z: z2,
+      scale
+    };
+  }
+
+  function draw3DOrbitRing(radius, tiltX, tiltZ, color, alpha, rY, rX) {
+    ctx.beginPath();
+    const steps = 64;
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      let px = Math.cos(a) * radius;
+      let py = 0;
+      let pz = Math.sin(a) * radius;
+      // Local ring tilt
+      const c1 = Math.cos(tiltX), s1 = Math.sin(tiltX);
+      const py1 = py * c1 - pz * s1, pz1 = py * s1 + pz * c1;
+      const c2 = Math.cos(tiltZ), s2 = Math.sin(tiltZ);
+      const px2 = px * c2 - py1 * s2, py2 = px * s2 + py1 * c2;
+      const p = project3D(px2, py2, pz1, rY, rX);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
 
   function draw(now) {
     requestAnimationFrame(draw);
     if (document.hidden || crStandbyMode) return;
-    const w = canvas.width, h = canvas.height;
-    const cx = w / 2, cy = h / 2;
-    ctx.clearRect(0, 0, w, h);
+    if (!dragging) rotY += 0.0042; // Smooth continuous 3D rotation
 
-    // Subtle radar rings
-    ctx.strokeStyle = 'rgba(56,189,248,0.09)';
-    ctx.lineWidth = 1;
-    [45, 95, 130].forEach(r => {
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-    });
+    ctx.clearRect(0, 0, logicalW, logicalH);
 
-    const nodePos = {};
-    sectors.forEach((sec) => {
-      const sx = cx + Math.cos(sec.angle) * 102;
-      const sy = cy + Math.sin(sec.angle) * 92;
+    // 1. Volumetric 3D Starfield with parallax depth
+    for (const st of stars) {
+      const p = project3D(st.x, st.y, st.z, rotY * 0.45, rotX * 0.5);
+      if (p.scale <= 0.1) continue;
+      const tw = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(now / 700 + st.phase));
+      ctx.fillStyle = `rgba(148,197,255,${tw * Math.min(1, p.scale)})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, st.r * p.scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-      // Connector line from core
-      ctx.strokeStyle = 'rgba(148,163,184,0.18)';
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(sx, sy); ctx.stroke();
+    // 2. Holographic Gyroscopic 3D Rings (8D spatial depth grid)
+    draw3DOrbitRing(138, 0, 0, 'rgba(56,189,248,0.35)', 0.55, rotY, rotX);
+    draw3DOrbitRing(92, Math.sin(now / 2600) * 0.45, 0.35, 'rgba(16,185,129,0.45)', 0.45, rotY * 1.25, rotX);
+    draw3DOrbitRing(54, -0.55, Math.cos(now / 2200) * 0.4, 'rgba(168,85,247,0.45)', 0.4, -rotY * 1.5, rotX);
 
-      // Check if an active incident tower exists in this sector
+    const coreP = project3D(0, 0, 0, rotY, rotX);
+    const renderQueue = [];
+    const nodePos3D = {};
+
+    // 3. Build 3D positions for 5 Sectors & 20 Orbiting Agent Spheres
+    sectors.forEach((sec, sIdx) => {
+      const orbitR = 136;
+      const sx = Math.cos(sec.angle) * orbitR;
+      const sy = sec.elev + Math.sin(now / 1500 + sIdx) * 5;
+      const sz = Math.sin(sec.angle) * orbitR;
+      const sp = project3D(sx, sy, sz, rotY, rotX);
+
       const hasIncident = crActiveIncidents.some(inc => inc.sector === sec.name);
-      if (hasIncident) {
-        const pulse = 0.5 + 0.5 * Math.sin(now / 180);
-        ctx.fillStyle = `rgba(244,63,94,${0.18 + pulse * 0.25})`;
-        ctx.beginPath(); ctx.arc(sx, sy, 26 + pulse * 6, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = '#f43f5e';
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(sx, sy, 22, 0, Math.PI * 2); ctx.stroke();
-      }
 
-      // Sector hub
-      ctx.fillStyle = hasIncident ? '#f43f5e' : sec.color;
-      ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.fill();
+      // 3D neural tether from Core -> Sector Hub
+      ctx.strokeStyle = hasIncident ? 'rgba(244,63,94,0.55)' : 'rgba(56,189,248,0.22)';
+      ctx.lineWidth = hasIncident ? 1.8 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(coreP.x, coreP.y);
+      ctx.lineTo(sp.x, sp.y);
+      ctx.stroke();
 
-      ctx.fillStyle = hasIncident ? '#fda4af' : '#cbd5e1';
-      ctx.font = 'bold 10px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(hasIncident ? '⚠ ' + sec.short : sec.short, sx, sy + 20);
+      // Ambient travelling data packet along each sector tether
+      const pktT = ((now / 2200) + sIdx * 0.2) % 1;
+      const px = coreP.x + (sp.x - coreP.x) * pktT;
+      const py = coreP.y + (sp.y - coreP.y) * pktT;
+      ctx.fillStyle = hasIncident ? '#fb7185' : sec.color;
+      ctx.globalAlpha = 0.75 * sp.scale;
+      ctx.beginPath(); ctx.arc(px, py, 2.2 * sp.scale, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
 
-      // Orbiting agent nodes for this sector
+      renderQueue.push({ type: 'sector', z: sp.z, p: sp, sec, hasIncident, sx, sy, sz });
+
+      // 20 Agent Nodes orbiting their 3D Sector Hub
       const secAgents = (allFleetAgents || []).filter(a => a.dept === sec.name);
       secAgents.forEach((ag, idx) => {
-        const spread = (idx - (secAgents.length - 1) / 2) * 0.42;
-        const aAng = sec.angle + spread;
-        const ax = sx + Math.cos(aAng) * 34;
-        const ay = sy + Math.sin(aAng) * 28;
-        nodePos[ag.id] = { x: ax, y: ay, sx, sy, color: sec.color };
+        const agAng = (now / 2800) + (idx / Math.max(1, secAgents.length)) * Math.PI * 2 + sIdx;
+        const ax = sx + Math.cos(agAng) * 34;
+        const ay = sy + Math.sin(agAng * 1.3) * 14;
+        const az = sz + Math.sin(agAng) * 34;
+        const ap = project3D(ax, ay, az, rotY, rotX);
+        nodePos3D[ag.id] = { p: ap, x: ax, y: ay, z: az, color: sec.color };
 
-        const isWorking = liveWorkingAgentId === ag.id;
-        ctx.fillStyle = !ag.active ? '#334155' : (isWorking ? '#34d399' : sec.color);
-        ctx.beginPath(); ctx.arc(ax, ay, isWorking ? 6.5 : 4, 0, Math.PI * 2); ctx.fill();
-        if (isWorking) {
-          ctx.strokeStyle = 'rgba(52,211,153,0.8)';
-          ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.arc(ax, ay, 11 + Math.sin(now / 120) * 3, 0, Math.PI * 2); ctx.stroke();
-        }
+        // Subtle agent-to-sector tether
+        ctx.strokeStyle = 'rgba(148,163,184,0.14)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath(); ctx.moveTo(sp.x, sp.y); ctx.lineTo(ap.x, ap.y); ctx.stroke();
+
+        renderQueue.push({
+          type: 'agent',
+          z: ap.z,
+          p: ap,
+          ag,
+          color: sec.color,
+          isWorking: liveWorkingAgentId === ag.id
+        });
       });
     });
 
-    // Animated beams from Core -> Working Agent
-    crMapBeams = crMapBeams.filter(b => now - b.createdAt < b.duration);
-    crMapBeams.forEach(b => {
-      const pos = nodePos[b.agentId];
-      if (!pos) return;
-      const t = (now - b.createdAt) / b.duration;
-      const bx = cx + (pos.x - cx) * Math.min(1, t * 2);
-      const by = cy + (pos.y - cy) * Math.min(1, t * 2);
-      ctx.strokeStyle = `rgba(52,211,153,${1 - t})`;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(pos.x, pos.y); ctx.stroke();
-      ctx.fillStyle = '#ecfdf5';
-      ctx.beginPath(); ctx.arc(bx, by, 4, 0, Math.PI * 2); ctx.fill();
-    });
+    // Core Sphere in Z-buffer
+    renderQueue.push({ type: 'core', z: coreP.z, p: coreP });
 
-    // Center OmniSix Prime Core
-    ctx.fillStyle = '#0f172a';
-    ctx.strokeStyle = '#10b981';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(cx, cy, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#34d399';
-    ctx.font = 'bold 9px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('CORE', cx, cy + 3);
+    // 4. Depth-sort back-to-front (painter's algorithm)
+    renderQueue.sort((a, b) => b.z - a.z);
+
+    for (const item of renderQueue) {
+      const p = item.p;
+      if (item.type === 'core') {
+        const r = 21 * p.scale;
+        const grad = ctx.createRadialGradient(p.x - r * 0.3, p.y - r * 0.3, 2, p.x, p.y, r * 1.4);
+        grad.addColorStop(0, '#6ee7b7');
+        grad.addColorStop(0.45, '#10b981');
+        grad.addColorStop(1, 'rgba(6,78,59,0.2)');
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(110,231,183,0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(p.x, p.y, r + 3 + Math.sin(now / 350) * 1.5, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#ecfdf5';
+        ctx.font = `bold ${Math.max(8, Math.round(9 * p.scale))}px monospace`;
+        ctx.textAlign = 'center';
+        ctx.fillText('OMNISIX', p.x, p.y + 3);
+      } else if (item.type === 'sector') {
+        const r = 9.5 * p.scale;
+        // 3D Red Incident Pillar rising vertically if incident active
+        if (item.hasIncident) {
+          const topP = project3D(item.sx, item.sy - 56, item.sz, rotY, rotX);
+          const pillarGrad = ctx.createLinearGradient(p.x, p.y, topP.x, topP.y);
+          pillarGrad.addColorStop(0, 'rgba(244,63,94,0.85)');
+          pillarGrad.addColorStop(1, 'rgba(244,63,94,0.05)');
+          ctx.strokeStyle = pillarGrad;
+          ctx.lineWidth = 8 * p.scale;
+          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(topP.x, topP.y); ctx.stroke();
+          ctx.strokeStyle = '#fda4af';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.arc(p.x, p.y, r + 6 + Math.sin(now / 150) * 4, 0, Math.PI * 2); ctx.stroke();
+        }
+        const sGrad = ctx.createRadialGradient(p.x - r * 0.3, p.y - r * 0.3, 1, p.x, p.y, r);
+        sGrad.addColorStop(0, '#ffffff');
+        sGrad.addColorStop(0.35, item.hasIncident ? '#f43f5e' : item.sec.color);
+        sGrad.addColorStop(1, 'rgba(15,23,42,0.85)');
+        ctx.fillStyle = sGrad;
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+
+        ctx.fillStyle = item.hasIncident ? '#fda4af' : '#e2e8f0';
+        ctx.globalAlpha = Math.max(0.4, Math.min(1, p.scale));
+        ctx.font = `bold ${Math.max(8, Math.round(9.5 * p.scale))}px monospace`;
+        ctx.textAlign = 'center';
+        ctx.fillText(item.hasIncident ? '⚠ ' + item.sec.short : item.sec.short, p.x, p.y + r + 12);
+        ctx.globalAlpha = 1;
+      } else if (item.type === 'agent') {
+        const r = (item.isWorking ? 7 : 4.2) * p.scale;
+        const aGrad = ctx.createRadialGradient(p.x - r * 0.3, p.y - r * 0.3, 0.5, p.x, p.y, r);
+        aGrad.addColorStop(0, '#ffffff');
+        aGrad.addColorStop(0.4, !item.ag.active ? '#475569' : (item.isWorking ? '#34d399' : item.color));
+        aGrad.addColorStop(1, 'rgba(2,6,23,0.9)');
+        ctx.fillStyle = aGrad;
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+        if (item.isWorking) {
+          ctx.strokeStyle = 'rgba(52,211,153,0.9)';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(p.x, p.y, r + 5 + Math.sin(now / 110) * 3, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+    }
+
+    // 5. Live 3D Curved Energy Arcs (Core -> Active Agent on real SSE decision)
+    crMapBeams = crMapBeams.filter(b => now - b.createdAt < b.duration);
+    for (const b of crMapBeams) {
+      const target = nodePos3D[b.agentId];
+      if (!target) continue;
+      const t = (now - b.createdAt) / b.duration;
+      const mid = project3D(target.x * 0.5, target.y * 0.5 - 48, target.z * 0.5, rotY, rotX);
+      ctx.strokeStyle = `rgba(52,211,153,${(1 - t) * 0.95})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(coreP.x, coreP.y);
+      ctx.quadraticCurveTo(mid.x, mid.y, target.p.x, target.p.y);
+      ctx.stroke();
+
+      // Glowing pulse orb along the 3D Bezier curve
+      const u = Math.min(1, t * 1.8);
+      const inv = 1 - u;
+      const bx = inv * inv * coreP.x + 2 * inv * u * mid.x + u * u * target.p.x;
+      const by = inv * inv * coreP.y + 2 * inv * u * mid.y + u * u * target.p.y;
+      ctx.fillStyle = '#ecfdf5';
+      ctx.beginPath(); ctx.arc(bx, by, 4.5, 0, Math.PI * 2); ctx.fill();
+    }
   }
   requestAnimationFrame(draw);
 }
