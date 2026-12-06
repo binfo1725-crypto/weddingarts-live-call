@@ -491,20 +491,51 @@ html[data-pro-theme="light"] #admin-header {
 html[data-pro-theme="light"] header.navbar .badge,
 html[data-pro-theme="light"] header.navbar [id*="status"],
 html[data-pro-theme="light"] header.navbar [id*="pin"],
+html[data-pro-theme="light"] header.navbar .biz-switcher-wrap,
+html[data-pro-theme="light"] header.navbar .whatzi-nav-btn,
+html[data-pro-theme="light"] header.navbar .whatzi-nav-icon-btn,
+html[data-pro-theme="light"] header.navbar .status-pill,
+html[data-pro-theme="light"] header.navbar .btn-add-store,
 html[data-pro-theme="light"] header.navbar select,
 html[data-pro-theme="light"] header.navbar button:not(.btn-primary):not([style*="#10b981"]):not([style*="#22c55e"]),
-html[data-pro-theme="light"] header.navbar div[style*="background"],
 html[data-pro-theme="light"] #omnisix-theme-toggle-btn {
   background: #f1f5f9 !important;
   border: 1px solid #cbd5e1 !important;
   color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+}
+
+html[data-pro-theme="light"] header.navbar .biz-switcher-wrap label,
+html[data-pro-theme="light"] header.navbar .biz-select,
+html[data-pro-theme="light"] header.navbar #ui-theme-switcher,
+html[data-pro-theme="light"] header.navbar #ui-lang-switcher,
+html[data-pro-theme="light"] header.navbar #admin-header-pin-badge,
+html[data-pro-theme="light"] header.navbar .whatzi-breadcrumb,
+html[data-pro-theme="light"] header.navbar .whatzi-breadcrumb-cur,
+html[data-pro-theme="light"] header.navbar a span {
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+}
+
+html[data-pro-theme="light"] header.navbar .biz-select,
+html[data-pro-theme="light"] header.navbar #ui-theme-switcher,
+html[data-pro-theme="light"] header.navbar #ui-lang-switcher {
+  background: transparent !important;
+  border: none !important;
+}
+
+html[data-pro-theme="light"] option {
+  background: #ffffff !important;
+  color: #0f172a !important;
 }
 
 html[data-pro-theme="light"] header.navbar .btn-primary,
+html[data-pro-theme="light"] header.navbar a[href="/call"],
 html[data-pro-theme="light"] header.navbar button[style*="#10b981"],
 html[data-pro-theme="light"] header.navbar button[style*="#22c55e"] {
   background: #059669 !important;
   color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
   border-color: #047857 !important;
 }
 
@@ -514,42 +545,75 @@ html[data-pro-theme="light"] .sidebar {
   color: #0f172a !important;
 }
 
-html[data-pro-theme="light"] .sidebar input[type="text"],
-html[data-pro-theme="light"] .sidebar input[type="search"] {
+html[data-pro-theme="light"] .whatzi-sidebar-brand,
+html[data-pro-theme="light"] .whatzi-brand-title,
+html[data-pro-theme="light"] .whatzi-collapse-btn {
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+}
+
+html[data-pro-theme="light"] .whatzi-collapse-btn {
+  background: #f1f5f9 !important;
+  border: 1px solid #cbd5e1 !important;
+}
+
+html[data-pro-theme="light"] .whatzi-search-box {
   background: #f8fafc !important;
   border: 1px solid #cbd5e1 !important;
+}
+
+html[data-pro-theme="light"] .whatzi-search-box input,
+html[data-pro-theme="light"] .sidebar input[type="text"],
+html[data-pro-theme="light"] .sidebar input[type="search"] {
+  background: transparent !important;
+  border: none !important;
   color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
 }
 
 html[data-pro-theme="light"] .sidebar input::placeholder {
   color: #64748b !important;
 }
 
-html[data-pro-theme="light"] .sidebar .brand-title,
-html[data-pro-theme="light"] .sidebar .sidebar-brand,
-html[data-pro-theme="light"] .sidebar .sidebar-brand span,
-html[data-pro-theme="light"] .sidebar .sidebar-header,
-html[data-pro-theme="light"] .sidebar .sidebar-header span,
-html[data-pro-theme="light"] .sidebar .sidebar-header div {
-  color: #0f172a !important;
-}
-
-/* Fix invisible KPI big numbers & gradient banners in Light Mode */
+/* Fix invisible KPI big numbers (including -webkit-text-fill-color: transparent gradient text!) */
 html[data-pro-theme="light"] .stat-value,
 html[data-pro-theme="light"] .metric-value,
+html[data-pro-theme="light"] .metric-value span,
 html[data-pro-theme="light"] .kpi-value,
+html[data-pro-theme="light"] [id^="metric-"],
 html[data-pro-theme="light"] [id^="stat-"],
 html[data-pro-theme="light"] [id^="kpi-"],
-html[data-pro-theme="light"] [id^="ov-"],
+html[data-pro-theme="light"] [id^="ov-"] {
+  background: none !important;
+  background-image: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+}
+
+html[data-pro-theme="light"] .metric-title,
+html[data-pro-theme="light"] .metric-subtitle {
+  color: #475569 !important;
+  -webkit-text-fill-color: #475569 !important;
+}
+
+html[data-pro-theme="light"] #metric-store-name {
+  color: #059669 !important;
+  -webkit-text-fill-color: #059669 !important;
+}
+
 html[data-pro-theme="light"] .glass-card h1,
 html[data-pro-theme="light"] .glass-card h2,
 html[data-pro-theme="light"] .glass-card h3,
 html[data-pro-theme="light"] .glass-card h4 {
   color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
 }
 
 html[data-pro-theme="light"] section [style*="linear-gradient"]:not(.btn-primary):not(button):not([id*="bar"]) {
   background: #f8fafc !important;
+  background-image: none !important;
   border: 1px solid #e2e8f0 !important;
   color: #0f172a !important;
 }
