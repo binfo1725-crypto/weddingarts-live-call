@@ -491,15 +491,67 @@ html[data-pro-theme="light"] #admin-header {
 html[data-pro-theme="light"] header.navbar .badge,
 html[data-pro-theme="light"] header.navbar [id*="status"],
 html[data-pro-theme="light"] header.navbar [id*="pin"],
+html[data-pro-theme="light"] header.navbar select,
+html[data-pro-theme="light"] header.navbar button:not(.btn-primary):not([style*="#10b981"]):not([style*="#22c55e"]),
+html[data-pro-theme="light"] header.navbar div[style*="background"],
 html[data-pro-theme="light"] #omnisix-theme-toggle-btn {
   background: #f1f5f9 !important;
   border: 1px solid #cbd5e1 !important;
   color: #0f172a !important;
 }
 
+html[data-pro-theme="light"] header.navbar .btn-primary,
+html[data-pro-theme="light"] header.navbar button[style*="#10b981"],
+html[data-pro-theme="light"] header.navbar button[style*="#22c55e"] {
+  background: #059669 !important;
+  color: #ffffff !important;
+  border-color: #047857 !important;
+}
+
 html[data-pro-theme="light"] .sidebar {
   background: #ffffff !important;
   border-right: 1px solid #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+html[data-pro-theme="light"] .sidebar input[type="text"],
+html[data-pro-theme="light"] .sidebar input[type="search"] {
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+html[data-pro-theme="light"] .sidebar input::placeholder {
+  color: #64748b !important;
+}
+
+html[data-pro-theme="light"] .sidebar .brand-title,
+html[data-pro-theme="light"] .sidebar .sidebar-brand,
+html[data-pro-theme="light"] .sidebar .sidebar-brand span,
+html[data-pro-theme="light"] .sidebar .sidebar-header,
+html[data-pro-theme="light"] .sidebar .sidebar-header span,
+html[data-pro-theme="light"] .sidebar .sidebar-header div {
+  color: #0f172a !important;
+}
+
+/* Fix invisible KPI big numbers & gradient banners in Light Mode */
+html[data-pro-theme="light"] .stat-value,
+html[data-pro-theme="light"] .metric-value,
+html[data-pro-theme="light"] .kpi-value,
+html[data-pro-theme="light"] [id^="stat-"],
+html[data-pro-theme="light"] [id^="kpi-"],
+html[data-pro-theme="light"] [id^="ov-"],
+html[data-pro-theme="light"] .glass-card h1,
+html[data-pro-theme="light"] .glass-card h2,
+html[data-pro-theme="light"] .glass-card h3,
+html[data-pro-theme="light"] .glass-card h4 {
+  color: #0f172a !important;
+}
+
+html[data-pro-theme="light"] section [style*="linear-gradient"]:not(.btn-primary):not(button):not([id*="bar"]) {
+  background: #f8fafc !important;
+  border: 1px solid #e2e8f0 !important;
+  color: #0f172a !important;
 }
 
 html[data-pro-theme="light"] .sidebar .tab-btn {
@@ -563,6 +615,10 @@ html[data-pro-theme="light"] [style*="color: #f8fafc"],
 html[data-pro-theme="light"] [style*="color:#fafafa"],
 html[data-pro-theme="light"] [style*="color:#ffffff"],
 html[data-pro-theme="light"] [style*="color: #ffffff"],
+html[data-pro-theme="light"] [style*="color:#fff"]:not(.btn-primary):not(button),
+html[data-pro-theme="light"] [style*="color: #fff"]:not(.btn-primary):not(button),
+html[data-pro-theme="light"] [style*="color:white"]:not(.btn-primary):not(button),
+html[data-pro-theme="light"] [style*="color: white"]:not(.btn-primary):not(button),
 html[data-pro-theme="light"] [style*="color:#e2e8f0"],
 html[data-pro-theme="light"] [style*="color:#e4e4e7"] {
   color: #0f172a !important;
