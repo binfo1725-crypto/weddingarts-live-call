@@ -8231,6 +8231,13 @@ function showTab(tabName) {
   if (tabName === 'inbox') fetchInbox();
   if (tabName === 'orders') fetchOrders();
   if (tabName === 'products') fetchProducts();
+  if (tabName === 'kanban') loadKanbanDeals();
+  if (tabName === 'contacts') loadContacts();
+  if (tabName === 'forms') loadForms();
+  if (tabName === 'warmer') loadWarmer();
+  if (tabName === 'developer') loadDeveloperTab();
+  if (tabName === 'team') loadTeamTab();
+  if (tabName === 'calls') loadCallLogs();
   if (tabName === 'broadcast') {
     if (typeof fetchBroadcasts === 'function') fetchBroadcasts();
     if (typeof fetchCampaignOptimalTimes === 'function') fetchCampaignOptimalTimes();
@@ -9906,9 +9913,9 @@ function toggleMsgSearch() {
 
 function filterChatMessages(query) {
   const q = (query || '').toLowerCase().trim();
-  const msgs = document.querySelectorAll('#chat-messages-box .msg-bubble');
+  const msgs = document.querySelectorAll('#chat-messages-box .msg-bubble, #chat-messages-box .chat-bubble');
   msgs.forEach(m => {
-    if (!q || m.innerText.toLowerCase().includes(q)) {
+    if (!q || (m.innerText || m.textContent || '').toLowerCase().includes(q)) {
       m.style.display = '';
     } else {
       m.style.display = 'none';
@@ -11487,10 +11494,207 @@ async function deleteAgencyReseller(id) {
 
 function filterSidebarMenu(query) {
   const q = String(query || '').trim().toLowerCase();
-  document.querySelectorAll('.sidebar .tab-btn').forEach(btn => {
-    const text = (btn.textContent || '').toLowerCase();
-    btn.style.display = (!q || text.includes(q)) ? '' : 'none';
-  });
+  const sidebar = document.querySelector('.sidebar');
+  if (sidebar && q) sidebar.classList.remove('collapsed');
+  const children = sidebar ? Array.from(sidebar.children) : [];
+  let currentCat = null;
+  let catHasVisible = false;
+  for (const el of children) {
+    if (el.classList.contains('whatzi-nav-category')) {
+      if (currentCat) currentCat.style.display = (!q || catHasVisible) ? '' : 'none';
+      currentCat = el;
+      catHasVisible = false;
+    } else if (el.classList.contains('tab-btn')) {
+      const match = !q || (el.textContent || '').toLowerCase().includes(q);
+      el.style.display = match ? '' : 'none';
+      if (match) catHasVisible = true;
+    }
+  }
+  if (currentCat) currentCat.style.display = (!q || catHasVisible) ? '' : 'none';
+}
+
+async function loadKanbanDeals() {
+  try {
+    const res = await fetch('/api/kanban/deals');
+    const data = await res.json();
+    const deals = Array.isArray(data.deals) ? data.deals : [];
+    const stages = ['new', 'contacted', 'proposal', 'won', 'lost'];
+    for (const st of stages) {
+      const list = deals.filter(d => (d.stage || 'new') === st);
+      const total = list.reduce((s, d) => s + (Number(d.value) || 0), 0);
+      const cntEl = document.getElementById(`kanban-count-${st}`);
+      const valEl = document.getElementById(`kanban-val-${st}`);
+      const box = document.getElementById(`kanban-list-${st}`);
+      if (cntEl) cntEl.textContent = String(list.length);
+      if (valEl) valEl.textContent = `Rs. ${total.toLocaleString()}`;
+      if (box) {
+        box.innerHTML = list.length ? list.map(d => `
+          <div style="background:#10121b;border:1px solid var(--card-border);border-radius:10px;padding:10px;margin-bottom:8px;">
+            <div style="font-weight:700;font-size:0.84rem;color:var(--text-primary);">${escapeHtml(d.title || 'Deal')}</div>
+            <div style="font-size:0.74rem;color:var(--text-secondary);margin-top:2px;">${escapeHtml(d.customerName || '')} • ${escapeHtml(d.customerPhone || '')}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:6px;">
+              <span style="font-weight:800;font-size:0.78rem;color:#10b981;">Rs. ${(Number(d.value) || 0).toLocaleString()}</span>
+              <select style="font-size:0.7rem;padding:2px 4px;border-radius:6px;background:#07080c;color:#e2e8f0;border:1px solid var(--card-border);" onchange="moveKanbanDealStage('${escapeHtml(d.id)}', this.value)">
+                ${stages.map(s => `<option value="${s}" ${s === st ? 'selected' : ''}>${s.toUpperCase()}</option>`).join('')}
+              </select>
+            </div>
+          </div>`).join('') : '<div style="font-size:0.74rem;color:var(--text-muted);text-align:center;padding:12px;">No deals</div>';
+      }
+    }
+  } catch (e) { console.error('loadKanbanDeals error:', e); }
+}
+
+async function moveKanbanDealStage(id, stage) {
+  try {
+    await fetch(`/api/kanban/deals/${encodeURIComponent(id)}/stage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage })
+    });
+    loadKanbanDeals();
+  } catch (_) {}
+}
+
+async function loadContacts() {
+  try {
+    const res = await fetch('/api/contacts');
+    const data = await res.json();
+    const contacts = Array.isArray(data.contacts) ? data.contacts : [];
+    const groups = Array.isArray(data.groups) ? data.groups : [];
+    const chips = document.getElementById('contacts-groups-chips');
+    if (chips) {
+      chips.innerHTML = groups.map(g => `<span style="padding:4px 10px;border-radius:16px;background:rgba(56,189,248,0.14);color:#38bdf8;font-size:0.74rem;font-weight:700;">${escapeHtml(g)}</span>`).join('');
+    }
+    const tbody = document.getElementById('contacts-table-body');
+    if (tbody) {
+      tbody.innerHTML = contacts.length ? contacts.map(c => `
+        <tr>
+          <td><strong>${escapeHtml(c.name || 'Customer')}</strong></td>
+          <td style="font-family:'JetBrains Mono';">${escapeHtml(c.phone || '')}</td>
+          <td>${escapeHtml(c.group || 'All Customers')}</td>
+          <td>${escapeHtml([c.var1, c.var2].filter(Boolean).join(' • ') || '-')}</td>
+          <td><button class="btn-secondary" style="padding:3px 8px;font-size:0.72rem;color:#f43f5e;" onclick="deleteContactItem('${escapeHtml(c.id)}')">🗑️</button></td>
+        </tr>`).join('') : '<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--text-muted);">No contacts yet. Click ➕ Add Contact or Import CSV.</td></tr>';
+    }
+  } catch (e) { console.error('loadContacts error:', e); }
+}
+
+async function deleteContactItem(id) {
+  if (!confirm('Delete this contact?')) return;
+  await fetch(`/api/contacts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  loadContacts();
+}
+
+async function loadForms() {
+  try {
+    const res = await fetch('/api/forms');
+    const data = await res.json();
+    const forms = Array.isArray(data.forms) ? data.forms : [];
+    const grid = document.getElementById('forms-cards-grid');
+    if (grid) {
+      grid.innerHTML = forms.length ? forms.map(f => `
+        <div style="background:#10121b;border:1px solid var(--card-border);border-radius:14px;padding:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:0.95rem;">${escapeHtml(f.name || 'Form')}</strong>
+            <button class="btn-secondary" style="padding:3px 8px;font-size:0.72rem;color:#f43f5e;" onclick="deleteFormItem('${escapeHtml(f.id)}')">🗑️</button>
+          </div>
+          <div style="font-size:0.76rem;color:#a78bfa;margin-top:4px;">Trigger: <code>${escapeHtml(f.trigger || '-')}</code></div>
+          <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:8px;">Fields: ${(f.fields || []).length}</div>
+        </div>`).join('') : '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);">No WhatsApp Forms yet. Click ➕ Create WhatsApp Form above.</div>';
+    }
+  } catch (e) { console.error('loadForms error:', e); }
+}
+
+async function deleteFormItem(id) {
+  if (!confirm('Delete this form?')) return;
+  await fetch(`/api/forms/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  loadForms();
+}
+
+async function loadWarmer() {
+  try {
+    const res = await fetch('/api/warmer');
+    const data = await res.json();
+    const w = data.warmer || data || {};
+    const pill = document.getElementById('warmer-status-pill');
+    const cb = document.getElementById('warmer-toggle-checkbox');
+    if (cb) cb.checked = !!w.running;
+    if (pill) pill.textContent = w.running ? '🔥 RUNNING' : '⏸️ STOPPED';
+    const tbody = document.getElementById('warmer-scripts-list');
+    if (tbody) {
+      const scripts = Array.isArray(w.scripts) ? w.scripts : [];
+      tbody.innerHTML = scripts.length ? scripts.map((s, i) => `
+        <tr><td>${i + 1}</td><td><strong>Q:</strong> ${escapeHtml(s.q || s.question || '')}<br><strong>A:</strong> ${escapeHtml(s.a || s.answer || '')}</td><td><button class="btn-secondary" style="padding:2px 6px;font-size:0.7rem;color:#f43f5e;" onclick="deleteWarmerScript('${escapeHtml(s.id)}')">✕</button></td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center;padding:12px;color:var(--text-muted);">No dialogue scripts yet.</td></tr>';
+    }
+    const term = document.getElementById('warmer-terminal-logs');
+    if (term && Array.isArray(w.logs)) {
+      term.innerHTML = w.logs.length ? w.logs.slice(-30).map(l => `<div style="font-size:0.75rem;margin-bottom:4px;">${escapeHtml(typeof l === 'string' ? l : (l.message || JSON.stringify(l)))}</div>`).join('') : '<div style="color:#64748b;font-size:0.78rem;">Waiting for warmer activity...</div>';
+    }
+  } catch (e) { console.error('loadWarmer error:', e); }
+}
+
+async function deleteWarmerScript(id) {
+  await fetch(`/api/warmer/scripts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  loadWarmer();
+}
+
+async function loadDeveloperTab() {
+  try {
+    const [kRes, wRes] = await Promise.all([fetch('/api/developer/keys'), fetch('/api/developer/webhooks')]);
+    const kData = await kRes.json().catch(() => ({}));
+    const wData = await wRes.json().catch(() => ({}));
+    const kBody = document.getElementById('api-keys-list');
+    if (kBody) {
+      const keys = Array.isArray(kData.keys) ? kData.keys : [];
+      kBody.innerHTML = keys.length ? keys.map(k => `<tr><td>${escapeHtml(k.label || 'Key')}</td><td><code>${escapeHtml(k.key || '')}</code></td><td>${escapeHtml((k.createdAt || '').slice(0, 10))}</td><td><button class="btn-secondary" style="padding:3px 8px;font-size:0.72rem;color:#f43f5e;" onclick="revokeDevKey('${escapeHtml(k.id)}')">Revoke</button></td></tr>`).join('') : '<tr><td colspan="4" style="text-align:center;padding:14px;color:var(--text-muted);">No API keys generated yet.</td></tr>';
+    }
+    const wBody = document.getElementById('webhooks-list');
+    if (wBody) {
+      const hooks = Array.isArray(wData.webhooks) ? wData.webhooks : [];
+      wBody.innerHTML = hooks.length ? hooks.map(h => `<tr><td><code>${escapeHtml(h.url || '')}</code></td><td>${escapeHtml((h.events || []).join(', '))}</td><td><button class="btn-secondary" style="padding:3px 8px;font-size:0.72rem;color:#f43f5e;" onclick="deleteDevWebhook('${escapeHtml(h.id)}')">🗑️</button></td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center;padding:14px;color:var(--text-muted);">No webhooks configured yet.</td></tr>';
+    }
+  } catch (e) { console.error('loadDeveloperTab error:', e); }
+}
+
+async function revokeDevKey(id) {
+  if (!confirm('Revoke this API key?')) return;
+  await fetch(`/api/developer/keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  loadDeveloperTab();
+}
+async function deleteDevWebhook(id) {
+  if (!confirm('Delete this webhook?')) return;
+  await fetch(`/api/developer/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  loadDeveloperTab();
+}
+
+async function loadTeamTab() {
+  try {
+    const res = await fetch('/api/staff');
+    const data = await res.json();
+    const staff = Array.isArray(data.staff) ? data.staff : [];
+    const grid = document.getElementById('team-agents-grid');
+    if (grid) {
+      grid.innerHTML = staff.length ? staff.map(s => `
+        <div style="background:#10121b;border:1px solid var(--card-border);border-radius:14px;padding:16px;">
+          <div style="font-weight:700;font-size:0.95rem;">👤 ${escapeHtml(s.name || s.username || 'Staff')}</div>
+          <div style="font-size:0.76rem;color:#38bdf8;margin-top:4px;">Role: ${escapeHtml(s.role || 'Agent')} • @${escapeHtml(s.username || '')}</div>
+        </div>`).join('') : '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-muted);">No team agents added yet.</div>';
+    }
+  } catch (e) { console.error('loadTeamTab error:', e); }
+}
+
+async function loadCallLogs() {
+  try {
+    const res = await fetch('/api/calls/logs');
+    const data = await res.json();
+    const logs = Array.isArray(data.logs) ? data.logs : [];
+    if (typeof renderCallLogsEnhanced === 'function') {
+      renderCallLogsEnhanced(logs);
+      return;
+    }
+    const tbody = document.getElementById('call-logs-table-body');
+    if (tbody) {
+      tbody.innerHTML = logs.length ? logs.map(l => `<tr><td>${escapeHtml(l.customerPhone || l.phone || '-')}</td><td>${escapeHtml(l.duration || '0s')}</td><td>${escapeHtml(l.summary || l.transcript || '-')}</td><td>${escapeHtml((l.createdAt || '').slice(0, 16))}</td></tr>`).join('') : '<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--text-muted);">No AI voice call logs yet.</td></tr>';
+    }
+  } catch (e) { console.error('loadCallLogs error:', e); }
 }
 
 async function submitAddDeal(e) {
@@ -13265,17 +13469,7 @@ function toggleAudioNotifications() {
   if (btn) btn.style.opacity = audioNotifEnabled ? '1' : '0.4';
 }
 
-function filterChatMessages(query) {
-  const q = (query || '').toLowerCase().trim();
-  const msgs = document.querySelectorAll('#chat-messages-box .chat-bubble');
-  msgs.forEach(m => {
-    if (!q || m.innerText.toLowerCase().includes(q)) {
-      m.style.display = '';
-    } else {
-      m.style.display = 'none';
-    }
-  });
-}
+// Duplicate filterChatMessages removed (unified in primary filterChatMessages above)
 
 function insertCannedSnippet(text) {
   const input = document.getElementById('chat-reply-input');
