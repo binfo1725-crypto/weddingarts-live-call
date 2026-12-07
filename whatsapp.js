@@ -23,6 +23,7 @@ const { verifyBankSlipWithGeminiVision } = require('./slipVerifier.js');
 const mediaStore = require('./mediaStore.js');
 const { extractStructuredOrderFromText } = require('./aiAdvancedFeatures.js');
 const { evaluateWorkflowsForEvent, computeChatIntentRadar } = require('./nextGenAi.js');
+const { transcodeToWhatsAppOggOpus } = require('./audioTranscoder.js');
 const {
   isDeliveryEnabled,
   buildQuickOrderReply,
@@ -343,6 +344,7 @@ class WhatsAppAccountSession {
                    '';
 
       // Download & inspect ANY incoming image via Gemini Multimodal Vision (Bank slips, product photos, screenshots, etc.)
+      const mediaMsgObj = (msg.message !== unwrappedMsg) ? { ...msg, message: unwrappedMsg } : msg;
       const imgMsg = unwrappedMsg?.imageMessage;
             const isImage = !!imgMsg;
             let slipResult = null;
@@ -355,7 +357,7 @@ class WhatsAppAccountSession {
               console.log(`[whatsapp-acc:${this.id}] 📷 Received WhatsApp Image from ${remoteJid}`);
               try {
                 const imgBuffer = await downloadMediaMessage(
-                  msg,
+                  mediaMsgObj,
                   'buffer',
                   {},
                   { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
@@ -399,12 +401,13 @@ class WhatsAppAccountSession {
               console.log(`[whatsapp-acc:${this.id}] 🎙️ Received WhatsApp Voice Note (${audioMsg.seconds || 0}s) from ${remoteJid}`);
               try {
                 const buffer = await downloadMediaMessage(
-                  msg,
+                  mediaMsgObj,
                   'buffer',
                   {},
                   { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
                 );
-                if (buffer) {
+                console.log(`[whatsapp-acc:${this.id}] 🎙️ Downloaded voice buffer: ${buffer ? buffer.length : 0} bytes (${audioMsg.mimetype || 'audio/ogg'})`);
+                if (buffer && buffer.length > 0) {
                   rawAudioBuffer = buffer;
                   if (this.manager.audioTranscribeHandler) {
                     const activeBizV = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
@@ -423,9 +426,10 @@ class WhatsAppAccountSession {
               }
 
               if (!text || text.trim().length === 0) {
-                text = `[Voice Note (${audioMsg.seconds || 0}s) — Audio Attached, Please Listen]`;
+                text = `[Voice Note (${audioMsg.seconds || 0}s) — Could not transcribe clearly]`;
               }
             }
+            const isVoiceUnclear = isVoiceNote && !isVoiceTranscribed;
 
             // Strip ORDER tags from customer input to prevent order forgery via prompt injection
             const sanitizedText = text.replace(/\[\[ORDER:.*?\]\]/gi, '').replace(/\[\[CONFIRM_ORDER:.*?\]\]/gi, '').trim();
@@ -514,7 +518,7 @@ class WhatsAppAccountSession {
               ? `🎤 ${text.trim()}`
               : (isImage ? (customerOriginalCaption ? `📷 ${customerOriginalCaption}` : '📷 [Customer Sent an Image]') : text.trim());
             const preSettings = (db.getTenantSettings && db.getTenantSettings(activeBiz.id)) || db.getSettings();
-            const voiceExtractedOrder = isVoiceNote
+            const voiceExtractedOrder = (isVoiceNote && !isVoiceUnclear)
               ? await extractStructuredOrderFromText(text.trim(), db.getProducts(activeBiz.id), preSettings?.geminiApiKey).catch(() => null)
               : null;
             db.addChatMessage(
@@ -632,6 +636,16 @@ class WhatsAppAccountSession {
               isQuickActionHandled = true;
             } else if (matchedCustomBtn && matchedCustomBtn.action) {
               text = matchedCustomBtn.action;
+            }
+
+            if (isVoiceUnclear) {
+              const histLang = LanguageDetectionEngine.resolveLanguageFromHistory(chat?.messages || []) || 'Sinhala';
+              aiReply = histLang === 'English'
+                ? `Sorry, I couldn't hear that voice note clearly 🙏 Could you please resend it or type your message briefly?`
+                : (histLang === 'Singlish'
+                  ? `Samawenna, oyage voice note eka pahadiliwa ahune naha 🙏 Karunakara ayeth pahadiliwa kiyala ewanna hari ketiyen type karala ewanna!`
+                  : `සමාවෙන්න, ඔබ එවූ Voice Note එක පැහැදිලිව ඇසුණේ නැහැ 🙏 කරුණාකර නැවත පැහැදිලිව කියලා එවන්න හෝ කෙටියෙන් Type කරලා එවන්න!`);
+              isQuickActionHandled = true;
             }
 
             if (!isQuickActionHandled) {
@@ -825,35 +839,37 @@ class WhatsAppAccountSession {
               if (voiceAudioBase64) {
                 try {
                   await this.sock.sendPresenceUpdate('recording', remoteJid);
-                  await delay(800);
+                  await delay(400);
                   await this.sock.sendPresenceUpdate('paused', remoteJid);
                 } catch (_) {}
 
-                const voiceBuf = Buffer.from(voiceAudioBase64, 'base64');
-                await this.sendWithJidFallback(remoteJid, async () => ({
-                  audio: voiceBuf,
-                  mimetype: voiceMimeType,
-                  ptt: true
+                const rawVoiceBuf = Buffer.from(voiceAudioBase64, 'base64');
+                const preparedVoice = await transcodeToWhatsAppOggOpus(rawVoiceBuf, voiceMimeType);
+                const voiceSendRes = await this.sendWithJidFallback(remoteJid, async () => ({
+                  audio: preparedVoice.buffer,
+                  mimetype: preparedVoice.mimeType,
+                  ptt: preparedVoice.ptt
                 }), remoteJidAlt);
-                console.log(`[whatsapp-acc:${this.id}] 🎙️ Sent Gemini Voice Note (${voiceMimeType}) to ${senderPhone}!`);
+                console.log(`[whatsapp-acc:${this.id}] 🎙️ Sent Gemini Voice Note (${preparedVoice.mimeType}, ptt=${preparedVoice.ptt}, transcoded=${preparedVoice.transcoded}, bytes=${preparedVoice.buffer.length}, ok=${Boolean(voiceSendRes?.ok)}) to ${senderPhone}!`);
 
-                if (voiceMode === 'both' || !isVoiceNote) {
-                  await delay(600);
+                if (!voiceSendRes || !voiceSendRes.ok || voiceMode === 'both' || !isVoiceNote) {
+                  await delay(400);
                   await this.sendInteractiveMessage(remoteJid, aiReply, effectiveLang, settings, remoteJidAlt);
                 }
 
-                const savedAiVoice = await mediaStore.saveMedia(voiceBuf, voiceMimeType, {
+                const savedAiVoice = await mediaStore.saveMedia(preparedVoice.buffer, preparedVoice.mimeType, {
                   source: 'wa_voice_out',
                   businessId: activeBiz.id,
                   phone: senderPhone
                 }).catch(() => null);
-                const inlineAiVoiceB64 = (!savedAiVoice || voiceBuf.length <= 250000) ? voiceAudioBase64 : null;
+                const outVoiceB64 = preparedVoice.buffer.toString('base64');
+                const inlineAiVoiceB64 = (!savedAiVoice || preparedVoice.buffer.length <= 250000) ? outVoiceB64 : null;
 
                 db.addChatMessage(senderPhone, 'ai', `🎙️ ${aiReply}`, senderName, senderPhone, activeBiz.id, {
                   accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, ...(remoteJidAlt ? { remoteJidAlt } : {}), channel: 'whatsapp',
                   ...(savedAiVoice ? { mediaUrl: savedAiVoice.url } : {}),
                   ...(inlineAiVoiceB64 ? { audioBase64: inlineAiVoiceB64 } : {}),
-                  mimeType: voiceMimeType
+                  mimeType: preparedVoice.mimeType
                 });
               } else {
                 try {
@@ -978,24 +994,31 @@ class WhatsAppAccountSession {
     return res;
   }
 
-  async sendVoiceMessage(toPhone, audioBuffer, ptt = true, mimeType = 'audio/wav') {
+  async sendVoiceMessage(toPhone, audioBuffer, ptt = true, mimeType = 'audio/ogg; codecs=opus', fallbackJid = null) {
     if (!this.sock || !this.connected) {
       return { ok: false, error: `Account ${this.id} not connected` };
     }
     const jid = this.resolveJid(toPhone);
     try {
-      await this.sock.sendPresenceUpdate('recording', jid);
-      await delay(900);
-      await this.sock.sendPresenceUpdate('paused', jid);
-      const buf = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer, 'base64');
+      try {
+        await this.sock.sendPresenceUpdate('recording', jid);
+        await delay(400);
+        await this.sock.sendPresenceUpdate('paused', jid);
+      } catch (_) {}
+
+      const rawBuf = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer, 'base64');
+      const prepared = await transcodeToWhatsAppOggOpus(rawBuf, mimeType);
       const res = await this.sendWithJidFallback(toPhone, async () => ({
-        audio: buf,
-        mimetype: mimeType || 'audio/wav',
-        ptt: !!ptt
-      }));
-      if (res.ok) console.log(`[whatsapp-acc:${this.id}] Sent voice message to ${res.jid}`);
-      else console.error(`[whatsapp-acc:${this.id}] Send voice failed to ${res.jid}:`, res.error);
-      return res;
+        audio: prepared.buffer,
+        mimetype: prepared.mimeType,
+        ptt: ptt ? prepared.ptt : false
+      }), fallbackJid);
+      if (res.ok) {
+        console.log(`[whatsapp-acc:${this.id}] 🎙️ Sent voice message to ${res.jid} (${prepared.mimeType}, ptt=${ptt ? prepared.ptt : false}, transcoded=${prepared.transcoded}, bytes=${prepared.buffer.length})`);
+      } else {
+        console.error(`[whatsapp-acc:${this.id}] Send voice failed to ${res.jid}:`, res.error);
+      }
+      return { ...res, transcoded: prepared.transcoded, mimeType: prepared.mimeType };
     } catch (e) {
       return { ok: false, error: e.message };
     }
@@ -1624,7 +1647,7 @@ class MultiAccountWhatsAppManager {
     }
   }
 
-  async sendVoiceMessage(toPhone, audioBuffer, accountId = null, ptt = true, mimeType = 'audio/ogg; codecs=opus') {
+  async sendVoiceMessage(toPhone, audioBuffer, accountId = null, ptt = true, mimeType = 'audio/ogg; codecs=opus', fallbackJid = null) {
     let session = accountId ? this.sessions.get(accountId) : null;
     if (!session) {
       for (const [, s] of this.sessions.entries()) {
@@ -1637,7 +1660,7 @@ class MultiAccountWhatsAppManager {
     if (!session || !session.connected) {
       return { ok: false, error: 'No connected WhatsApp account available' };
     }
-    return await session.sendVoiceMessage(toPhone, audioBuffer, ptt, mimeType);
+    return await session.sendVoiceMessage(toPhone, audioBuffer, ptt, mimeType, fallbackJid);
   }
 
   async sendImageMessage(toPhone, imageInput, accountId = null, caption = '') {

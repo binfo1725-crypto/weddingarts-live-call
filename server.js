@@ -119,6 +119,7 @@ const {
   detectVoiceEmotion
 } = require('./nextGenAi.js');
 const { registerNextGenAiRoutes } = require('./routes/nextGenAi.js');
+const { transcodeToGeminiWav16k } = require('./audioTranscoder.js');
 const waEngine = require('./whatsapp.js');
 const { generateInvoicePdf } = require('./invoiceGenerator.js');
 const categoryProfiles = require('./categoryProfiles.js');
@@ -3003,7 +3004,7 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
       if (mediaType === 'image') {
         sendRes = await waEngine.sendImageMessage(targetJid, mediaBuf, targetAccId, caption || '');
       } else if (mediaType === 'audio') {
-        sendRes = await waEngine.sendVoiceMessage(targetJid, mediaBuf, targetAccId, true, cleanMime);
+        sendRes = await waEngine.sendVoiceMessage(targetJid, mediaBuf, targetAccId, true, cleanMime, (existing && existing.remoteJidAlt) || null);
       } else {
         return res.status(400).json({ ok: false, error: 'Unsupported mediaType' });
       }
@@ -5509,12 +5510,21 @@ function safeSend(ws, data) {
 // ─── Gemini Audio Transcription for Incoming WhatsApp Voice Notes ───────────
 async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=opus', sessionKey = null) {
   if (!audioBuffer || audioBuffer.length < 50) return '';
-  const audioBase64 = audioBuffer.toString('base64');
-  const cleanMime = (mimeType || 'audio/ogg').split(';')[0].trim();
+  let finalBuf = audioBuffer;
+  let finalMime = (mimeType || 'audio/ogg').split(';')[0].trim();
+  if (!/wav/i.test(finalMime)) {
+    const wav16k = await transcodeToGeminiWav16k(audioBuffer).catch(() => null);
+    if (wav16k) {
+      finalBuf = wav16k;
+      finalMime = 'audio/wav';
+    }
+  }
+  const audioBase64 = finalBuf.toString('base64');
   const keysToTry = getOrderedKeys(sessionKey);
   if (keysToTry.length === 0) return '';
 
   for (const model of GEMINI_TEXT_MODELS) {
+    if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
     for (const key of keysToTry) {
       const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
       const buildBody = (useThinkingCfg) => {
@@ -5526,8 +5536,8 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
           contents: [{
             role: 'user',
             parts: [
-              { text: "Carefully listen to and accurately transcribe this WhatsApp voice note from a Sri Lankan customer speaking colloquial Sinhala (සිංහල), Singlish, or English (commonly asking about prices, discounts, offers, packages, products, free trials, or delivery). Pay close attention to Sinhala phonetics (e.g. ඔයාලගේ vs යාලුවගේ, ඩිස්කවුන්ට්/ඔෆර්ස්, ෆ්‍රී ට්‍රයල්). Return ONLY the exact transcribed text, nothing else." },
-              { inlineData: { mimeType: cleanMime, data: audioBase64 } }
+              { text: "Listen carefully to this Sri Lankan customer's WhatsApp voice note (Sinhala, Singlish, Tamil, or English). Accurately transcribe EVERY word spoken (product names, sizes, prices, delivery questions, bank details, greetings) verbatim in the original spoken language/script without inventing anything. Only if the audio is completely silent or pure static, reply with empty text." },
+              { inlineData: { mimeType: finalMime, data: audioBase64 } }
             ]
           }],
           generationConfig
