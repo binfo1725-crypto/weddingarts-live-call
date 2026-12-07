@@ -5507,44 +5507,71 @@ function safeSend(ws, data) {
 }
 
 // ─── Gemini Audio Transcription for Incoming WhatsApp Voice Notes ───────────
-async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=opus') {
+async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=opus', sessionKey = null) {
   if (!audioBuffer || audioBuffer.length < 50) return '';
   const audioBase64 = audioBuffer.toString('base64');
   const cleanMime = (mimeType || 'audio/ogg').split(';')[0].trim();
-  const keysToTry = getOrderedKeys();
+  const keysToTry = getOrderedKeys(sessionKey);
+  if (keysToTry.length === 0) return '';
 
   for (const model of GEMINI_TEXT_MODELS) {
     for (const key of keysToTry) {
       const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
-      const payload = {
-        contents: [{
-          role: 'user',
-          parts: [
-            { text: "Carefully listen to and accurately transcribe this WhatsApp voice note from a Sri Lankan customer speaking colloquial Sinhala (සිංහල), Singlish, or English (commonly asking about prices, discounts, offers, packages, products, free trials, or delivery). Pay close attention to Sinhala phonetics (e.g. ඔයාලගේ vs යාලුවගේ, ඩිස්කවුන්ට්/ඔෆර්ස්, ෆ්‍රී ට්‍රයල්). Return ONLY the exact transcribed text, nothing else." },
-            { inlineData: { mimeType: cleanMime, data: audioBase64 } }
-          ]
-        }]
+      const buildBody = (useThinkingCfg) => {
+        const generationConfig = { temperature: 0.1, maxOutputTokens: 1024 };
+        if (useThinkingCfg && /-flash/i.test(model)) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
+        return JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: "Carefully listen to and accurately transcribe this WhatsApp voice note from a Sri Lankan customer speaking colloquial Sinhala (සිංහල), Singlish, or English (commonly asking about prices, discounts, offers, packages, products, free trials, or delivery). Pay close attention to Sinhala phonetics (e.g. ඔයාලගේ vs යාලුවගේ, ඩිස්කවුන්ට්/ඔෆර්ස්, ෆ්‍රී ට්‍රයල්). Return ONLY the exact transcribed text, nothing else." },
+              { inlineData: { mimeType: cleanMime, data: audioBase64 } }
+            ]
+          }],
+          generationConfig
+        });
       };
 
       try {
-        const res = await fetch(url, {
+        let res = await fetch(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'x-goog-api-key': key
           },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(10000)
+          body: buildBody(true),
+          signal: AbortSignal.timeout(18000)
         });
-        const data = await res.json();
+        let data = await res.json();
+        if (data?.error?.code === 400 && /-flash/i.test(model)) {
+          res = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key
+            },
+            body: buildBody(false),
+            signal: AbortSignal.timeout(18000)
+          });
+          data = await res.json();
+        }
         if (data?.error) {
           console.warn(`[voice-transcribe] ${model} API error (${data.error.code}): ${data.error.message}`);
+          if (data.error.code === 404 || data.error.status === 'NOT_FOUND') {
+            break;
+          }
           if (data.error.code === 429 || data.error.code === 401) {
             markKeyCooldown(key, 10 * 60 * 1000);
           }
           continue;
         }
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        const text = (data?.candidates?.[0]?.content?.parts || [])
+          .filter(p => p && !p.thought && typeof p.text === 'string')
+          .map(p => p.text)
+          .join('')
+          .trim();
         if (text) {
           console.log(`[voice-transcribe] 🎙️ Gemini (${model}) transcribed voice note: "${text}"`);
           return text;
@@ -5669,8 +5696,8 @@ waEngine.setHandlers({
   orderCheckHandler: (text, sess, id) => {
     return checkForOrderTag(text, sess, id);
   },
-  audioTranscribeHandler: async (audioBuffer, mimeType) => {
-    return await transcribeAudioBuffer(audioBuffer, mimeType);
+  audioTranscribeHandler: async (audioBuffer, mimeType, customKey) => {
+    return await transcribeAudioBuffer(audioBuffer, mimeType, customKey);
   },
   imageAnalyzeHandler: async (imgBuffer, mimeType, caption, storeName, customKey) => {
     return await analyzeImageBuffer(imgBuffer, mimeType, caption, storeName, customKey);

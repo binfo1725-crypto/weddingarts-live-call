@@ -366,7 +366,7 @@ class WhatsAppAccountSession {
                   }
                   const activeBiz = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
                   const settings = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
-                  const geminiKey = settings.geminiApiKey || process.env.GEMINI_API_KEY || '';
+                  const geminiKey = settings.geminiApiKey || activeBiz.geminiApiKey || process.env.GEMINI_API_KEY || '';
                   if (this.manager.imageAnalyzeHandler) {
                     slipResult = await this.manager.imageAnalyzeHandler(imgBuffer, rawImgMime, customerOriginalCaption, activeBiz.name, geminiKey || null);
                   } else if (geminiKey) {
@@ -407,7 +407,10 @@ class WhatsAppAccountSession {
                 if (buffer) {
                   rawAudioBuffer = buffer;
                   if (this.manager.audioTranscribeHandler) {
-                    const transcribed = await this.manager.audioTranscribeHandler(buffer, audioMsg.mimetype || 'audio/ogg; codecs=opus');
+                    const activeBizV = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
+                    const settingsV = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
+                    const voiceGeminiKey = settingsV.geminiApiKey || activeBizV.geminiApiKey || process.env.GEMINI_API_KEY || '';
+                    const transcribed = await this.manager.audioTranscribeHandler(buffer, audioMsg.mimetype || 'audio/ogg; codecs=opus', voiceGeminiKey || null);
                     if (transcribed && transcribed.trim().length > 0) {
                       text = transcribed.trim();
                       isVoiceTranscribed = true;

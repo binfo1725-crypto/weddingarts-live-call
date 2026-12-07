@@ -82,28 +82,57 @@ Return strict JSON matching these keys:
     }
   };
 
-  const models = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-lite-latest'];
+  const GEMINI_API_BASE = (process.env.GEMINI_API_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+  const models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
   for (const model of models) {
     for (const key of keys) {
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-        const res = await fetchFn(url, {
+        const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
+        const buildBody = (useThinkingCfg) => {
+          const genCfg = { ...payload.generationConfig };
+          if (useThinkingCfg && /-flash/i.test(model)) {
+            genCfg.thinkingConfig = { thinkingBudget: 0 };
+          }
+          return JSON.stringify({ contents: payload.contents, generationConfig: genCfg });
+        };
+
+        let res = await fetchFn(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'x-goog-api-key': key
           },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(12000)
+          body: buildBody(true),
+          signal: AbortSignal.timeout(15000)
         });
 
-        const data = await res.json();
+        let data = await res.json();
+        if (data?.error?.code === 400 && /-flash/i.test(model)) {
+          res = await fetchFn(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key
+            },
+            body: buildBody(false),
+            signal: AbortSignal.timeout(15000)
+          });
+          data = await res.json();
+        }
+
         if (!res.ok || data.error) {
           console.warn(`[vision] ${model} failed (${res.status}):`, data?.error?.message || 'HTTP error');
+          if (res.status === 404 || data?.error?.code === 404 || data?.error?.status === 'NOT_FOUND') {
+            break;
+          }
           continue;
         }
 
-        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const rawText = (data.candidates?.[0]?.content?.parts || [])
+          .filter(p => p && !p.thought && typeof p.text === 'string')
+          .map(p => p.text)
+          .join('')
+          .trim();
         if (!rawText) continue;
 
         let parsed = null;
