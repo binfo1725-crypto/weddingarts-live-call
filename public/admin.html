@@ -9916,9 +9916,9 @@ function filterChatMessages(query) {
   const msgs = document.querySelectorAll('#chat-messages-box .msg-bubble, #chat-messages-box .chat-bubble');
   msgs.forEach(m => {
     if (!q || (m.innerText || m.textContent || '').toLowerCase().includes(q)) {
-      m.style.display = '';
+      m.style.removeProperty('display');
     } else {
-      m.style.display = 'none';
+      m.style.setProperty('display', 'none', 'important');
     }
   });
 }
@@ -11499,18 +11499,28 @@ function filterSidebarMenu(query) {
   const children = sidebar ? Array.from(sidebar.children) : [];
   let currentCat = null;
   let catHasVisible = false;
+  const setVis = (el, show) => {
+    if (!el) return;
+    if (show) {
+      el.style.removeProperty('display');
+      el.hidden = false;
+    } else {
+      el.style.setProperty('display', 'none', 'important');
+      el.hidden = true;
+    }
+  };
   for (const el of children) {
     if (el.classList.contains('whatzi-nav-category')) {
-      if (currentCat) currentCat.style.display = (!q || catHasVisible) ? '' : 'none';
+      if (currentCat) setVis(currentCat, !q || catHasVisible);
       currentCat = el;
       catHasVisible = false;
     } else if (el.classList.contains('tab-btn')) {
       const match = !q || (el.textContent || '').toLowerCase().includes(q);
-      el.style.display = match ? '' : 'none';
+      setVis(el, match);
       if (match) catHasVisible = true;
     }
   }
-  if (currentCat) currentCat.style.display = (!q || catHasVisible) ? '' : 'none';
+  if (currentCat) setVis(currentCat, !q || catHasVisible);
 }
 
 async function loadKanbanDeals() {
