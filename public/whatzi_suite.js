@@ -7,32 +7,44 @@ let currentDraggedDealId = null;
 // ─── Global Utility: Menu Search Filter ───────────────────────────────────────
 function filterSidebarMenu(query) {
   const q = String(query || '').toLowerCase().trim();
+  const sidebar = document.querySelector('.sidebar');
+  if (sidebar && q) sidebar.classList.remove('collapsed');
+
   const buttons = document.querySelectorAll('.sidebar .tab-btn');
   buttons.forEach(btn => {
-    const text = btn.innerText.toLowerCase();
+    const text = (btn.innerText || btn.textContent || '').toLowerCase();
     if (!q || text.includes(q)) {
-      btn.style.display = 'flex';
+      btn.style.removeProperty('display');
+      btn.hidden = false;
     } else {
-      btn.style.display = 'none';
+      btn.style.setProperty('display', 'none', 'important');
+      btn.hidden = true;
     }
   });
 
   const categories = document.querySelectorAll('.sidebar .whatzi-nav-category');
   categories.forEach(cat => {
     if (!q) {
-      cat.style.display = 'block';
+      cat.style.removeProperty('display');
+      cat.hidden = false;
       return;
     }
     let next = cat.nextElementSibling;
     let anyVisible = false;
     while (next && !next.classList.contains('whatzi-nav-category') && !next.classList.contains('whatzi-sidebar-footer')) {
-      if (next.classList.contains('tab-btn') && next.style.display !== 'none') {
+      if (next.classList.contains('tab-btn') && !next.hidden) {
         anyVisible = true;
         break;
       }
       next = next.nextElementSibling;
     }
-    cat.style.display = anyVisible ? 'block' : 'none';
+    if (anyVisible) {
+      cat.style.removeProperty('display');
+      cat.hidden = false;
+    } else {
+      cat.style.setProperty('display', 'none', 'important');
+      cat.hidden = true;
+    }
   });
 }
 
