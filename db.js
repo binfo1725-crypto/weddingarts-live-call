@@ -535,7 +535,7 @@ class Database {
         }
 
         // Reconcile array collections by id cleanly
-        for (const col of ['contacts', 'broadcasts', 'leads', 'callLogs', 'kanbanDeals', 'forms', 'webhooks', 'quickReplies', 'staff', 'apiKeys', 'agencyResellers']) {
+        for (const col of ['contacts', 'broadcasts', 'leads', 'callLogs', 'kanbanDeals', 'forms', 'webhooks', 'quickReplies', 'staff', 'apiKeys', 'agencyResellers', 'learnedKnowledgeQueue', 'voiceStudioLogs', 'agentDebateLogs', 'competitorMonitors', 'aiWorkflows']) {
           if (Array.isArray(cloudData[col])) {
             const localList = Array.isArray(this.data[col]) ? this.data[col] : [];
             const idMap = new Map(localList.map(item => [item.id || item.key, item]));

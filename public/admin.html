@@ -3367,6 +3367,13 @@ table tr:hover td {
     <span>White-Label Agency</span>
     <span class="whatzi-badge-new" style="background:#8b5cf6;">PRO</span>
   </button>
+  <button class="tab-btn" onclick="showTab('nextgen')">
+    <div class="nav-pro-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+    </div>
+    <span>Next-Gen AI Lab</span>
+    <span class="whatzi-badge-new" style="background:#10b981;">6 AI</span>
+  </button>
   <button class="tab-btn" onclick="showTab('developer')">
     <div class="nav-pro-icon">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
@@ -6171,6 +6178,151 @@ table tr:hover td {
         </table>
       </div>
     </section>
+
+    <!-- NEXT-GEN AUTONOMOUS AI LAB (FEATURES 1-6) -->
+    <section id="tab-nextgen" class="glass-card hidden" style="padding:24px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
+        <div>
+          <h2 style="font-family:'Space Grotesk',sans-serif;font-size:1.4rem;font-weight:700;margin:0;">⚡ Next-Gen Autonomous AI Lab (All 6 Systems Live)</h2>
+          <p style="font-size:0.84rem;color:var(--text-secondary);margin-top:4px;">Self-Healing Knowledge, Buy-Intent Radar, Emotion-Aware Voice Studio, Multi-Agent Debate Arena, Competitor Price Intel &amp; Visual Workflow Builder.</p>
+        </div>
+        <button type="button" class="btn-secondary" onclick="loadNextGenLab()">🔄 Sync Live Data</button>
+      </div>
+
+      <!-- Sub-Tab Pills -->
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px;">
+        <button type="button" id="ng-pill-knowledge" class="btn-secondary" style="padding:7px 14px;font-size:0.8rem;" onclick="switchNextGenSubTab('knowledge')">🔄 Self-Healing Knowledge <span id="ng-knowledge-pending-badge" style="margin-left:4px;font-size:0.7rem;opacity:0.85;">0 Pending</span></button>
+        <button type="button" id="ng-pill-radar" class="btn-secondary" style="padding:7px 14px;font-size:0.8rem;" onclick="switchNextGenSubTab('radar')">🎯 Buy-Intent Radar</button>
+        <button type="button" id="ng-pill-voice" class="btn-secondary" style="padding:7px 14px;font-size:0.8rem;" onclick="switchNextGenSubTab('voice')">🎙️ Emotion Voice Studio</button>
+        <button type="button" id="ng-pill-debate" class="btn-secondary" style="padding:7px 14px;font-size:0.8rem;" onclick="switchNextGenSubTab('debate')">🧪 Multi-Agent Debate</button>
+        <button type="button" id="ng-pill-competitors" class="btn-secondary" style="padding:7px 14px;font-size:0.8rem;" onclick="switchNextGenSubTab('competitors')">🌐 Competitor Monitor</button>
+        <button type="button" id="ng-pill-workflows" class="btn-secondary" style="padding:7px 14px;font-size:0.8rem;" onclick="switchNextGenSubTab('workflows')">🤖 Visual Workflows</button>
+      </div>
+
+      <!-- 1. Self-Healing Knowledge -->
+      <div id="ng-panel-knowledge">
+        <form onsubmit="addManualKnowledgeCandidate(event)" style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;margin-bottom:16px;align-items:end;">
+          <div>
+            <label style="font-size:0.75rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Customer Question</label>
+            <input id="ng-kn-q" type="text" class="form-control" placeholder="e.g. Kandy delivery thiyenawada?" required />
+          </div>
+          <div>
+            <label style="font-size:0.75rem;color:var(--text-secondary);display:block;margin-bottom:4px;">Staff Approved Answer</label>
+            <input id="ng-kn-a" type="text" class="form-control" placeholder="e.g. Ow, Kandy dawas 2n courier karanawa Rs. 450" required />
+          </div>
+          <button type="submit" class="btn-primary" style="padding:9px 14px;">➕ Queue Q&amp;A</button>
+        </form>
+        <div id="ng-knowledge-list" style="display:grid;gap:10px;"></div>
+      </div>
+
+      <!-- 2. Buy-Intent & Churn Radar -->
+      <div id="ng-panel-radar" style="display:none;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px;">
+          <div style="background:#10121b;border:1px solid var(--card-border);border-radius:12px;padding:14px;"><div style="font-size:0.72rem;color:var(--text-muted);">🔥 Closing Ready (80%+)</div><div id="ng-radar-closing" style="font-size:1.5rem;font-weight:800;color:#10b981;margin-top:4px;">0</div></div>
+          <div style="background:#10121b;border:1px solid var(--card-border);border-radius:12px;padding:14px;"><div style="font-size:0.72rem;color:var(--text-muted);">⚠️ High Churn Risk</div><div id="ng-radar-churn" style="font-size:1.5rem;font-weight:800;color:#f43f5e;margin-top:4px;">0</div></div>
+          <div style="background:#10121b;border:1px solid var(--card-border);border-radius:12px;padding:14px;"><div style="font-size:0.72rem;color:var(--text-muted);">📊 Avg Buy Intent</div><div id="ng-radar-avg" style="font-size:1.5rem;font-weight:800;color:#38bdf8;margin-top:4px;">0%</div></div>
+        </div>
+        <div style="overflow-x:auto;background:#10121b;border:1px solid var(--card-border);border-radius:14px;padding:14px;">
+          <table style="width:100%;border-collapse:collapse;font-size:0.8rem;">
+            <thead><tr style="border-bottom:1px solid var(--card-border);color:var(--text-muted);text-align:left;"><th style="padding:8px;">Customer</th><th style="padding:8px;">Buy %</th><th style="padding:8px;">Churn Risk</th><th style="padding:8px;">Detected Signals</th><th style="padding:8px;">AI Closing Move</th><th style="padding:8px;text-align:right;">Action</th></tr></thead>
+            <tbody id="ng-radar-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 3. Emotion-Aware Live Voice Studio -->
+      <div id="ng-panel-voice" style="display:none;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px;">
+          <div style="background:#10121b;border:1px solid var(--card-border);border-radius:12px;padding:12px;"><div style="font-size:0.72rem;color:#f43f5e;">😡 Frustrated</div><div id="ng-vs-frustrated" style="font-size:1.4rem;font-weight:800;margin-top:4px;">0</div></div>
+          <div style="background:#10121b;border:1px solid var(--card-border);border-radius:12px;padding:12px;"><div style="font-size:0.72rem;color:#f59e0b;">⚡ Hurried</div><div id="ng-vs-hurried" style="font-size:1.4rem;font-weight:800;margin-top:4px;">0</div></div>
+          <div style="background:#10121b;border:1px solid var(--card-border);border-radius:12px;padding:12px;"><div style="font-size:0.72rem;color:#10b981;">😊 Happy</div><div id="ng-vs-happy" style="font-size:1.4rem;font-weight:800;margin-top:4px;">0</div></div>
+          <div style="background:#10121b;border:1px solid var(--card-border);border-radius:12px;padding:12px;"><div style="font-size:0.72rem;color:#38bdf8;">🙂 Calm</div><div id="ng-vs-neutral" style="font-size:1.4rem;font-weight:800;margin-top:4px;">0</div></div>
+        </div>
+        <form onsubmit="sendVoicePostCallSummary(event)" style="background:#10121b;border:1px solid var(--card-border);border-radius:14px;padding:16px;margin-bottom:14px;display:grid;gap:10px;">
+          <strong style="font-size:0.9rem;">📲 Post-Call Auto WhatsApp Summary &amp; Payment Link Dispatcher</strong>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+            <input id="ng-vs-phone" type="text" class="form-control" placeholder="Customer Phone (9477...)" required />
+            <input id="ng-vs-name" type="text" class="form-control" placeholder="Customer Name" />
+            <input id="ng-vs-paylink" type="text" class="form-control" placeholder="Optional PayHere / Checkout URL" />
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <input id="ng-vs-transcript" type="text" class="form-control" placeholder="Call snippet for Emotion Detection (e.g. urgent danma deliver karanna)" />
+            <input id="ng-vs-order" type="text" class="form-control" placeholder="Items discussed (e.g. Pro Package Rs. 2,900)" />
+          </div>
+          <button type="submit" class="btn-primary" style="justify-self:start;padding:8px 16px;">🎙️ Detect Emotion &amp; Send WhatsApp Summary</button>
+        </form>
+        <div id="ng-voice-logs" style="display:grid;gap:8px;"></div>
+      </div>
+
+      <!-- 4. Live Multi-Agent Debate Arena -->
+      <div id="ng-panel-debate" style="display:none;">
+        <form onsubmit="runNextGenDebate(event)" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+          <input id="ng-debate-input" type="text" class="form-control" style="flex:1;min-width:260px;" placeholder="Test any tough customer objection (e.g. meke gana wadiy, wena thanwala aduwata thiyenawa)" required />
+          <select id="ng-debate-lang" class="form-control" style="width:150px;">
+            <option value="auto">Auto Language</option>
+            <option value="Singlish">Singlish</option>
+            <option value="Sinhala">Sinhala</option>
+            <option value="English">English</option>
+            <option value="Tamil">Tamil</option>
+          </select>
+          <button type="submit" class="btn-primary" style="padding:9px 16px;">⚔️ Run 3-Agent Debate</button>
+        </form>
+        <div id="ng-debate-result" style="margin-bottom:14px;"></div>
+        <div style="background:#10121b;border:1px solid var(--card-border);border-radius:12px;padding:12px;">
+          <div style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:6px;">📜 Recent Multi-Agent Debates</div>
+          <div id="ng-debate-history"></div>
+        </div>
+      </div>
+
+      <!-- 5. Autonomous Competitor Price Monitor -->
+      <div id="ng-panel-competitors" style="display:none;">
+        <form onsubmit="addCompetitorMonitor(event)" style="display:grid;grid-template-columns:1fr 1.6fr 0.7fr auto;gap:10px;margin-bottom:16px;align-items:end;">
+          <div><label style="font-size:0.74rem;color:var(--text-secondary);">Competitor Name</label><input id="ng-cmp-name" type="text" class="form-control" placeholder="Competitor Store" required /></div>
+          <div><label style="font-size:0.74rem;color:var(--text-secondary);">Public Catalog / Product URL (HTTPS)</label><input id="ng-cmp-url" type="url" class="form-control" placeholder="https://example-shop.lk/products" required /></div>
+          <div><label style="font-size:0.74rem;color:var(--text-secondary);">Your Price (LKR)</label><input id="ng-cmp-price" type="number" class="form-control" value="3500" min="0" /></div>
+          <button type="submit" class="btn-primary" style="padding:9px 14px;">➕ Add Target</button>
+        </form>
+        <div id="ng-competitors-list" style="display:grid;gap:10px;"></div>
+      </div>
+
+      <!-- 6. Visual No-Code Workflow Builder -->
+      <div id="ng-panel-workflows" style="display:none;">
+        <div id="ng-wf-svg-preview" style="background:#07080c;border:1px dashed rgba(16,185,129,0.35);border-radius:14px;padding:12px;margin-bottom:14px;"></div>
+        <form onsubmit="createNextGenWorkflow(event)" style="background:#10121b;border:1px solid var(--card-border);border-radius:14px;padding:16px;margin-bottom:14px;display:grid;gap:10px;">
+          <div style="display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;gap:10px;">
+            <input id="ng-wf-name" type="text" class="form-control" placeholder="Workflow Name (e.g. VIP Alert)" required />
+            <select id="ng-wf-trigger" class="form-control" onchange="updateWorkflowCanvasPreview()">
+              <option value="message_received">Trigger: WhatsApp Message</option>
+              <option value="high_intent">Trigger: High Buy Intent</option>
+              <option value="slip_received">Trigger: Bank Slip Sent</option>
+              <option value="order_created">Trigger: Order Created</option>
+            </select>
+            <select id="ng-wf-condition" class="form-control" onchange="updateWorkflowCanvasPreview()">
+              <option value="always">Condition: Always</option>
+              <option value="intent_gt_80">Buy Intent &gt;= 80%</option>
+              <option value="intent_gt_60">Buy Intent &gt;= 60%</option>
+              <option value="keyword_match">Keyword Match</option>
+              <option value="lang_singlish">Language == Singlish</option>
+              <option value="lang_sinhala">Language == Sinhala</option>
+              <option value="lang_english">Language == English</option>
+            </select>
+            <select id="ng-wf-action" class="form-control" onchange="updateWorkflowCanvasPreview()">
+              <option value="alert_owner">Action: Alert Store Owner</option>
+              <option value="tag_crm_hot">Action: Tag CRM Hot/Escalate</option>
+              <option value="send_whatsapp_reply">Action: Append Custom Msg</option>
+              <option value="mute_for_human">Action: Handoff to Human (30m)</option>
+            </select>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr auto auto;gap:10px;">
+            <input id="ng-wf-cond-val" type="text" class="form-control" placeholder="Keyword (if Keyword Match, e.g. discount)" />
+            <input id="ng-wf-act-val" type="text" class="form-control" placeholder="Custom message (if Append Custom Msg)" />
+            <button type="button" class="btn-secondary" style="padding:8px 12px;" onclick="loadStarterWorkflowTemplates()">✨ Load Templates</button>
+            <button type="submit" class="btn-primary" style="padding:8px 16px;">💾 Save Workflow</button>
+          </div>
+        </form>
+        <div id="ng-workflows-list" style="display:grid;gap:10px;"></div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -8133,6 +8285,7 @@ function showTab(tabName) {
       business: 'Business Knowledge Dataset',
       stores: 'Multi-Store Management Hub',
       agency: 'White-Label Agency & Resellers',
+      nextgen: 'Next-Gen Autonomous AI Lab',
       licenses: 'License KeyGen & SaaS Clients'
     },
     si: {
@@ -8225,6 +8378,7 @@ function showTab(tabName) {
 
   if (tabName === 'agents') loadAgentFleet();
   if (tabName === 'agency') loadAgencyPanel();
+  if (tabName === 'nextgen' && typeof window.loadNextGenLab === 'function') window.loadNextGenLab();
   if (tabName === 'roi') calculateROI();
   if (tabName === 'walinks') generateWALink();
   if (tabName === 'overview') fetchOverview();
@@ -8648,10 +8802,7 @@ function filterStoresTable() {
   });
 }
 
-function mobileBackToChats() {
-  document.querySelector('.chat-list')?.classList.remove('mobile-hidden');
-  document.querySelector('.chat-main')?.classList.add('mobile-hidden');
-}
+// Duplicate mobileBackToChats removed (unified in primary mobileBackToChats below)
 
 // ─── Overview & Real Analytics ────────────────────────────────────────────────
 async function fetchOverview() {
@@ -13966,5 +14117,6 @@ function applyOptimalHour(hour) {
 }
 </script>
 <script src="/pro-ui.js?v=2"></script>
+<script src="/nextgen-lab.js?v=1"></script>
 </body>
 </html>

@@ -112,6 +112,13 @@ const { registerHealthRoutes } = require('./routes/health.js');
 const { registerAgentRoutes } = require('./routes/agents.js');
 const { registerControlRoomRoutes } = require('./routes/controlRoom.js');
 const { registerCopilotAgencyRoutes } = require('./routes/copilotAgency.js');
+const {
+  ensureNextGenCollections,
+  captureHumanReplyLearning,
+  computeChatIntentRadar,
+  detectVoiceEmotion
+} = require('./nextGenAi.js');
+const { registerNextGenAiRoutes } = require('./routes/nextGenAi.js');
 const waEngine = require('./whatsapp.js');
 const { generateInvoicePdf } = require('./invoiceGenerator.js');
 const categoryProfiles = require('./categoryProfiles.js');
@@ -2440,6 +2447,20 @@ registerCopilotAgencyRoutes(app, {
   requireSessionAuth,
   requireAdminAuth
 });
+registerNextGenAiRoutes(app, {
+  db,
+  waEngine,
+  LanguageDetectionEngine,
+  buildCustomerMemoryProfile,
+  retrieveRelevantDatasetChunks,
+  syncBusinessDatasetToSessions,
+  getOrderedKeys,
+  GEMINI_API_BASE,
+  GEMINI_TEXT_MODELS,
+  resolveReqBusinessId,
+  requireSessionAuth,
+  requireAdminAuth
+});
 
 // Wire Telegram incoming messages directly into Shared Inbox + 20 AI Agents + Gemini pipeline
 controlRoom.setTelegramMessageHandler(async ({ chatId, senderName, text, businessId }) => {
@@ -2899,6 +2920,22 @@ app.post('/api/chats/reply', requireSessionAuth, async (req, res) => {
   const targetAccId = accountId || (chat && chat.accountId) || (isTenant ? ('wa_' + bId) : 'default');
 
   const targetJid = (chat && chat.remoteJid) || (chatId.includes('@') ? chatId : (chatId.length > 13 ? (chatId + '@lid') : chatId));
+  // #1 Self-Healing Knowledge: capture customer Q -> human staff A into learning queue
+  try {
+    const prevMsgs = Array.isArray(chat?.messages) ? chat.messages : [];
+    const lastCustMsg = [...prevMsgs].reverse().find(m => m && m.sender === 'customer' && m.text);
+    if (lastCustMsg) {
+      captureHumanReplyLearning(db, {
+        businessId: bId,
+        chatId,
+        customerPhone: chat?.customerPhone || chatId,
+        customerQuestion: lastCustMsg.text,
+        staffReply: text,
+        staffActor: (req.staffUser && (req.staffUser.name || req.staffUser.username)) || 'Admin'
+      });
+    }
+  } catch (_) {}
+
   const result = db.addChatMessage(chatId, 'agent', text, customerName || (chat && chat.customerName) || 'Customer', chatId, bId, {
     accountId: targetAccId,
     remoteJid: targetJid
@@ -4595,8 +4632,11 @@ wss.on('connection', (browserWs, req) => {
 
         safeSend(browserWs, JSON.stringify({ type: 'ai_thinking' }));
 
+        const voiceEmo = detectVoiceEmotion(msg.text);
+        sess.lastEmotion = voiceEmo;
+
         const aiReply = await getGeminiReply(msg.text, sess, msg.lang);
-        console.log(`[ws] AI reply (${sessionId}): "${aiReply}"`);
+        console.log(`[ws] AI reply (${sessionId}) [${voiceEmo.emotion}]: "${aiReply}"`);
 
         checkForOrderTag(aiReply, sess, sessionId);
 
@@ -4605,6 +4645,7 @@ wss.on('connection', (browserWs, req) => {
         safeSend(browserWs, JSON.stringify({
           type: 'ai_speech',
           text: aiReply,
+          emotion: voiceEmo,
           audioBase64: audioResult.audioBase64,
           mimeType: audioResult.mimeType,
           isGeminiVoice: audioResult.isGemini
@@ -4669,6 +4710,23 @@ wss.on('connection', (browserWs, req) => {
           transcription: transcript,
           businessId: sess.businessId || activeBiz.id
         });
+        try {
+          ensureNextGenCollections(db);
+          const emo = sess.lastEmotion || detectVoiceEmotion(transcript);
+          db.data.voiceStudioLogs.unshift({
+            id: 'vs_' + crypto.randomBytes(4).toString('hex'),
+            businessId: sess.businessId || activeBiz.id,
+            customerPhone: sess.customerPhone || 'Web Voice Call',
+            customerName: sess.customerName || 'Customer',
+            emotion: emo.emotion,
+            emotionLabel: emo.label,
+            summarySent: `Duration ${durationStr} • Sentiment: ${sentiment}`,
+            whatsappDelivered: false,
+            createdAt: new Date().toISOString()
+          });
+          if (db.data.voiceStudioLogs.length > 50) db.data.voiceStudioLogs = db.data.voiceStudioLogs.slice(0, 50);
+          db.save();
+        } catch (_) {}
         console.log(`[ws] 📞 Recorded call (${durationStr}) with sentiment "${sentiment}" for ${sess.customerName}`);
       }
     } catch (logErr) {
@@ -5308,6 +5366,23 @@ The customer just sent a photo (described inside [📷 Image Content: ...] or [I
     ? `\n=== ⚠️ ONGOING CONVERSATION MANDATE (DO NOT RE-GREET) ===\nThis is an ACTIVE, ONGOING conversation with ${customerName}. You have ALREADY greeted and welcomed them previously in the chat history.\n- NEVER say "Kohomada", "Hello", "Hi", "Welcome to...", "Mama Nethmi", or introduce yourself or the business name again.\n- NEVER act like the conversation just started.\n- Jump directly into addressing the customer's query (\"${userMessage}\") warmly, thoughtfully, and specifically, continuing naturally from previous messages!\n`
     : `\n=== 🌟 NEW CONVERSATION WELCOME ===\nThis is the FIRST message from ${customerName}. Greet them politely, warmly and introduce how you can help.\n`;
 
+  // 0.1 Predictive Buy-Intent Radar & Emotion-Aware Voice Adaptation (#2 & #3)
+  let nextGenRadarVoiceBlock = '';
+  if (sess && sess.isVoiceCall) {
+    const emo = detectVoiceEmotion(userMessage || '');
+    nextGenRadarVoiceBlock = `\n[VOICE EMOTION ADAPTATION (${emo.label}): ${emo.voiceToneDirective}]\n`;
+  } else if (sess && sess.customerPhone) {
+    try {
+      const chatObj = db.getChat(sess.customerPhone);
+      if (chatObj) {
+        const radar = computeChatIntentRadar(chatObj, memoryProfile);
+        if (radar.buyProbability >= 80) {
+          nextGenRadarVoiceBlock = `\n[BUY-INTENT RADAR (${radar.buyProbability}% CLOSING READY): ${radar.recommendedOffer}]\n`;
+        }
+      }
+    } catch (_) {}
+  }
+
   return `You are "${settings.aiName || 'Nethmi'}", a ${personaInstruction} representing "${storeName}".
 Customer Name: "${customerName}".
 ${ongoingDirective}${imageUnderstandingDirective}
@@ -5321,7 +5396,7 @@ ${languageDirective}
 --- OFFICIAL MASTER DATASET (PRODUCTS, SERVICES & EXACT PRICES) ---
 ${dataset}
 --- END OFFICIAL MASTER DATASET ---
-${customerMemoryBlock}${deliveryDisabledDirective}${catalogPhotoContext}
+${customerMemoryBlock}${nextGenRadarVoiceBlock}${deliveryDisabledDirective}${catalogPhotoContext}
 ${archetypeResult.promptDirective}
 ${upsellDirective}
 ${negotiationDirective}

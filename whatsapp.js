@@ -22,6 +22,7 @@ const { LanguageDetectionEngine, PromptInjectionShield } = require('./ai_engines
 const { verifyBankSlipWithGeminiVision } = require('./slipVerifier.js');
 const mediaStore = require('./mediaStore.js');
 const { extractStructuredOrderFromText } = require('./aiAdvancedFeatures.js');
+const { evaluateWorkflowsForEvent, computeChatIntentRadar } = require('./nextGenAi.js');
 const {
   isDeliveryEnabled,
   buildQuickOrderReply,
@@ -708,6 +709,45 @@ class WhatsAppAccountSession {
               else if (langMode === 'sinhala_script_only') effectiveLang = 'Sinhala';
               else if (langMode === 'tamil_only') effectiveLang = 'Tamil';
               else if (langMode === 'singlish_only') effectiveLang = 'Singlish';
+
+              // 🤖 #6 Visual No-Code AI Agent Workflows Trigger Evaluation
+              try {
+                const freshChatForWf = db.getChat(senderPhone) || chat;
+                const radarForWf = computeChatIntentRadar(freshChatForWf, null);
+                const wfActions = evaluateWorkflowsForEvent(db, {
+                  businessId: activeBiz.id,
+                  trigger: radarForWf.buyProbability >= 80 ? 'high_intent' : 'message_received',
+                  text: cleanText,
+                  detectedLang: effectiveLang,
+                  intentScore: radarForWf.buyProbability,
+                  isVip: false,
+                  customerPhone: senderPhone
+                });
+                // Also run message_received workflows even when high_intent fired
+                const baseMsgActions = radarForWf.buyProbability >= 80
+                  ? evaluateWorkflowsForEvent(db, {
+                      businessId: activeBiz.id,
+                      trigger: 'message_received',
+                      text: cleanText,
+                      detectedLang: effectiveLang,
+                      intentScore: radarForWf.buyProbability,
+                      isVip: false,
+                      customerPhone: senderPhone
+                    })
+                  : [];
+                for (const act of [...wfActions, ...baseMsgActions]) {
+                  if (act.action === 'mute_for_human') {
+                    db.setChatAiMute(senderPhone, true, 30);
+                  } else if (act.action === 'tag_crm_hot') {
+                    db.setChatEscalation(senderPhone, true, `Workflow: ${act.workflowName}`);
+                  } else if (act.action === 'alert_owner' && settings.ownerAlertPhone) {
+                    const alertTxt = `🤖 *Workflow Triggered (${act.workflowName})*\nCustomer: *${senderName}* (+${senderPhone})\nIntent: ${radarForWf.buyProbability}%\nMsg: ${cleanText.slice(0, 120)}`;
+                    this.manager.sendTextMessage(settings.ownerAlertPhone, alertTxt, this.id).catch(() => {});
+                  } else if (act.action === 'send_whatsapp_reply' && act.actionValue && !aiReply.includes(act.actionValue)) {
+                    aiReply += `\n\n${act.actionValue}`;
+                  }
+                }
+              } catch (_) {}
 
               // 🔘 Interactive Quick Action Buttons & Menus (Feature 8)
               const priorAiMsgs = (chat?.messages || []).filter(m => m.sender === 'ai');
