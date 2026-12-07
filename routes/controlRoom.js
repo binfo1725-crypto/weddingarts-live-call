@@ -36,7 +36,7 @@ function registerControlRoomRoutes(app, {
     const tgCfg = controlRoom.getTelegramConfig(true);
     const activeModelLabel = (() => {
       const m = controlRoom.getBrainConfig(false).primaryGeminiModel || 'auto';
-      return m === 'auto' ? 'Gemini 4 Hydrogen (Auto)' : m;
+      return m === 'auto' ? 'Gemini 3.8 Flash (Auto)' : m;
     })();
     res.json({
       ok: true,

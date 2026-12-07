@@ -11485,6 +11485,196 @@ async function deleteAgencyReseller(id) {
   } catch (_) {}
 }
 
+function filterSidebarMenu(query) {
+  const q = String(query || '').trim().toLowerCase();
+  document.querySelectorAll('.sidebar .tab-btn').forEach(btn => {
+    const text = (btn.textContent || '').toLowerCase();
+    btn.style.display = (!q || text.includes(q)) ? '' : 'none';
+  });
+}
+
+async function submitAddDeal(e) {
+  e.preventDefault();
+  try {
+    const payload = {
+      title: document.getElementById('deal-title-input')?.value?.trim(),
+      customerName: document.getElementById('deal-contact-name')?.value?.trim(),
+      customerPhone: document.getElementById('deal-contact-phone')?.value?.trim(),
+      value: parseFloat(document.getElementById('deal-value-input')?.value || '0') || 0,
+      stage: document.getElementById('deal-stage-select')?.value || 'new'
+    };
+    const res = await fetch('/api/kanban/deals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      e.target.reset();
+      closeAddDealModal();
+      alert('✅ Deal saved to Kanban Pipeline!');
+      if (typeof loadKanbanDeals === 'function') loadKanbanDeals();
+      else if (typeof fetchKanbanDeals === 'function') fetchKanbanDeals();
+    } else {
+      alert('⚠️ ' + (data.error || 'Failed to save deal'));
+    }
+  } catch (err) { alert('⚠️ ' + err.message); }
+}
+
+async function submitAddContact(e) {
+  e.preventDefault();
+  try {
+    const payload = {
+      name: document.getElementById('cnt-name-input')?.value?.trim(),
+      phone: document.getElementById('cnt-phone-input')?.value?.trim(),
+      group: document.getElementById('cnt-group-select')?.value || 'All Customers',
+      var1: document.getElementById('cnt-var1-input')?.value?.trim() || '',
+      var2: document.getElementById('cnt-var2-input')?.value?.trim() || ''
+    };
+    const res = await fetch('/api/contacts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      e.target.reset();
+      closeAddContactModal();
+      alert('✅ Contact saved to Phonebook!');
+      if (typeof loadContacts === 'function') loadContacts();
+      else if (typeof fetchContacts === 'function') fetchContacts();
+    } else {
+      alert('⚠️ ' + (data.error || 'Failed to save contact'));
+    }
+  } catch (err) { alert('⚠️ ' + err.message); }
+}
+
+async function handleCsvFileSelect(e) {
+  const file = e?.target?.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const contacts = [];
+    for (let i = 0; i < lines.length; i++) {
+      const cols = lines[i].split(',').map(c => c.replace(/^"|"$/g, '').trim());
+      if (i === 0 && /phone|mobile|number|name/i.test(cols.join(' '))) continue;
+      if (cols.length >= 2 && /\d{7,}/.test(cols[1])) {
+        contacts.push({ name: cols[0] || 'Customer', phone: cols[1], group: cols[2] || 'CSV Import' });
+      } else if (cols.length >= 1 && /\d{7,}/.test(cols[0])) {
+        contacts.push({ name: 'Customer', phone: cols[0], group: 'CSV Import' });
+      }
+    }
+    if (!contacts.length) return alert('⚠️ No valid phone numbers found in CSV.');
+    const res = await fetch('/api/contacts/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contacts })
+    });
+    const data = await res.json();
+    if (data.ok !== false) {
+      alert(`✅ Imported ${contacts.length} contacts from CSV!`);
+      if (typeof loadContacts === 'function') loadContacts();
+      else if (typeof fetchContacts === 'function') fetchContacts();
+    } else {
+      alert('⚠️ ' + (data.error || 'CSV import failed'));
+    }
+  } catch (err) { alert('⚠️ ' + err.message); }
+  if (e.target) e.target.value = '';
+}
+
+async function submitCreateForm(e) {
+  e.preventDefault();
+  try {
+    const rows = Array.from(document.querySelectorAll('#form-fields-editor-list .form-field-editor-row'));
+    const fields = rows.map(r => ({
+      type: r.dataset.fieldType || 'text',
+      label: r.querySelector('.form-field-label-input')?.value?.trim() || 'Question'
+    })).filter(f => f.label);
+    const payload = {
+      name: document.getElementById('form-name-input')?.value?.trim(),
+      trigger: document.getElementById('form-trigger-keyword')?.value?.trim(),
+      fields
+    };
+    const res = await fetch('/api/forms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      e.target.reset();
+      const list = document.getElementById('form-fields-editor-list');
+      if (list) list.innerHTML = '';
+      closeCreateFormModal();
+      alert('✅ Interactive WhatsApp Form published!');
+      if (typeof loadForms === 'function') loadForms();
+      else if (typeof fetchForms === 'function') fetchForms();
+    } else {
+      alert('⚠️ ' + (data.error || 'Failed to publish form'));
+    }
+  } catch (err) { alert('⚠️ ' + err.message); }
+}
+
+async function toggleWarmer(running) {
+  try {
+    const res = await fetch('/api/warmer/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ running: !!running })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      alert(running ? '🔥 WhatsApp Number Warmer ACTIVATED!' : '⏸️ WhatsApp Number Warmer PAUSED.');
+    }
+  } catch (err) { alert('⚠️ ' + err.message); }
+}
+
+async function submitAddWarmerScript(e) {
+  e.preventDefault();
+  try {
+    const question = document.getElementById('warmer-q-input')?.value?.trim();
+    const answer = document.getElementById('warmer-a-input')?.value?.trim();
+    if (!question || !answer) return;
+    const res = await fetch('/api/warmer/scripts/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, answer })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      e.target.reset();
+      alert('✅ Warmer dialogue pair added!');
+      if (typeof loadWarmer === 'function') loadWarmer();
+      else if (typeof fetchWarmer === 'function') fetchWarmer();
+    } else {
+      alert('⚠️ ' + (data.error || 'Failed to add script'));
+    }
+  } catch (err) { alert('⚠️ ' + err.message); }
+}
+
+async function submitAddWebhook(e) {
+  e.preventDefault();
+  try {
+    const url = document.getElementById('webhook-url-input')?.value?.trim();
+    if (!url) return;
+    const res = await fetch('/api/developer/webhooks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, events: ['message.received', 'order.created'] })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      e.target.reset();
+      alert('✅ Webhook endpoint saved!');
+      if (typeof loadDeveloperTab === 'function') loadDeveloperTab();
+      else if (typeof fetchWebhooks === 'function') fetchWebhooks();
+    } else {
+      alert('⚠️ ' + (data.error || 'Failed to save webhook'));
+    }
+  } catch (err) { alert('⚠️ ' + err.message); }
+}
+
 function toggleRTLMode() {
   const isRtl = document.documentElement.getAttribute('dir') === 'rtl';
   document.documentElement.setAttribute('dir', isRtl ? 'ltr' : 'rtl');
