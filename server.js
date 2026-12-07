@@ -4919,6 +4919,9 @@ async function getGeminiReply(userMessage, sess, userLang) {
   if (!sess.isVoiceCall && activeLangMode === 'smart_match') {
     turnInstruction += `\n[STRICT LANGUAGE MIRROR RULE: Reply 100% in the EXACT SAME language and script (${detectedLang}) as the customer's message above — even if the dataset is written in a different language. NEVER switch scripts!]`;
   }
+  if (sess && sess.isCustomerVoiceNote) {
+    turnInstruction += `\n[CUSTOMER SENT A VOICE NOTE: Listen directly to the attached audio carefully (if provided) and answer the customer's EXACT spoken question using accurate details & prices from the OFFICIAL MASTER DATASET. Keep your reply clear, warm, natural, and concise (2–4 spoken sentences) in the EXACT language the customer spoke (Sinhala, Singlish, Tamil, or English). Do NOT greet with a generic unrelated welcome if they asked a specific question!]`;
+  }
 
   const keysToTry = getOrderedKeys(sess.apiKey);
   const preferredModel = (controlRoom.getBrainConfig(false).primaryGeminiModel || 'auto').trim();
@@ -4936,7 +4939,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
     for (const key of keysToTry) {
       const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
       const callStart = Date.now();
-      const buildBody = (allowThinkingConfig) => {
+      const buildBody = (allowThinkingConfig, allowAudioInline = true) => {
         const generationConfig = {
           temperature: 0.6,
           maxOutputTokens: sess.isVoiceCall ? 450 : 2048
@@ -4944,6 +4947,15 @@ async function getGeminiReply(userMessage, sess, userLang) {
         // Disable hidden thinking tokens on Flash chat models for fast, full-length (never cut-off) replies
         if (allowThinkingConfig && /-flash/i.test(model)) {
           generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
+        const userParts = [{ text: sanitizedUserMessage + turnInstruction }];
+        if (allowAudioInline && sess && sess.customerAudioBase64 && sess.customerAudioMime) {
+          userParts.push({
+            inlineData: {
+              mimeType: sess.customerAudioMime,
+              data: sess.customerAudioBase64
+            }
+          });
         }
         return JSON.stringify({
           // Use systemInstruction field for system prompt (prevents jailbreak)
@@ -4953,7 +4965,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
           },
           contents: [
             ...cleanHistory,
-            { role: 'user', parts: [{ text: sanitizedUserMessage + turnInstruction }] }
+            { role: 'user', parts: userParts }
           ],
           generationConfig
         });
@@ -4966,12 +4978,12 @@ async function getGeminiReply(userMessage, sess, userLang) {
             'Content-Type': 'application/json',
             'x-goog-api-key': key
           },
-          body: buildBody(true),
-          signal: AbortSignal.timeout(15000)
+          body: buildBody(true, true),
+          signal: AbortSignal.timeout(18000)
         });
 
         let data = await response.json();
-        // If a Flash model rejects thinkingConfig with HTTP 400 (e.g. "Request contains an invalid argument"), immediately retry once without it
+        // If a Flash model rejects thinkingConfig with HTTP 400, immediately retry once without it
         if (data.error && data.error.code === 400 && /-flash/i.test(model)) {
           response = await fetch(url, {
             method: 'POST',
@@ -4979,8 +4991,21 @@ async function getGeminiReply(userMessage, sess, userLang) {
               'Content-Type': 'application/json',
               'x-goog-api-key': key
             },
-            body: buildBody(false),
-            signal: AbortSignal.timeout(15000)
+            body: buildBody(false, true),
+            signal: AbortSignal.timeout(18000)
+          });
+          data = await response.json();
+        }
+        // If model rejects inline audio with HTTP 400, fall back seamlessly to text transcript
+        if (data.error && data.error.code === 400 && sess && sess.customerAudioBase64) {
+          response = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key
+            },
+            body: buildBody(false, false),
+            signal: AbortSignal.timeout(18000)
           });
           data = await response.json();
         }
@@ -5068,7 +5093,9 @@ async function getGeminiReply(userMessage, sess, userLang) {
 // ─── Dual-Engine High-Definition Audio Synthesis (Gemini Leda + Safety Fallback) ──
 function sanitizeForSpeech(text) {
   let s = (text || '')
-    .replace(/\[\[ORDER:.*?\]\]/g, '')
+    .replace(/\n*⚡\s*\*?(?:Quick Actions|ක්‍රියාකාරකම්|விரைவு)[\s\S]*$/i, '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\[\[(?:ORDER|CONFIRM_ORDER|SEND_PHOTO|SEND_PRODUCT_IMAGE|SEND_IMAGE):.*?\]\]/gi, '')
     .replace(/[*#_~`>]/g, '')
     .replace(/["“”'‘]/g, '');
 
@@ -5132,7 +5159,7 @@ function sanitizeForSpeech(text) {
       .replace(/\b10x15\b/gi, 'දහයයි පහළොව');
   }
 
-  return s.replace(/\s+/g, ' ').trim();
+  return s.replace(/\s+/g, ' ').trim().slice(0, 900);
 }
 
 async function synthesizeVoiceAudio(text, preferredVoice, sessionKey) {
@@ -5141,13 +5168,15 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey) {
 
   const voice = preferredVoice || VOICE_NAME;
   const keysToTry = getOrderedKeys(sessionKey);
+  const ttsPrompt = `Read the following message aloud verbatim in a warm, natural, friendly Sri Lankan customer-care voice. Speak EVERY price and detail accurately. Do NOT add extra words, do NOT reply to the message, and do NOT skip anything:\n\n${speechText}`;
 
   // 1. Exclusive Engine: Official Google Gemini Live Voice AI (Leda HD)
   for (const model of GEMINI_TTS_MODELS) {
+    if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
     for (const key of keysToTry) {
       const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
       const payload = {
-        contents: [{ role: 'user', parts: [{ text: speechText }] }],
+        contents: [{ role: 'user', parts: [{ text: ttsPrompt }] }],
         generationConfig: {
           responseModalities: ['AUDIO'],
           speechConfig: {
@@ -5166,16 +5195,21 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey) {
             'x-goog-api-key': key
           },
           body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(8000)
+          signal: AbortSignal.timeout(20000)
         });
         const data = await res.json();
         if (data.error) {
+          console.warn(`[Gemini TTS] ${model} failed (${data.error.code}): ${data.error.message}`);
+          if (data.error.code === 404 || data.error.status === 'NOT_FOUND') {
+            modelUnavailableUntil.set(model, Date.now() + 30 * 60 * 1000);
+            break;
+          }
           if (data.error.code === 429 || data.error.code === 401) {
             markKeyCooldown(key, 15 * 60 * 1000);
           }
           continue; // Try next key/model in pool!
         }
-        const inlinePart = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+        const inlinePart = (data?.candidates?.[0]?.content?.parts || []).find(p => p && p.inlineData && p.inlineData.data)?.inlineData;
         const rawAudioData = inlinePart?.data;
         if (rawAudioData) {
           let finalBase64 = rawAudioData;
@@ -5523,7 +5557,8 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
   const keysToTry = getOrderedKeys(sessionKey);
   if (keysToTry.length === 0) return '';
 
-  for (const model of GEMINI_TEXT_MODELS) {
+  const sttModels = ['gemini-3.5-transcribe', ...GEMINI_TEXT_MODELS.filter(m => m !== 'gemini-3.5-transcribe')];
+  for (const model of sttModels) {
     if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
     for (const key of keysToTry) {
       const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;

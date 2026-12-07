@@ -23,7 +23,7 @@ const { verifyBankSlipWithGeminiVision } = require('./slipVerifier.js');
 const mediaStore = require('./mediaStore.js');
 const { extractStructuredOrderFromText } = require('./aiAdvancedFeatures.js');
 const { evaluateWorkflowsForEvent, computeChatIntentRadar } = require('./nextGenAi.js');
-const { transcodeToWhatsAppOggOpus } = require('./audioTranscoder.js');
+const { transcodeToWhatsAppOggOpus, transcodeToGeminiWav16k } = require('./audioTranscoder.js');
 const {
   isDeliveryEnabled,
   buildQuickOrderReply,
@@ -397,6 +397,7 @@ class WhatsAppAccountSession {
 
             // Download and transcribe audio if voice note received
             let isVoiceTranscribed = false;
+            let voiceWavBase64 = null;
             if (isVoiceNote) {
               console.log(`[whatsapp-acc:${this.id}] 🎙️ Received WhatsApp Voice Note (${audioMsg.seconds || 0}s) from ${remoteJid}`);
               try {
@@ -409,6 +410,10 @@ class WhatsAppAccountSession {
                 console.log(`[whatsapp-acc:${this.id}] 🎙️ Downloaded voice buffer: ${buffer ? buffer.length : 0} bytes (${audioMsg.mimetype || 'audio/ogg'})`);
                 if (buffer && buffer.length > 0) {
                   rawAudioBuffer = buffer;
+                  const wav16 = await transcodeToGeminiWav16k(buffer).catch(() => null);
+                  if (wav16) {
+                    voiceWavBase64 = wav16.toString('base64');
+                  }
                   if (this.manager.audioTranscribeHandler) {
                     const activeBizV = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
                     const settingsV = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
@@ -426,10 +431,12 @@ class WhatsAppAccountSession {
               }
 
               if (!text || text.trim().length === 0) {
-                text = `[Voice Note (${audioMsg.seconds || 0}s) — Could not transcribe clearly]`;
+                text = voiceWavBase64
+                  ? 'Please listen directly to my attached WhatsApp voice note and answer my exact spoken question from your official dataset.'
+                  : `[Voice Note (${audioMsg.seconds || 0}s) — Could not transcribe clearly]`;
               }
             }
-            const isVoiceUnclear = isVoiceNote && !isVoiceTranscribed;
+            const isVoiceUnclear = isVoiceNote && !isVoiceTranscribed && !voiceWavBase64;
 
             // Strip ORDER tags from customer input to prevent order forgery via prompt injection
             const sanitizedText = text.replace(/\[\[ORDER:.*?\]\]/gi, '').replace(/\[\[CONFIRM_ORDER:.*?\]\]/gi, '').trim();
@@ -662,6 +669,9 @@ class WhatsAppAccountSession {
                   isWhatsApp: true,
                   isVoiceCall: false,
                   isCustomerImage: isImage,
+                  isCustomerVoiceNote: isVoiceNote,
+                  customerAudioBase64: voiceWavBase64 || null,
+                  customerAudioMime: voiceWavBase64 ? 'audio/wav' : null,
                   rawCaption: customerOriginalCaption,
                   history: (freshChat?.messages || []).slice(0, -1).slice(-8).map(m => ({
                     role: m.sender === 'customer' ? 'user' : 'model',
@@ -766,6 +776,8 @@ class WhatsAppAccountSession {
                 }
               } catch (_) {}
 
+              const cleanSpokenReply = aiReply;
+
               // 🔘 Interactive Quick Action Buttons & Menus (Feature 8)
               const priorAiMsgs = (chat?.messages || []).filter(m => m.sender === 'ai');
               const isFirstConversationTurn = priorAiMsgs.length === 0;
@@ -826,7 +838,7 @@ class WhatsAppAccountSession {
                 try {
                   const preferredVoice = settings.voiceProfile || activeBiz.voice || 'Leda';
                   const customKey = settings.geminiApiKey || activeBiz.geminiApiKey;
-                  const voiceRes = await this.manager.voiceSynthesizeHandler(aiReply, preferredVoice, customKey);
+                  const voiceRes = await this.manager.voiceSynthesizeHandler(cleanSpokenReply || aiReply, preferredVoice, customKey);
                   if (voiceRes && voiceRes.audioBase64) {
                     voiceAudioBase64 = voiceRes.audioBase64;
                     voiceMimeType = voiceRes.mimeType || 'audio/wav';
