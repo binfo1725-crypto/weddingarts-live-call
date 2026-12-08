@@ -130,7 +130,59 @@ async function transcodeToGeminiWav16k(inputBuffer) {
   return null;
 }
 
+function splitMjpegFrames(mjpegBuffer, maxFrames = 3) {
+  if (!Buffer.isBuffer(mjpegBuffer) || mjpegBuffer.length < 4) return [];
+  const frames = [];
+  let idx = 0;
+  while (idx < mjpegBuffer.length - 1 && frames.length < maxFrames) {
+    const start = mjpegBuffer.indexOf(Buffer.from([0xff, 0xd8]), idx);
+    if (start === -1) break;
+    const end = mjpegBuffer.indexOf(Buffer.from([0xff, 0xd9]), start + 2);
+    if (end === -1) break;
+    frames.push(mjpegBuffer.slice(start, end + 2));
+    idx = end + 2;
+  }
+  return frames;
+}
+
+/**
+ * Extracts up to `maxFrames` JPEG keyframe Buffers from a short MP4/MOV/WebM video buffer.
+ */
+async function extractVideoKeyframes(videoBuffer, maxFrames = 3) {
+  const buf = Buffer.isBuffer(videoBuffer) ? videoBuffer : Buffer.from(videoBuffer || '');
+  if (!buf || buf.length < 64) return [];
+  const cap = Math.max(1, Math.min(5, Number(maxFrames) || 3));
+
+  let mjpeg = await runFfmpeg(buf, [
+    '-hide_banner',
+    '-loglevel', 'error',
+    '-i', 'pipe:0',
+    '-vf', 'fps=1/2,scale=512:-2',
+    '-frames:v', String(cap),
+    '-f', 'image2pipe',
+    '-vcodec', 'mjpeg',
+    'pipe:1'
+  ], 15000);
+
+  let frames = splitMjpegFrames(mjpeg, cap);
+  if (frames.length === 0) {
+    mjpeg = await runFfmpeg(buf, [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-i', 'pipe:0',
+      '-vf', 'scale=512:-2',
+      '-frames:v', '1',
+      '-f', 'image2pipe',
+      '-vcodec', 'mjpeg',
+      'pipe:1'
+    ], 15000);
+    frames = splitMjpegFrames(mjpeg, 1);
+  }
+  return frames;
+}
+
 module.exports = {
   transcodeToWhatsAppOggOpus,
-  transcodeToGeminiWav16k
+  transcodeToGeminiWav16k,
+  extractVideoKeyframes
 };

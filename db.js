@@ -1,4 +1,6 @@
 
+const { isWithinQuietHours } = require('./richMediaAndSyncEngine.js');
+
 // ─── 💰 Price Inquiry & Customer Intent Detection Engine ──────────────────────
 const PriceInquiryEngine = {
   PRICE_KEYWORDS: [
@@ -85,6 +87,16 @@ const DEFAULT_SETTINGS = {
   assistantTitle: 'Senior Customer Support Agent',
   voiceProfile: 'Leda',
   voiceReplyMode: 'auto', // 'auto' (replies with voice note if customer sent voice), 'both', 'always', 'text'
+  ttsProvider: 'gemini_first', // 'gemini_first', 'elevenlabs_first', 'azure_first'
+  ttsCacheEnabled: true,
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: '',
+  azureTtsKey: '',
+  azureTtsRegion: 'eastasia',
+  azureTtsVoice: 'auto',
+  deliveryFeeColombo: 350,
+  deliveryFeeSuburbs: 400,
+  deliveryFeeOutstation: 450,
   typingDelaySeconds: 1.5,
   isWorkingHoursEnabled: false,
   openTime: '08:30',
@@ -103,6 +115,16 @@ const DEFAULT_SETTINGS = {
   isFollowUpStage2Enabled: true,
   followUpStage2DelayHours: 24,
   followUpStage2Message: 'හෙලෝ {customer}! ඔබ විමසූ {product} සඳහා අද දිනයේ විශේෂ Discount එකක් හෝ Free Delivery ලබාදිය හැක. අවශ්‍ය නම් අදම Order එක තහවුරු කරගන්න! 📦🎁',
+  isFollowUpStage3Enabled: false,
+  followUpStage3DelayHours: 72,
+  followUpStage3Message: 'ආයුබෝවන් {customer}! ඔබ විමසූ {product} පිළිබඳ අවසන් මතක් කිරීමයි — අදම ඇණවුම් කළහොත් විශේෂ සහනයක් ලබාගත හැක! 😊',
+  quietHoursEnabled: true,
+  quietHoursStart: 21,
+  quietHoursEnd: 8,
+  datasetSyncUrl: '',
+  datasetAutoSyncEnabled: false,
+  datasetLastSyncedAt: 0,
+  datasetLastSyncRows: 0,
   // Owner Instant Alerts
   ownerAlertPhone: '',
   isOwnerAlertEnabled: true,
@@ -2035,6 +2057,9 @@ class Database {
       } else if (stage === 2) {
         lead.isStage2FollowUpSent = true;
         lead.stage2SentTimestamp = Date.now();
+      } else if (stage === 3) {
+        lead.isStage3FollowUpSent = true;
+        lead.stage3SentTimestamp = Date.now();
       }
       this.save();
       return lead;
@@ -2046,10 +2071,12 @@ class Database {
     const bId = businessId || this.getActiveBusiness().id;
     const settings = this.getTenantSettings(bId) || this.getSettings();
     if (!settings.isFollowUpEnabled) return [];
+    if (isWithinQuietHours(settings)) return [];
 
     const now = Date.now();
     const stage1DelayMs = (settings.followUpDelayHours || 2) * 60 * 60 * 1000;
     const stage2DelayMs = (settings.followUpStage2DelayHours || 24) * 60 * 60 * 1000;
+    const stage3DelayMs = (settings.followUpStage3DelayHours || 72) * 60 * 60 * 1000;
 
     return (this.data.leads || []).filter(lead => {
       if (lead.businessId !== bId || lead.isConfirmed) return false;
@@ -2083,6 +2110,12 @@ class Database {
       if (settings.isFollowUpStage2Enabled && !lead.isStage2FollowUpSent) {
         const base = lead.followUpSentTimestamp || (lead.lastInquiryTimestamp + stage1DelayMs);
         return (now - base >= stage2DelayMs);
+      }
+
+      // Stage 3 Final Drip Follow-Up: 72 Hours after Stage 2
+      if (settings.isFollowUpStage3Enabled && lead.isStage2FollowUpSent && !lead.isStage3FollowUpSent) {
+        const base2 = lead.stage2SentTimestamp || (lead.lastInquiryTimestamp + stage1DelayMs + stage2DelayMs);
+        return (now - base2 >= stage3DelayMs);
       }
 
       return false;

@@ -6,6 +6,11 @@
 <meta name="theme-color" content="#09090b">
 <title>OmniSix AI — Executive Cloud Omnichannel Dashboard</title>
 <link rel="icon" type="image/png" href="/app-icon.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/app-icon-round.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="OmniSix AI">
 
 <!-- Fonts -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -3074,6 +3079,11 @@ table tr:hover td {
       <span id="audio-icon">🔊</span> <span id="audio-label">Sound</span>
     </button>
 
+    <!-- PWA App Install Button (Shown when installable) -->
+    <button type="button" class="btn-secondary hidden" id="btn-pwa-install" onclick="installOmniSixPwa()" title="Install OmniSix AI Mobile/Desktop App" style="padding:5px 10px;font-size:0.78rem;border-radius:8px;display:inline-flex;align-items:center;gap:5px;border-color:rgba(16,185,129,0.45);color:#34d399;">
+      <span>📲</span> <span>Install App</span>
+    </button>
+
     <!-- Daily EOD Operations Summary (Feature 12) -->
     <button type="button" class="btn-secondary" onclick="openEODReportModal()" title="View Daily EOD Revenue & Operations Summary" style="padding:5px 10px;font-size:0.78rem;border-radius:8px;display:flex;align-items:center;gap:5px;">
       <span>📊</span> <span>EOD Summary</span>
@@ -3264,6 +3274,13 @@ table tr:hover td {
     </div>
     <span>AI Voice Call Logs</span>
     <span class="whatzi-badge-new">NEW</span>
+  </button>
+  <button class="tab-btn" onclick="showTab('logcat')">
+    <div class="nav-pro-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
+    </div>
+    <span>Live AI Logcat</span>
+    <span class="whatzi-badge-new" style="background:#0ea5e9;">LIVE</span>
   </button>
   <button class="tab-btn" onclick="showTab('flows')">
     <div class="nav-pro-icon">
@@ -3924,6 +3941,7 @@ table tr:hover td {
               Send
             </button>
             <button type="button" class="btn-secondary" id="btn-chat-voice" style="padding:0 12px;height:42px;border-radius:10px;font-size:0.84rem;display:flex;align-items:center;gap:5px;white-space:nowrap;" onclick="toggleInboxVoiceRecording()" title="Record & Send Voice Note to WhatsApp">🎤 Voice</button>
+            <canvas id="inbox-voice-waveform" width="110" height="34" class="hidden" style="background:#07080c;border:1px solid rgba(16,185,129,0.45);border-radius:8px;vertical-align:middle;"></canvas>
             <button type="button" class="btn-secondary" style="padding:0 12px;height:42px;border-radius:10px;font-size:0.84rem;display:flex;align-items:center;gap:5px;white-space:nowrap;" onclick="document.getElementById('inbox-custom-image-file').click()" title="Upload and send any custom photo to WhatsApp">🖼️ Image</button>
             <input type="file" id="inbox-custom-image-file" accept="image/*" style="display:none;" onchange="handleInboxCustomImageUpload(event)">
             <button type="button" class="btn-secondary" style="padding:0 12px;height:42px;border-radius:10px;font-size:0.84rem;display:flex;align-items:center;gap:5px;white-space:nowrap;" onclick="openSendPhotoModal()" title="Send genuine catalog product photo directly to WhatsApp">📷 Product</button>
@@ -4758,6 +4776,22 @@ table tr:hover td {
           </div>
 
           <div id="dataset-upload-status" class="hidden" style="margin-top:14px;padding:12px 16px;border-radius:10px;font-size:0.84rem;"></div>
+
+          <!-- Google Sheets / CSV Live Catalog Auto-Sync -->
+          <div style="margin-top:16px;padding:14px 16px;border-radius:12px;background:#07080c;border:1px solid rgba(16,185,129,0.28);">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+              <span style="font-size:0.86rem;font-weight:750;color:#34d399;">🔄 Google Sheets / Live CSV Catalog Auto-Sync</span>
+              <span id="dataset-sync-meta" style="font-size:0.74rem;color:#94a3b8;">Ready to connect public Google Sheet</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input type="url" id="setting-dataset-sync-url" class="form-input" placeholder="https://docs.google.com/spreadsheets/d/.../edit" style="flex:1;min-width:220px;font-size:0.82rem;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;color:#cbd5e1;cursor:pointer;">
+                <input type="checkbox" id="setting-dataset-autosync" style="accent-color:var(--accent-emerald);width:15px;height:15px;">
+                <span>Hourly Auto-Sync</span>
+              </label>
+              <button type="button" id="btn-sync-sheet-now" class="btn-primary" onclick="syncDatasetSheetNow()" style="padding:8px 14px;font-size:0.8rem;">🔄 Sync Sheet Now</button>
+            </div>
+          </div>
         </div>
 
         <div class="form-group">
@@ -4863,6 +4897,69 @@ table tr:hover td {
           <textarea id="setting-closed-msg" class="form-textarea" style="min-height:90px;"></textarea>
         </div>
 
+        <!-- Upgrade #1 & #2: Smart TTS Cache + Backup Neural Sinhala/Tamil + ElevenLabs Owner Voice Cloning -->
+        <div style="background:#07080c;border:1px solid rgba(56,189,248,0.28);border-radius:14px;padding:18px;margin-top:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+            <h4 style="font-size:0.95rem;font-weight:700;color:#38bdf8;margin:0;">🎙️ Smart Voice Cache, Azure Neural &amp; Owner Voice Cloning (Failover)</h4>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:0.8rem;color:#34d399;font-weight:700;">
+              <input type="checkbox" id="setting-tts-cache-enabled" checked style="accent-color:var(--accent-emerald);width:15px;height:15px;">
+              <span>Enable Smart OGG Voice Cache</span>
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:12px;">
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" style="font-size:0.78rem;">TTS Priority Order</label>
+              <select id="setting-tts-provider" class="form-select">
+                <option value="gemini_first">Gemini First → ElevenLabs / Azure Failover</option>
+                <option value="elevenlabs_first">ElevenLabs Owner Voice First → Gemini</option>
+                <option value="azure_first">Azure Neural si-LK First → Gemini</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" style="font-size:0.78rem;">ElevenLabs API Key (Owner Voice Clone)</label>
+              <input type="password" id="setting-elevenlabs-key" class="form-input" placeholder="sk_...">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" style="font-size:0.78rem;">ElevenLabs Voice ID</label>
+              <input type="text" id="setting-elevenlabs-voice-id" class="form-input" placeholder="e.g. EXAVITQu4vr4xnSDxMaL">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" style="font-size:0.78rem;">Azure Speech Key (si-LK / ta-LK Backup)</label>
+              <input type="password" id="setting-azure-tts-key" class="form-input" placeholder="Azure Speech Subscription Key">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" style="font-size:0.78rem;">Azure Region</label>
+              <input type="text" id="setting-azure-tts-region" class="form-input" value="eastasia" placeholder="eastasia">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" style="font-size:0.78rem;">Azure Neural Voice</label>
+              <select id="setting-azure-tts-voice" class="form-select">
+                <option value="auto">Auto by Language (Thilini si-LK / Saranya ta-LK)</option>
+                <option value="si-LK-ThiliniNeural">Sinhala Female (si-LK-ThiliniNeural)</option>
+                <option value="si-LK-SameeraNeural">Sinhala Male (si-LK-SameeraNeural)</option>
+                <option value="ta-LK-SaranyaNeural">Tamil Female (ta-LK-SaranyaNeural)</option>
+                <option value="en-US-JennyNeural">English Female (en-US-JennyNeural)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Upgrade #6: Sri Lanka Location Pin Courier Fees -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.08);">
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" style="font-size:0.76rem;">📍 Colombo Delivery Fee (Rs.)</label>
+              <input type="number" id="setting-fee-colombo" class="form-input" value="350" min="0">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" style="font-size:0.76rem;">📍 Gampaha/Kalutara Fee (Rs.)</label>
+              <input type="number" id="setting-fee-suburbs" class="form-input" value="400" min="0">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label" style="font-size:0.76rem;">📍 Outstation Fee (Rs.)</label>
+              <input type="number" id="setting-fee-outstation" class="form-input" value="450" min="0">
+            </div>
+          </div>
+        </div>
+
         <!-- Feature 7 & 8: Quad-Language & Interactive WhatsApp Buttons -->
         <div style="background: #07080c;border:1px solid var(--card-border);border-radius:14px;padding:18px;margin-top:18px;">
           <h4 style="font-size:0.95rem;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:8px;margin-bottom:12px;">
@@ -4961,6 +5058,30 @@ table tr:hover td {
             <div class="form-group" style="margin-bottom:0;">
               <label class="form-label">Stage 2 Message Template (Urgency / Discount)</label>
               <input type="text" id="setting-followup-s2-msg" class="form-input" placeholder="ඔබගේ ඇණවුම අදම තහවුරු කළහොත් දිවයින පුරා බෙදාහැරීම නොමිලේ ලබාගත හැක.">
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.08);">
+            <div class="form-group" style="margin-bottom:0;">
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:0.8rem;font-weight:700;color:#fbbf24;">
+                <input type="checkbox" id="setting-quiet-hours-enabled" checked style="accent-color:var(--accent-emerald);width:15px;height:15px;">
+                <span>🌙 SL Quiet Hours Guard</span>
+              </label>
+              <div style="display:flex;gap:6px;margin-top:6px;">
+                <input type="number" id="setting-quiet-hours-start" class="form-input" value="21" min="0" max="23" title="Quiet Start Hour (SLT 0-23)">
+                <input type="number" id="setting-quiet-hours-end" class="form-input" value="8" min="0" max="23" title="Quiet End Hour (SLT 0-23)">
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:0.8rem;font-weight:700;color:#34d399;">
+                <input type="checkbox" id="setting-followup-s3-enabled" style="accent-color:var(--accent-emerald);width:15px;height:15px;">
+                <span>Enable Stage 3 Final Drip</span>
+              </label>
+              <input type="number" id="setting-followup-s3-delay" class="form-input" value="72" min="6" max="336" style="margin-top:6px;" title="Stage 3 Delay (Hours after Stage 2)">
+            </div>
+            <div class="form-group" style="margin-bottom:0;grid-column:span 2;">
+              <label class="form-label" style="font-size:0.78rem;">Stage 3 Final Reminder Template</label>
+              <input type="text" id="setting-followup-s3-msg" class="form-input" placeholder="ආයුබෝවන් {customer}! ඔබ විමසූ {product} පිළිබඳ අවසන් මතක් කිරීමයි...">
             </div>
           </div>
         </div>
@@ -5514,6 +5635,80 @@ table tr:hover td {
             <tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">Loading audit logs...</td></tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- 10C. LIVE AI LOGCAT, QUOTA MONITOR & VOICE SIMULATOR -->
+    <section id="tab-logcat" class="glass-card hidden">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:18px;flex-wrap:wrap;gap:12px;">
+        <div>
+          <h2 style="font-family:'Space Grotesk',sans-serif;font-size:1.35rem;font-weight:700;margin-bottom:4px;display:flex;align-items:center;gap:10px;">
+            <span>📡</span> Live AI Logcat, API Quota &amp; Voice Simulator
+          </h2>
+          <p style="font-size:0.84rem;color:var(--text-secondary);margin:0;">
+            Real-time STT, Gemini LLM, TTS Cache, PDF Slip, Video &amp; Location Pin events — Render logs නැතිව මෙතැනින්ම බලන්න.
+          </p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn-primary" onclick="loadAiLogcat()">🔄 Refresh Logcat</button>
+          <button type="button" class="btn-secondary" onclick="clearTtsCacheNow()">🧹 Clear Voice Cache</button>
+        </div>
+      </div>
+
+      <div class="metrics-grid" style="grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin-bottom: 18px;">
+        <div class="metric-card" style="padding:14px 18px;">
+          <div class="metric-title">TTS Cache Hit Rate</div>
+          <div class="metric-value" id="logcat-cache-hit-rate" style="font-size:1.35rem;color:#34d399;">0%</div>
+          <div class="metric-subtitle" id="logcat-cache-bytes">0 KB saved</div>
+        </div>
+        <div class="metric-card" style="padding:14px 18px;">
+          <div class="metric-title">Cached OGG Clips</div>
+          <div class="metric-value" id="logcat-cache-entries" style="font-size:1.35rem;color:#38bdf8;">0</div>
+          <div class="metric-subtitle">Zero-quota instant replies</div>
+        </div>
+        <div class="metric-card" style="padding:14px 18px;">
+          <div class="metric-title">Gemini Key Pool</div>
+          <div class="metric-value" id="logcat-key-health" style="font-size:1.35rem;color:#a78bfa;">-</div>
+          <div class="metric-subtitle" id="logcat-key-list">Checking keys...</div>
+        </div>
+        <div class="metric-card" style="padding:14px 18px;">
+          <div class="metric-title">Model Cooldowns</div>
+          <div class="metric-value" id="logcat-unavailable-models" style="font-size:1.05rem;color:#fbbf24;">All Ready</div>
+          <div class="metric-subtitle">Auto-recovers on 404/503</div>
+        </div>
+      </div>
+
+      <!-- 1-Click Voice & AI Simulator -->
+      <div style="background:#07080c;border:1px solid rgba(56,189,248,0.28);border-radius:14px;padding:16px;margin-bottom:18px;">
+        <div style="font-weight:750;font-size:0.9rem;color:#38bdf8;margin-bottom:10px;">🎙️ 1-Click Voice &amp; AI Reply Simulator</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <input type="text" id="sim-voice-input" class="form-input" value="අයියේ මේ පැකේජ් වල මිල කීයද? ෆ්‍රී ට්‍රයල් තියෙනවද?" placeholder="Type any Sinhala / Singlish / English / Tamil question..." style="flex:1;min-width:240px;">
+          <select id="sim-voice-profile" class="form-select" style="width:170px;">
+            <option value="Leda">Leda (Female)</option>
+            <option value="Puck">Puck (Youthful)</option>
+            <option value="Aoede">Aoede (Warm)</option>
+            <option value="Kore">Kore (Calm)</option>
+          </select>
+          <button type="button" id="btn-sim-voice" class="btn-primary" onclick="runVoiceSimulator()">▶ Test Voice Reply</button>
+        </div>
+        <div id="sim-voice-result" class="hidden" style="margin-top:12px;padding:12px;border-radius:10px;background:#10121b;border:1px solid rgba(255,255,255,0.08);font-size:0.84rem;"></div>
+      </div>
+
+      <!-- Logcat Filters + Stream -->
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;" id="logcat-filter-bar">
+        <button type="button" class="btn-primary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('all', this)">ALL</button>
+        <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('stt', this)">STT</button>
+        <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('llm', this)">LLM</button>
+        <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('tts', this)">TTS</button>
+        <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('vision', this)">VISION</button>
+        <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('pdf', this)">PDF</button>
+        <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('video', this)">VIDEO</button>
+        <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('location', this)">LOCATION</button>
+        <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('sync', this)">SYNC</button>
+        <button type="button" class="btn-secondary" style="padding:4px 10px;font-size:0.74rem;" onclick="filterAiLogcat('drip', this)">DRIP</button>
+      </div>
+      <div id="ai-logcat-stream" style="background:#050609;border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:12px;max-height:380px;overflow-y:auto;font-family:'JetBrains Mono',monospace;font-size:0.76rem;line-height:1.55;">
+        <div style="color:#64748b;">Open tab or send a message to stream live AI telemetry...</div>
       </div>
     </section>
 
@@ -8392,6 +8587,7 @@ function showTab(tabName) {
   if (tabName === 'developer') loadDeveloperTab();
   if (tabName === 'team') loadTeamTab();
   if (tabName === 'calls') loadCallLogs();
+  if (tabName === 'logcat') loadAiLogcat();
   if (tabName === 'broadcast') {
     if (typeof fetchBroadcasts === 'function') fetchBroadcasts();
     if (typeof fetchCampaignOptimalTimes === 'function') fetchCampaignOptimalTimes();
@@ -10015,10 +10211,34 @@ function selectChat(chatId, fromPoll = false) {
       }
     }
 
-    // 4. AI Vision Understanding Badge (shows what AI recognized inside customer photo / bank slip)
+    // 4. AI Vision Understanding Badge (shows what AI recognized inside customer photo / bank slip / PDF / Video / Location)
     let visionHtml = '';
+    if (m.quotedPreview) {
+      visionHtml += `<div style="margin-bottom:6px;padding:5px 9px;border-left:3px solid #38bdf8;background:rgba(56,189,248,0.08);border-radius:6px;font-size:0.74rem;color:#94a3b8;">
+        ↩️ <strong style="color:#7dd3fc;">Replying to:</strong> "${escapeHtml(m.quotedPreview)}"
+      </div>`;
+    }
+    if (m.docFileName || m.docSummary) {
+      visionHtml += `<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(59,130,246,0.14);border:1px solid rgba(59,130,246,0.35);font-size:0.76rem;color:#bfdbfe;line-height:1.4;">
+        <span style="font-weight:750;color:#60a5fa;">📄 PDF/Doc (${escapeHtml(m.docFileName || 'Document')}):</span> ${escapeHtml(m.docSummary || 'Processed')}
+      </div>`;
+    }
+    if (m.locationData) {
+      const ld = m.locationData;
+      const safeMaps = (ld.mapsUrl && /^https:\/\/maps\.google\.com\//i.test(ld.mapsUrl)) ? ld.mapsUrl : '#';
+      visionHtml += `<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.35);font-size:0.76rem;color:#a7f3d0;line-height:1.4;">
+        📍 <strong>${escapeHtml(ld.district || 'Sri Lanka')}</strong> (${escapeHtml(ld.zone || '')}) • Fee: <strong>Rs. ${escapeHtml(String(ld.estimatedFee || 350))}</strong><br>
+        <span style="color:#cbd5e1;">${escapeHtml(ld.formattedAddress || '')}</span>
+        ${safeMaps !== '#' ? ` · <a href="${escapeHtml(safeMaps)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:underline;">Open Map</a>` : ''}
+      </div>`;
+    }
+    if (m.videoSummary) {
+      visionHtml += `<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.35);font-size:0.76rem;color:#fde68a;line-height:1.4;">
+        <span style="font-weight:750;color:#fbbf24;">🎬 Video Vision:</span> ${escapeHtml(m.videoSummary)}
+      </div>`;
+    }
     if (m.visionSummary) {
-      visionHtml = `<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(139,92,246,0.14);border:1px solid rgba(139,92,246,0.35);font-size:0.76rem;color:#ddd6fe;line-height:1.4;">
+      visionHtml += `<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(139,92,246,0.14);border:1px solid rgba(139,92,246,0.35);font-size:0.76rem;color:#ddd6fe;line-height:1.4;">
         <span style="font-weight:750;color:#c4b5fd;">👁️ AI Vision Understanding:</span> ${escapeHtml(m.visionSummary)}
       </div>`;
     }
@@ -10129,8 +10349,20 @@ function initInboxWebSocket() {
     ws.onmessage = (evt) => {
       try {
         const msg = JSON.parse(evt.data);
-        if (msg.type === 'inbox_update' && currentTab === 'inbox') {
-          fetchInbox(true);
+        if (msg.type === 'inbox_update') {
+          if (currentTab === 'inbox') fetchInbox(true);
+          if (document.hidden && msg.sender === 'customer' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            try {
+              new Notification('OmniSix AI — New WhatsApp Message', {
+                body: `Customer +${msg.chatId || ''} sent a message`,
+                icon: '/app-icon.png'
+              });
+            } catch (_) {}
+          }
+        } else if (msg.type === 'ai_log_event' && msg.event) {
+          if (typeof appendLiveAiLogcatEvent === 'function') {
+            appendLiveAiLogcatEvent(msg.event);
+          }
         }
       } catch (_) {}
     };
@@ -10300,6 +10532,38 @@ async function toggleInboxVoiceRecording() {
     inboxMediaRecorder = mimePref ? new MediaRecorder(stream, { mimeType: mimePref }) : new MediaRecorder(stream);
 
     const startTime = Date.now();
+    const waveCanvas = document.getElementById('inbox-voice-waveform');
+    let waveCtx = null;
+    let waveAudioCtx = null;
+    let waveRaf = null;
+    if (waveCanvas) {
+      waveCanvas.classList.remove('hidden');
+      waveCtx = waveCanvas.getContext('2d');
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) {
+          waveAudioCtx = new AC();
+          const srcNode = waveAudioCtx.createMediaStreamSource(stream);
+          const analyser = waveAudioCtx.createAnalyser();
+          analyser.fftSize = 32;
+          srcNode.connect(analyser);
+          const bins = new Uint8Array(analyser.frequencyBinCount);
+          const drawWave = () => {
+            if (!inboxMediaRecorder || inboxMediaRecorder.state !== 'recording') return;
+            analyser.getByteFrequencyData(bins);
+            waveCtx.clearRect(0, 0, waveCanvas.width, waveCanvas.height);
+            const barW = Math.floor(waveCanvas.width / bins.length);
+            for (let i = 0; i < bins.length; i += 1) {
+              const h = Math.max(3, Math.round((bins[i] / 255) * (waveCanvas.height - 4)));
+              waveCtx.fillStyle = '#10b981';
+              waveCtx.fillRect(i * barW + 1, waveCanvas.height - h - 2, Math.max(2, barW - 2), h);
+            }
+            waveRaf = requestAnimationFrame(drawWave);
+          };
+          drawWave();
+        }
+      } catch (_) {}
+    }
     if (btn) {
       btn.style.background = '#dc2626';
       btn.style.color = '#fff';
@@ -10316,6 +10580,9 @@ async function toggleInboxVoiceRecording() {
 
     inboxMediaRecorder.onstop = () => {
       if (inboxVoiceTimer) clearInterval(inboxVoiceTimer);
+      if (waveRaf) cancelAnimationFrame(waveRaf);
+      if (waveAudioCtx && typeof waveAudioCtx.close === 'function') waveAudioCtx.close().catch(() => {});
+      if (waveCanvas) waveCanvas.classList.add('hidden');
       stream.getTracks().forEach(t => t.stop());
       if (btn) {
         btn.style.background = '';
@@ -11050,6 +11317,34 @@ async function loadSettingsForm() {
       document.getElementById('setting-voice-profile').value = s.voiceProfile || 'Leda';
       const voiceModeEl = document.getElementById('setting-voice-reply-mode');
       if (voiceModeEl) voiceModeEl.value = s.voiceReplyMode || 'auto';
+      const ttsProvEl = document.getElementById('setting-tts-provider');
+      if (ttsProvEl) ttsProvEl.value = s.ttsProvider || 'gemini_first';
+      const ttsCacheEl = document.getElementById('setting-tts-cache-enabled');
+      if (ttsCacheEl) ttsCacheEl.checked = s.ttsCacheEnabled !== false;
+      const elKeyEl = document.getElementById('setting-elevenlabs-key');
+      if (elKeyEl) elKeyEl.value = s.elevenlabsApiKey || '';
+      const elVidEl = document.getElementById('setting-elevenlabs-voice-id');
+      if (elVidEl) elVidEl.value = s.elevenlabsVoiceId || '';
+      const azKeyEl = document.getElementById('setting-azure-tts-key');
+      if (azKeyEl) azKeyEl.value = s.azureTtsKey || '';
+      const azRegEl = document.getElementById('setting-azure-tts-region');
+      if (azRegEl) azRegEl.value = s.azureTtsRegion || 'eastasia';
+      const azVoiceEl = document.getElementById('setting-azure-tts-voice');
+      if (azVoiceEl) azVoiceEl.value = s.azureTtsVoice || 'auto';
+      const feeCmbEl = document.getElementById('setting-fee-colombo');
+      if (feeCmbEl) feeCmbEl.value = s.deliveryFeeColombo || 350;
+      const feeSubEl = document.getElementById('setting-fee-suburbs');
+      if (feeSubEl) feeSubEl.value = s.deliveryFeeSuburbs || 400;
+      const feeOutEl = document.getElementById('setting-fee-outstation');
+      if (feeOutEl) feeOutEl.value = s.deliveryFeeOutstation || 450;
+      const dsSyncUrlEl = document.getElementById('setting-dataset-sync-url');
+      if (dsSyncUrlEl) dsSyncUrlEl.value = s.datasetSyncUrl || '';
+      const dsAutoEl = document.getElementById('setting-dataset-autosync');
+      if (dsAutoEl) dsAutoEl.checked = !!s.datasetAutoSyncEnabled;
+      const dsMetaEl = document.getElementById('dataset-sync-meta');
+      if (dsMetaEl && s.datasetLastSyncedAt) {
+        dsMetaEl.textContent = `Last synced ${s.datasetLastSyncRows || 0} rows (${new Date(s.datasetLastSyncedAt).toLocaleString()})`;
+      }
       document.getElementById('setting-mute-duration').value = s.humanTakeoverDurationMinutes || 30;
       document.getElementById('setting-closed-msg').value = s.closedMessage || '';
 
@@ -11101,6 +11396,18 @@ async function loadSettingsForm() {
       if (fuS2DelayEl) fuS2DelayEl.value = s.followUpStage2DelayHours || 24;
       const fuS2MsgEl = document.getElementById('setting-followup-s2-msg');
       if (fuS2MsgEl) fuS2MsgEl.value = s.followUpStage2Message || '';
+      const qhEnEl = document.getElementById('setting-quiet-hours-enabled');
+      if (qhEnEl) qhEnEl.checked = s.quietHoursEnabled !== false;
+      const qhStartEl = document.getElementById('setting-quiet-hours-start');
+      if (qhStartEl) qhStartEl.value = (s.quietHoursStart !== undefined ? s.quietHoursStart : 21);
+      const qhEndEl = document.getElementById('setting-quiet-hours-end');
+      if (qhEndEl) qhEndEl.value = (s.quietHoursEnd !== undefined ? s.quietHoursEnd : 8);
+      const fuS3EnEl = document.getElementById('setting-followup-s3-enabled');
+      if (fuS3EnEl) fuS3EnEl.checked = !!s.isFollowUpStage3Enabled;
+      const fuS3DelayEl = document.getElementById('setting-followup-s3-delay');
+      if (fuS3DelayEl) fuS3DelayEl.value = s.followUpStage3DelayHours || 72;
+      const fuS3MsgEl = document.getElementById('setting-followup-s3-msg');
+      if (fuS3MsgEl) fuS3MsgEl.value = s.followUpStage3Message || '';
       if (s.metaCloudApi) {
         const metaEn = document.getElementById('setting-meta-enabled');
         if (metaEn) metaEn.checked = !!s.metaCloudApi.enabled;
@@ -11174,6 +11481,16 @@ async function saveSettings(e) {
     aiPersona: document.getElementById('setting-ai-persona').value,
     voiceProfile: document.getElementById('setting-voice-profile').value,
     voiceReplyMode: document.getElementById('setting-voice-reply-mode')?.value || 'auto',
+    ttsProvider: document.getElementById('setting-tts-provider')?.value || 'gemini_first',
+    ttsCacheEnabled: document.getElementById('setting-tts-cache-enabled')?.checked !== false,
+    elevenlabsApiKey: document.getElementById('setting-elevenlabs-key')?.value?.trim() || '',
+    elevenlabsVoiceId: document.getElementById('setting-elevenlabs-voice-id')?.value?.trim() || '',
+    azureTtsKey: document.getElementById('setting-azure-tts-key')?.value?.trim() || '',
+    azureTtsRegion: document.getElementById('setting-azure-tts-region')?.value?.trim() || 'eastasia',
+    azureTtsVoice: document.getElementById('setting-azure-tts-voice')?.value || 'auto',
+    deliveryFeeColombo: parseInt(document.getElementById('setting-fee-colombo')?.value, 10) || 350,
+    deliveryFeeSuburbs: parseInt(document.getElementById('setting-fee-suburbs')?.value, 10) || 400,
+    deliveryFeeOutstation: parseInt(document.getElementById('setting-fee-outstation')?.value, 10) || 450,
     humanTakeoverDurationMinutes: parseInt(document.getElementById('setting-mute-duration').value) || 30,
     closedMessage: document.getElementById('setting-closed-msg').value,
     languageReplyMode: document.getElementById('setting-lang-mode')?.value || 'smart_match',
@@ -11193,6 +11510,14 @@ async function saveSettings(e) {
     isFollowUpStage2Enabled: document.getElementById('setting-followup-enabled')?.checked || false,
     followUpStage2DelayHours: parseFloat(document.getElementById('setting-followup-s2-delay')?.value) || 24,
     followUpStage2Message: document.getElementById('setting-followup-s2-msg')?.value || '',
+    quietHoursEnabled: document.getElementById('setting-quiet-hours-enabled')?.checked !== false,
+    quietHoursStart: parseInt(document.getElementById('setting-quiet-hours-start')?.value, 10) ?? 21,
+    quietHoursEnd: parseInt(document.getElementById('setting-quiet-hours-end')?.value, 10) ?? 8,
+    isFollowUpStage3Enabled: document.getElementById('setting-followup-s3-enabled')?.checked || false,
+    followUpStage3DelayHours: parseFloat(document.getElementById('setting-followup-s3-delay')?.value) || 72,
+    followUpStage3Message: document.getElementById('setting-followup-s3-msg')?.value || '',
+    datasetSyncUrl: document.getElementById('setting-dataset-sync-url')?.value?.trim() || '',
+    datasetAutoSyncEnabled: document.getElementById('setting-dataset-autosync')?.checked || false,
     metaCloudApi: {
       enabled: document.getElementById('setting-meta-enabled')?.checked || false,
       phoneNumberId: document.getElementById('setting-meta-phone-id')?.value?.trim() || '',
@@ -14114,6 +14439,186 @@ function applyOptimalHour(hour) {
   if (target <= now) target.setDate(target.getDate() + 1);
   const pad = n => String(n).padStart(2, '0');
   input.value = `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:00`;
+}
+
+// ─── Live AI Logcat, Voice Simulator, Sheet Sync & PWA Helpers ─────────────────
+let activeLogcatCategory = 'all';
+let cachedLogcatRows = [];
+
+function formatLogcatHtml(ev) {
+  const t = new Date(ev.ts || Date.now()).toLocaleTimeString();
+  const cat = String(ev.category || 'sys').toUpperCase();
+  const colorMap = { STT: '#38bdf8', LLM: '#34d399', TTS: '#c084fc', VISION: '#f472b6', PDF: '#60a5fa', VIDEO: '#fbbf24', LOCATION: '#4ade80', SYNC: '#2dd4bf', DRIP: '#fb923c' };
+  const c = colorMap[cat] || '#94a3b8';
+  const lat = ev.latencyMs ? ` · ${ev.latencyMs}ms` : '';
+  return `<div style="padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.04);">
+    <span style="color:#64748b;">[${escapeHtml(t)}]</span>
+    <span style="color:${c};font-weight:700;">[${escapeHtml(cat)}]</span>
+    <span style="color:#94a3b8;">(${escapeHtml(ev.provider || '-')}/${escapeHtml(ev.model || '-')}${escapeHtml(lat)})</span>
+    <span style="color:#f8fafc;">${escapeHtml(ev.summary || '')}</span>
+  </div>`;
+}
+
+function renderAiLogcatList() {
+  const box = document.getElementById('ai-logcat-stream');
+  if (!box) return;
+  const rows = activeLogcatCategory === 'all'
+    ? cachedLogcatRows
+    : cachedLogcatRows.filter(r => r.category === activeLogcatCategory);
+  if (!rows.length) {
+    box.innerHTML = '<div style="color:#64748b;">No events matching this filter yet.</div>';
+    return;
+  }
+  box.innerHTML = rows.map(formatLogcatHtml).join('');
+}
+
+function appendLiveAiLogcatEvent(ev) {
+  cachedLogcatRows.unshift(ev);
+  if (cachedLogcatRows.length > 150) cachedLogcatRows.length = 150;
+  if (currentTab === 'logcat') renderAiLogcatList();
+}
+
+function filterAiLogcat(cat, btnEl) {
+  activeLogcatCategory = cat || 'all';
+  document.querySelectorAll('#logcat-filter-bar button').forEach(b => {
+    b.className = 'btn-secondary';
+  });
+  if (btnEl) btnEl.className = 'btn-primary';
+  renderAiLogcatList();
+}
+
+async function loadAiLogcat() {
+  try {
+    const res = await fetch('/api/admin/ai-logcat');
+    const data = await res.json();
+    if (!data.ok) return;
+    cachedLogcatRows = data.logs || [];
+    renderAiLogcatList();
+    const cs = data.cacheStats || {};
+    const hitEl = document.getElementById('logcat-cache-hit-rate');
+    if (hitEl) hitEl.textContent = `${cs.hitRate || 0}% (${cs.hits || 0} hits)`;
+    const bytesEl = document.getElementById('logcat-cache-bytes');
+    if (bytesEl) bytesEl.textContent = `${Math.round((cs.bytesSaved || 0) / 1024)} KB bandwidth saved`;
+    const entEl = document.getElementById('logcat-cache-entries');
+    if (entEl) entEl.textContent = String(cs.entries || 0);
+    const h = data.health || {};
+    const khEl = document.getElementById('logcat-key-health');
+    if (khEl) khEl.textContent = `${h.readyKeys || 0} / ${h.totalKeys || 0} Ready`;
+    const klEl = document.getElementById('logcat-key-list');
+    if (klEl) klEl.textContent = (h.keys || []).map(k => `${k.masked}(${k.status})`).join(', ') || 'Store key active';
+    const umEl = document.getElementById('logcat-unavailable-models');
+    if (umEl) {
+      umEl.textContent = (h.unavailableModels && h.unavailableModels.length)
+        ? h.unavailableModels.map(m => `${m.model} (${m.remainingSec}s)`).join(', ')
+        : 'All Ready';
+    }
+  } catch (e) { console.error('loadAiLogcat error:', e); }
+}
+
+async function clearTtsCacheNow() {
+  try {
+    const res = await fetch('/api/admin/tts-cache/clear', { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      loadAiLogcat();
+      alert('🧹 Voice cache cleared!');
+    }
+  } catch (e) { alert('Clear cache failed: ' + e.message); }
+}
+
+async function runVoiceSimulator() {
+  const input = document.getElementById('sim-voice-input');
+  const voiceSel = document.getElementById('sim-voice-profile');
+  const out = document.getElementById('sim-voice-result');
+  const btn = document.getElementById('btn-sim-voice');
+  const text = input?.value?.trim();
+  if (!text) return alert('Enter a message to test.');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Simulating...'; }
+  try {
+    const res = await fetch('/api/admin/simulate-voice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice: voiceSel?.value || 'Leda', businessId: activeBiz?.id })
+    });
+    const data = await res.json();
+    if (out) {
+      out.classList.remove('hidden');
+      if (data.ok) {
+        const audioHtml = data.audioBase64
+          ? `<audio controls autoplay src="data:${escapeHtml(data.mimeType || 'audio/wav')};base64,${data.audioBase64}" style="width:100%;max-width:340px;margin-top:8px;"></audio>`
+          : '<div style="color:#fbbf24;margin-top:6px;">TTS provider busy — clean text reply ready above.</div>';
+        out.innerHTML = `<div style="margin-bottom:6px;color:#94a3b8;">Provider: <strong style="color:#34d399;">${escapeHtml(data.provider || 'gemini')}</strong> ${data.cached ? '(CACHED HIT ⚡)' : ''} · Latency: <strong>${data.latencyMs || 0}ms</strong></div>
+          <div style="color:#f8fafc;line-height:1.5;">${escapeHtml(data.aiReply || '')}</div>${audioHtml}`;
+        loadAiLogcat();
+      } else {
+        out.innerHTML = `<span style="color:#fda4af;">Error: ${escapeHtml(data.error || 'Failed')}</span>`;
+      }
+    }
+  } catch (e) {
+    alert('Simulation error: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '▶ Test Voice Reply'; }
+  }
+}
+
+async function syncDatasetSheetNow() {
+  const url = document.getElementById('setting-dataset-sync-url')?.value?.trim();
+  const autoSync = document.getElementById('setting-dataset-autosync')?.checked || false;
+  const meta = document.getElementById('dataset-sync-meta');
+  const btn = document.getElementById('btn-sync-sheet-now');
+  if (!url) return alert('Paste a public Google Sheet link or HTTPS CSV URL first.');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Syncing...'; }
+  try {
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ datasetSyncUrl: url, datasetAutoSyncEnabled: autoSync })
+    });
+    const res = await fetch('/api/dataset/sync-sheet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, businessId: activeBiz?.id })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      const dsEl = document.getElementById('form-biz-dataset');
+      if (dsEl && data.dataset) dsEl.value = data.dataset;
+      if (meta) meta.textContent = `Synced ${data.rowCount} rows (${new Date(data.syncedAt).toLocaleTimeString()})`;
+      alert(`✅ Synced ${data.rowCount} rows into your AI dataset!`);
+    } else {
+      alert('Sync failed: ' + (data.error || 'Unknown error'));
+    }
+  } catch (e) {
+    alert('Sync error: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 Sync Sheet Now'; }
+  }
+}
+
+let deferredPwaPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPwaPrompt = e;
+  const btn = document.getElementById('btn-pwa-install');
+  if (btn) btn.classList.remove('hidden');
+});
+
+async function installOmniSixPwa() {
+  if (!deferredPwaPrompt) return;
+  deferredPwaPrompt.prompt();
+  await deferredPwaPrompt.userChoice.catch(() => {});
+  deferredPwaPrompt = null;
+  const btn = document.getElementById('btn-pwa-install');
+  if (btn) btn.classList.add('hidden');
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+  document.addEventListener('click', () => {
+    try { Notification.requestPermission().catch(() => {}); } catch (_) {}
+  }, { once: true });
 }
 </script>
 <script src="/pro-ui.js?v=2"></script>

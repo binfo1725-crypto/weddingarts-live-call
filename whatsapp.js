@@ -24,6 +24,8 @@ const mediaStore = require('./mediaStore.js');
 const { extractStructuredOrderFromText } = require('./aiAdvancedFeatures.js');
 const { evaluateWorkflowsForEvent, computeChatIntentRadar } = require('./nextGenAi.js');
 const { transcodeToWhatsAppOggOpus, transcodeToGeminiWav16k } = require('./audioTranscoder.js');
+const { extractQuotedContext, resolveSriLankaLocation } = require('./richMediaAndSyncEngine.js');
+const { recordAiLog } = require('./voiceUpgradeEngine.js');
 const {
   isDeliveryEnabled,
   buildQuickOrderReply,
@@ -345,6 +347,7 @@ class WhatsAppAccountSession {
 
       // Download & inspect ANY incoming image via Gemini Multimodal Vision (Bank slips, product photos, screenshots, etc.)
       const mediaMsgObj = (msg.message !== unwrappedMsg) ? { ...msg, message: unwrappedMsg } : msg;
+      const quotedCtx = extractQuotedContext(unwrappedMsg);
       const imgMsg = unwrappedMsg?.imageMessage;
             const isImage = !!imgMsg;
             let slipResult = null;
@@ -438,6 +441,117 @@ class WhatsAppAccountSession {
             }
             const isVoiceUnclear = isVoiceNote && !isVoiceTranscribed && !voiceWavBase64;
 
+            // Download & analyze PDF / Document attachments (bank e-receipts, catalogs, quotations)
+            const docMsg = unwrappedMsg?.documentMessage;
+            const isDocument = !!docMsg;
+            let docFileName = docMsg?.fileName || 'Document.pdf';
+            let docSummary = '';
+            if (isDocument) {
+              console.log(`[whatsapp-acc:${this.id}] 📄 Received WhatsApp Document "${docFileName}" (${docMsg.mimetype || 'application/pdf'}) from ${remoteJid}`);
+              try {
+                const docBuffer = await downloadMediaMessage(
+                  mediaMsgObj,
+                  'buffer',
+                  {},
+                  { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                );
+                if (docBuffer && docBuffer.length > 0 && docBuffer.length <= 6 * 1024 * 1024) {
+                  const activeBizD = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
+                  const settingsD = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
+                  const docKey = settingsD.geminiApiKey || activeBizD.geminiApiKey || process.env.GEMINI_API_KEY || '';
+                  if (this.manager.documentAnalyzeHandler) {
+                    const docRes = await this.manager.documentAnalyzeHandler(
+                      docBuffer,
+                      docMsg.mimetype || 'application/pdf',
+                      docFileName,
+                      customerOriginalCaption,
+                      activeBizD.name,
+                      docKey || null
+                    );
+                    if (docRes && docRes.isBankSlip) {
+                      slipResult = docRes;
+                    }
+                    if (docRes && docRes.summary) {
+                      docSummary = docRes.summary + (docRes.customerIntent ? ` — ${docRes.customerIntent}` : '');
+                    }
+                  }
+                }
+              } catch (docErr) {
+                console.error(`[whatsapp-acc:${this.id}] Document analyze error:`, docErr.message);
+              }
+              if (slipResult && slipResult.isBankSlip) {
+                text = `[PDF Bank Payment Slip - Rs. ${slipResult.amount}]`;
+              } else {
+                const docTag = docSummary
+                  ? `[📄 Document "${docFileName}": ${docSummary}]`
+                  : `[📄 Customer Sent Document: "${docFileName}"]`;
+                text = customerOriginalCaption ? `${customerOriginalCaption} ${docTag}` : docTag;
+              }
+            }
+
+            // Resolve WhatsApp GPS Location Pin -> District, Zone & Sri Lanka Courier Fee
+            const locMsg = unwrappedMsg?.locationMessage || unwrappedMsg?.liveLocationMessage;
+            let locationData = null;
+            if (locMsg && (locMsg.degreesLatitude !== undefined || locMsg.degreesLongitude !== undefined)) {
+              try {
+                const activeBizL = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
+                const settingsL = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
+                locationData = await resolveSriLankaLocation(
+                  locMsg.degreesLatitude,
+                  locMsg.degreesLongitude,
+                  locMsg.name || '',
+                  locMsg.address || '',
+                  settingsL
+                );
+                if (locationData) {
+                  const delivOn = isDeliveryEnabled(settingsL);
+                  const locNote = `[📍 Customer Shared Location Pin: ${locationData.formattedAddress} | District: ${locationData.district} | Zone: ${locationData.zone}${delivOn ? ` | Estimated Courier Fee: Rs. ${locationData.estimatedFee}` : ''}]`;
+                  text = text && text.trim() ? `${text.trim()} ${locNote}` : locNote;
+                  recordAiLog({
+                    category: 'location',
+                    provider: 'nominatim',
+                    status: 'ok',
+                    businessId: activeBizL?.id,
+                    phone: remoteJid.split('@')[0],
+                    summary: `Pin resolved: ${locationData.district} (${locationData.zone}) Rs. ${locationData.estimatedFee}`
+                  });
+                }
+              } catch (locErr) {
+                console.warn(`[whatsapp-acc:${this.id}] Location resolve error:`, locErr.message);
+              }
+            }
+
+            // Extract & understand short WhatsApp Videos via ffmpeg keyframes + Gemini Vision
+            const vidMsg = unwrappedMsg?.videoMessage;
+            const isVideo = !!vidMsg;
+            let videoSummary = '';
+            if (isVideo) {
+              console.log(`[whatsapp-acc:${this.id}] 🎬 Received WhatsApp Video (${vidMsg.seconds || 0}s) from ${remoteJid}`);
+              try {
+                const vidBuffer = await downloadMediaMessage(
+                  mediaMsgObj,
+                  'buffer',
+                  {},
+                  { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                );
+                if (vidBuffer && vidBuffer.length > 0 && vidBuffer.length <= 12 * 1024 * 1024 && this.manager.videoAnalyzeHandler) {
+                  const activeBizVid = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
+                  const settingsVid = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
+                  const vidKey = settingsVid.geminiApiKey || activeBizVid.geminiApiKey || process.env.GEMINI_API_KEY || '';
+                  const vidRes = await this.manager.videoAnalyzeHandler(vidBuffer, customerOriginalCaption, activeBizVid.name, vidKey || null);
+                  if (vidRes && vidRes.videoSummary) {
+                    videoSummary = vidRes.videoSummary + (vidRes.customerIntent ? ` — ${vidRes.customerIntent}` : '');
+                  }
+                }
+              } catch (vidErr) {
+                console.warn(`[whatsapp-acc:${this.id}] Video analyze error:`, vidErr.message);
+              }
+              const vidTag = videoSummary
+                ? `[🎬 Customer Video Content: ${videoSummary}]`
+                : `[🎬 Customer Sent Short Video (${vidMsg.seconds || 0}s)]`;
+              text = customerOriginalCaption ? `${customerOriginalCaption} ${vidTag}` : vidTag;
+            }
+
             // Strip ORDER tags from customer input to prevent order forgery via prompt injection
             const sanitizedText = text.replace(/\[\[ORDER:.*?\]\]/gi, '').replace(/\[\[CONFIRM_ORDER:.*?\]\]/gi, '').trim();
             if (!sanitizedText) return;
@@ -489,11 +603,12 @@ class WhatsAppAccountSession {
               const slipInlineB64 = (rawImgBase64 && (!savedSlipMedia || rawImgBase64.length <= 250000)) ? rawImgBase64 : null;
 
               await this.sendWithJidFallback(remoteJid, async () => ({ text: confirmText }), remoteJidAlt);
-              db.addChatMessage(senderPhone, 'customer', `📷 [Bank Slip Attached: Rs. ${slipResult.amount}]`, senderName, senderPhone, activeBiz.id, {
+              db.addChatMessage(senderPhone, 'customer', isDocument ? `📄 [PDF Bank Slip Attached: Rs. ${slipResult.amount}]` : `📷 [Bank Slip Attached: Rs. ${slipResult.amount}]`, senderName, senderPhone, activeBiz.id, {
                 accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, remoteJidAlt: remoteJidAlt || undefined, channel: 'whatsapp',
                 ...(savedSlipMedia ? { mediaUrl: savedSlipMedia.url } : {}),
                 ...(slipInlineB64 ? { imageBase64: slipInlineB64, imageMimeType: rawImgMime } : (rawImgBase64 ? { imageMimeType: rawImgMime } : {})),
-                ...(rawImgBase64 ? { visionSummary: imageVisionDescription || `Bank Slip Verified: Rs. ${slipResult.amount}` } : {})
+                ...(rawImgBase64 ? { visionSummary: imageVisionDescription || `Bank Slip Verified: Rs. ${slipResult.amount}` } : {}),
+                ...(isDocument ? { docFileName, docSummary: docSummary || `Bank Slip Verified: Rs. ${slipResult.amount}` } : {})
               });
               db.addChatMessage(senderPhone, 'ai', confirmText, senderName, senderPhone, activeBiz.id, { accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, remoteJidAlt: remoteJidAlt || undefined, channel: 'whatsapp' });
               return;
@@ -544,6 +659,10 @@ class WhatsAppAccountSession {
                 channel: 'whatsapp',
                 ...(savedInboundMedia ? { mediaUrl: savedInboundMedia.url } : {}),
                 ...(voiceExtractedOrder ? { extractedOrder: voiceExtractedOrder } : {}),
+                ...(quotedCtx ? { quotedPreview: quotedCtx.quotedText } : {}),
+                ...(isDocument ? { docFileName, ...(docSummary ? { docSummary } : {}) } : {}),
+                ...(locationData ? { locationData } : {}),
+                ...(isVideo && videoSummary ? { videoSummary } : {}),
                 ...(isVoiceNote ? { mimeType: cleanAudioMime, ...(inlineAudioB64 ? { audioBase64: inlineAudioB64 } : {}) } : {}),
                 ...(isImage && rawImgBase64 ? { imageMimeType: rawImgMime, ...(inlineImgB64 ? { imageBase64: inlineImgB64 } : {}), visionSummary: imageVisionDescription || null } : {})
               }
@@ -689,7 +808,8 @@ class WhatsAppAccountSession {
                   }))
                 };
                 try { await this.sock.sendPresenceUpdate('composing', remoteJid); } catch (_) {}
-                aiReply = await this.manager.aiReplyHandler(text.trim(), tempSess);
+                const aiInputText = quotedCtx ? `${quotedCtx.promptPrefix}\n${text.trim()}` : text.trim();
+                aiReply = await this.manager.aiReplyHandler(aiInputText, tempSess);
                 if (this.manager.orderCheckHandler) {
                   this.manager.orderCheckHandler(aiReply, tempSess, senderPhone);
                 }
@@ -848,7 +968,7 @@ class WhatsAppAccountSession {
                 try {
                   const preferredVoice = settings.voiceProfile || activeBiz.voice || 'Leda';
                   const customKey = settings.geminiApiKey || activeBiz.geminiApiKey;
-                  const voiceRes = await this.manager.voiceSynthesizeHandler(cleanSpokenReply || aiReply, preferredVoice, customKey);
+                  const voiceRes = await this.manager.voiceSynthesizeHandler(cleanSpokenReply || aiReply, preferredVoice, customKey, settings);
                   if (voiceRes && voiceRes.audioBase64) {
                     voiceAudioBase64 = voiceRes.audioBase64;
                     voiceMimeType = voiceRes.mimeType || 'audio/wav';
@@ -1264,12 +1384,14 @@ class MultiAccountWhatsAppManager {
     this.processedMessageIds.set(msgId, Date.now());
   }
 
-  setHandlers({ aiReplyHandler, orderCheckHandler, audioTranscribeHandler, imageAnalyzeHandler, voiceSynthesizeHandler }) {
+  setHandlers({ aiReplyHandler, orderCheckHandler, audioTranscribeHandler, imageAnalyzeHandler, voiceSynthesizeHandler, documentAnalyzeHandler, videoAnalyzeHandler }) {
     this.aiReplyHandler = aiReplyHandler;
     this.orderCheckHandler = orderCheckHandler;
     this.audioTranscribeHandler = audioTranscribeHandler;
     this.imageAnalyzeHandler = imageAnalyzeHandler;
     this.voiceSynthesizeHandler = voiceSynthesizeHandler;
+    this.documentAnalyzeHandler = documentAnalyzeHandler;
+    this.videoAnalyzeHandler = videoAnalyzeHandler;
   }
 
   async start() {

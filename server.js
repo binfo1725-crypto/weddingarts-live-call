@@ -119,12 +119,33 @@ const {
   detectVoiceEmotion
 } = require('./nextGenAi.js');
 const { registerNextGenAiRoutes } = require('./routes/nextGenAi.js');
-const { transcodeToGeminiWav16k } = require('./audioTranscoder.js');
+const { transcodeToGeminiWav16k, transcodeToWhatsAppOggOpus } = require('./audioTranscoder.js');
+const voiceUpgradeEngine = require('./voiceUpgradeEngine.js');
+const {
+  buildTtsCacheKey,
+  getCachedTtsOgg,
+  setCachedTtsOgg,
+  getTtsCacheStats,
+  clearTtsCache,
+  synthesizeWithElevenLabs,
+  synthesizeWithAzureNeural,
+  getTtsProviderOrder,
+  recordAiLog,
+  onAiLog,
+  getAiLogs,
+  getApiHealthSnapshot
+} = voiceUpgradeEngine;
+const {
+  extractPdfTextCompat,
+  analyzeDocumentWithGemini,
+  analyzeVideoWithGemini,
+  fetchAndSyncDatasetFromUrl,
+  isWithinQuietHours
+} = require('./richMediaAndSyncEngine.js');
 const waEngine = require('./whatsapp.js');
 const { generateInvoicePdf } = require('./invoiceGenerator.js');
 const categoryProfiles = require('./categoryProfiles.js');
 const { analyzeImageWithGeminiVision } = require('./slipVerifier.js');
-const pdfParse = require('pdf-parse');
 const {
   CustomerArchetypeEngine,
   AngryCustomerEscalationEngine,
@@ -2780,6 +2801,113 @@ app.post('/api/settings', requireSessionAuth, (req, res) => {
   res.json({ ok: true, settings });
 });
 
+// ─── Live AI Logcat, API Health, TTS Cache & Voice Simulator Endpoints ───────
+app.get('/api/admin/ai-logcat', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req);
+  const category = String(req.query.category || 'all').trim();
+  const limit = Number(req.query.limit) || 80;
+  res.json({
+    ok: true,
+    logs: getAiLogs({ category, limit, businessId: isTenantReq(req) ? bId : 'all' }),
+    health: getApiHealthSnapshot(POOLED_GEMINI_API_KEYS, keyCooldowns, modelUnavailableUntil),
+    cacheStats: getTtsCacheStats()
+  });
+});
+
+app.post('/api/admin/tts-cache/clear', requireSessionAuth, (req, res) => {
+  const cacheStats = clearTtsCache();
+  recordAiLog({ category: 'tts', provider: 'cache', model: 'ogg-cache', status: 'cleared', summary: 'TTS audio cache cleared by admin' });
+  res.json({ ok: true, cacheStats });
+});
+
+app.post('/api/admin/simulate-voice', requireSessionAuth, async (req, res) => {
+  try {
+    const start = Date.now();
+    const { text, voice, businessId } = req.body || {};
+    const prompt = String(text || '').trim();
+    if (!prompt) {
+      return res.status(400).json({ ok: false, error: 'Simulation prompt text is required' });
+    }
+    const bId = (!isTenantReq(req) && businessId) ? businessId : resolveReqBusinessId(req);
+    const activeBiz = db.getAllBusinesses().find(b => b.id === bId) || db.getActiveBusiness();
+    const settings = (activeBiz && db.getTenantSettings(activeBiz.id)) || db.getSettings();
+    const simSess = {
+      storeName: activeBiz?.name || 'OmniSix AI',
+      businessId: activeBiz?.id || null,
+      business: activeBiz,
+      customerName: 'Simulator Test',
+      customerPhone: '0770000000',
+      apiKey: settings?.geminiApiKey || activeBiz?.geminiApiKey || '',
+      dataset: activeBiz?.dataset || '',
+      isWhatsApp: true,
+      isVoiceCall: false,
+      isCustomerVoiceNote: true,
+      willReplyWithVoice: true,
+      history: []
+    };
+    const aiReply = await getGeminiReply(prompt, simSess);
+    const speechText = sanitizeForSpeech(aiReply);
+    const chosenVoice = voice || settings?.voiceProfile || activeBiz?.voice || VOICE_NAME;
+    const ttsRes = await synthesizeVoiceAudio(aiReply, chosenVoice, simSess.apiKey, settings);
+    res.json({
+      ok: true,
+      aiReply,
+      speechText,
+      audioBase64: ttsRes?.audioBase64 || null,
+      mimeType: ttsRes?.mimeType || 'audio/wav',
+      provider: ttsRes?.provider || (ttsRes?.isGemini ? 'gemini' : 'none'),
+      cached: Boolean(ttsRes?.cached),
+      latencyMs: Date.now() - start
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err?.message || 'Voice simulation failed' });
+  }
+});
+
+app.post('/api/dataset/sync-sheet', requireSessionAuth, async (req, res) => {
+  try {
+    const { url, businessId } = req.body || {};
+    const bId = (!isTenantReq(req) && businessId) ? businessId : resolveReqBusinessId(req);
+    const activeBiz = db.getAllBusinesses().find(b => b.id === bId) || db.getActiveBusiness();
+    if (!activeBiz) {
+      return res.status(404).json({ ok: false, error: 'Business store not found' });
+    }
+    const settings = db.getTenantSettings(activeBiz.id) || db.getSettings();
+    const targetUrl = String(url || settings.datasetSyncUrl || '').trim();
+    if (!targetUrl) {
+      return res.status(400).json({ ok: false, error: 'Google Sheet or CSV HTTPS URL is required' });
+    }
+
+    const syncRes = await fetchAndSyncDatasetFromUrl(targetUrl, activeBiz.dataset || '');
+    activeBiz.dataset = syncRes.mergedDataset;
+    db.saveBusiness(activeBiz);
+    syncBusinessDatasetToSessions(activeBiz.id, activeBiz.dataset);
+    db.updateTenantSettings(activeBiz.id, {
+      datasetSyncUrl: targetUrl,
+      datasetLastSyncedAt: syncRes.syncedAt,
+      datasetLastSyncRows: syncRes.rowCount
+    });
+    recordAiLog({
+      category: 'sync',
+      provider: 'sheets',
+      model: 'csv-sync',
+      status: 'ok',
+      businessId: activeBiz.id,
+      summary: `Synced ${syncRes.rowCount} catalog rows into ${activeBiz.name}`
+    });
+    res.json({
+      ok: true,
+      rowCount: syncRes.rowCount,
+      datasetLength: activeBiz.dataset.length,
+      syncedAt: syncRes.syncedAt,
+      dataset: activeBiz.dataset
+    });
+  } catch (err) {
+    recordAiLog({ category: 'sync', provider: 'sheets', status: 'error', summary: err?.message || 'Sheet sync failed' });
+    res.status(400).json({ ok: false, error: err?.message || 'Failed to sync dataset from URL' });
+  }
+});
+
 // Customer Self-Service Gemini API Key Verification
 app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
   const { apiKey } = req.body || {};
@@ -4312,8 +4440,7 @@ app.post('/api/dataset/upload', requireSessionAuth, datasetUploadLimiter, async 
 
     if (isPdf) {
       console.log(`[dataset-upload] Parsing PDF document: "${safeFileName}" (${buffer.length} bytes)...`);
-      const parsedPdf = await pdfParse(buffer);
-      extractedText = (parsedPdf.text || '').trim();
+      extractedText = await extractPdfTextCompat(buffer);
     } else {
       console.log(`[dataset-upload] Reading text document: "${safeFileName}" (${buffer.length} bytes)...`);
       extractedText = buffer.toString('utf8').trim();
@@ -4490,6 +4617,17 @@ db.onChatUpdate((evt) => {
     unreadReset: !!evt.unreadReset,
     deleted: !!evt.deleted
   });
+  for (const client of wss.clients) {
+    if (client.readyState !== WebSocket.OPEN || !client.inboxSub) continue;
+    if (client.inboxSub.isAdmin || client.inboxSub.businessId === 'all' || (evt.businessId && client.inboxSub.businessId === evt.businessId)) {
+      safeSend(client, payload);
+    }
+  }
+});
+
+onAiLog((evt) => {
+  if (!evt) return;
+  const payload = JSON.stringify({ type: 'ai_log_event', event: evt });
   for (const client of wss.clients) {
     if (client.readyState !== WebSocket.OPEN || !client.inboxSub) continue;
     if (client.inboxSub.isAdmin || client.inboxSub.businessId === 'all' || (evt.businessId && client.inboxSub.businessId === evt.businessId)) {
@@ -5062,6 +5200,16 @@ async function getGeminiReply(userMessage, sess, userLang) {
           controlRoom.resolveIncident('gemini_failover');
           sess.history.push({ role: 'user', parts: [{ text: userMessage }] });
           sess.history.push({ role: 'model', parts: [{ text: replyText }] });
+          recordAiLog({
+            category: 'llm',
+            model,
+            provider: 'gemini',
+            status: 'ok',
+            latencyMs: Date.now() - callStart,
+            businessId: activeBiz?.id,
+            phone: sess.customerPhone,
+            summary: `${detectedLang} (${replyText.length} chars): ${replyText.slice(0, 90)}`
+          });
           console.log(`[Gemini Text] Success using model: ${model} (${Date.now() - callStart}ms, ${replyText.length} chars, lang: ${detectedLang})`);
           return replyText;
         }
@@ -5183,97 +5331,183 @@ function sanitizeForSpeech(text) {
   return (lastStop > 250 ? cut.slice(0, lastStop + 1) : cut).trim();
 }
 
-async function synthesizeVoiceAudio(text, preferredVoice, sessionKey) {
+async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSettings = null) {
+  const ttsStart = Date.now();
   const speechText = sanitizeForSpeech(text);
-  if (!speechText) return { audioBase64: null, mimeType: 'audio/wav', isGemini: false };
+  if (!speechText) return { audioBase64: null, mimeType: 'audio/wav', isGemini: false, provider: 'none', cached: false };
 
   const voice = preferredVoice || VOICE_NAME;
-  const keysToTry = getOrderedKeys(sessionKey);
+  const settings = tenantSettings || db.getSettings();
+  const ttsProviderMode = settings.ttsProvider || 'gemini_first';
+  const cacheEnabled = settings.ttsCacheEnabled !== false;
+  const cacheKey = cacheEnabled ? buildTtsCacheKey(speechText, voice, ttsProviderMode) : '';
 
-  // 1. Exclusive Engine: Official Google Gemini Live Voice AI (Leda HD)
-  for (const model of GEMINI_TTS_MODELS) {
-    if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
-    for (const key of keysToTry) {
-      const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
-      const payload = {
-        contents: [{ role: 'user', parts: [{ text: speechText }] }],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: voice }
+  if (cacheEnabled && cacheKey) {
+    const cachedHit = getCachedTtsOgg(cacheKey);
+    if (cachedHit && cachedHit.audioBase64) {
+      recordAiLog({
+        category: 'tts',
+        model: 'ogg-cache',
+        provider: 'cache',
+        status: 'cached',
+        latencyMs: Date.now() - ttsStart,
+        summary: `Cache hit (${cachedHit.buffer.length}B OGG): ${speechText.slice(0, 70)}`
+      });
+      return {
+        audioBase64: cachedHit.audioBase64,
+        mimeType: cachedHit.mimeType,
+        isGemini: true,
+        cached: true,
+        provider: 'cache'
+      };
+    }
+  }
+
+  const keysToTry = getOrderedKeys(sessionKey);
+  const providerOrder = getTtsProviderOrder(ttsProviderMode);
+
+  for (const prov of providerOrder) {
+    if (prov === 'elevenlabs') {
+      const elRes = await synthesizeWithElevenLabs(speechText, settings);
+      if (elRes && elRes.audioBase64) {
+        if (cacheEnabled && cacheKey) {
+          const rawEl = Buffer.from(elRes.audioBase64, 'base64');
+          const oggEl = await transcodeToWhatsAppOggOpus(rawEl, elRes.mimeType).catch(() => null);
+          if (oggEl && oggEl.ptt && oggEl.buffer) setCachedTtsOgg(cacheKey, oggEl.buffer);
+        }
+        recordAiLog({
+          category: 'tts',
+          model: 'eleven_multilingual_v2',
+          provider: 'elevenlabs',
+          status: 'ok',
+          latencyMs: Date.now() - ttsStart,
+          summary: `ElevenLabs cloned voice (${elRes.audioBase64.length} b64)`
+        });
+        return { ...elRes, cached: false };
+      }
+      continue;
+    }
+
+    if (prov === 'azure') {
+      const azRes = await synthesizeWithAzureNeural(speechText, settings);
+      if (azRes && azRes.audioBase64) {
+        if (cacheEnabled && cacheKey) {
+          const rawAz = Buffer.from(azRes.audioBase64, 'base64');
+          const oggAz = await transcodeToWhatsAppOggOpus(rawAz, azRes.mimeType).catch(() => null);
+          if (oggAz && oggAz.ptt && oggAz.buffer) setCachedTtsOgg(cacheKey, oggAz.buffer);
+        }
+        recordAiLog({
+          category: 'tts',
+          model: azRes.voiceName || 'si-LK-ThiliniNeural',
+          provider: 'azure',
+          status: 'ok',
+          latencyMs: Date.now() - ttsStart,
+          summary: `Azure Neural TTS (${azRes.voiceName})`
+        });
+        return { ...azRes, cached: false };
+      }
+      continue;
+    }
+
+    // Primary Gemini Voice AI Engine
+    for (const model of GEMINI_TTS_MODELS) {
+      if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
+      for (const key of keysToTry) {
+        const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
+        const payload = {
+          contents: [{ role: 'user', parts: [{ text: speechText }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: voice }
+              }
             }
           }
-        }
-      };
+        };
 
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': key
-          },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(35000)
-        });
-        const data = await res.json();
-        if (data.error) {
-          console.warn(`[Gemini TTS] ${model} failed (${data.error.code}): ${data.error.message}`);
-          if (data.error.code === 404 || data.error.status === 'NOT_FOUND') {
-            modelUnavailableUntil.set(model, Date.now() + 30 * 60 * 1000);
-            break;
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key
+            },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(35000)
+          });
+          const data = await res.json();
+          if (data.error) {
+            console.warn(`[Gemini TTS] ${model} failed (${data.error.code}): ${data.error.message}`);
+            if (data.error.code === 404 || data.error.status === 'NOT_FOUND') {
+              modelUnavailableUntil.set(model, Date.now() + 30 * 60 * 1000);
+              break;
+            }
+            if (data.error.code === 503 || data.error.code === 500 || data.error.status === 'UNAVAILABLE') {
+              modelUnavailableUntil.set(model, Date.now() + 2 * 60 * 1000);
+              break;
+            }
+            if (data.error.code === 401 || data.error.code === 403) {
+              markKeyCooldown(key, 15 * 60 * 1000);
+            }
+            continue;
           }
-          if (data.error.code === 503 || data.error.code === 500 || data.error.status === 'UNAVAILABLE') {
-            modelUnavailableUntil.set(model, Date.now() + 2 * 60 * 1000);
-            break;
+          const inlinePart = (data?.candidates?.[0]?.content?.parts || []).find(p => p && p.inlineData && p.inlineData.data)?.inlineData;
+          const rawAudioData = inlinePart?.data;
+          if (rawAudioData) {
+            let finalBase64 = rawAudioData;
+            let finalMime = (inlinePart.mimeType || 'audio/wav').split(';')[0].trim();
+            const rawBuf = Buffer.from(rawAudioData, 'base64');
+            const isAlreadyRiff = rawBuf.length > 4 && rawBuf.slice(0, 4).toString('ascii') === 'RIFF';
+            if (!isAlreadyRiff && (finalMime.includes('l16') || finalMime.includes('pcm') || finalMime === 'audio/wav')) {
+              const rateMatch = String(inlinePart.mimeType || '').match(/rate=(\d+)/i);
+              const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+              const wavHeader = Buffer.alloc(44);
+              wavHeader.write('RIFF', 0);
+              wavHeader.writeUInt32LE(36 + rawBuf.length, 4);
+              wavHeader.write('WAVE', 8);
+              wavHeader.write('fmt ', 12);
+              wavHeader.writeUInt32LE(16, 16);
+              wavHeader.writeUInt16LE(1, 20);
+              wavHeader.writeUInt16LE(1, 22);
+              wavHeader.writeUInt32LE(sampleRate, 24);
+              wavHeader.writeUInt32LE(sampleRate * 2, 28);
+              wavHeader.writeUInt16LE(2, 32);
+              wavHeader.writeUInt16LE(16, 34);
+              wavHeader.write('data', 36);
+              wavHeader.writeUInt32LE(rawBuf.length, 40);
+              finalBase64 = Buffer.concat([wavHeader, rawBuf]).toString('base64');
+              finalMime = 'audio/wav';
+            }
+            if (cacheEnabled && cacheKey) {
+              const oggForCache = await transcodeToWhatsAppOggOpus(Buffer.from(finalBase64, 'base64'), finalMime).catch(() => null);
+              if (oggForCache && oggForCache.ptt && oggForCache.buffer) {
+                setCachedTtsOgg(cacheKey, oggForCache.buffer);
+              }
+            }
+            recordAiLog({
+              category: 'tts',
+              model,
+              provider: 'gemini',
+              status: 'ok',
+              latencyMs: Date.now() - ttsStart,
+              summary: `Gemini ${voice} Voice (${finalBase64.length} b64)`
+            });
+            console.log(`[Gemini TTS] ✅ Successfully generated genuine Gemini ${voice} Voice (${finalBase64.length} chars, ${finalMime}) via ${model}`);
+            return { audioBase64: finalBase64, mimeType: finalMime, isGemini: true, provider: 'gemini', cached: false };
           }
-          if (data.error.code === 401 || data.error.code === 403) {
-            markKeyCooldown(key, 15 * 60 * 1000);
-          }
-          continue; // Try next key/model in pool (do not poison key on per-model 429 TTS quota)
+          const finReason = data?.candidates?.[0]?.finishReason || 'NO_AUDIO';
+          console.warn(`[Gemini TTS] ${model} returned no audio (finishReason: ${finReason})`);
+        } catch (err) {
+          console.warn(`[Gemini TTS] ${model} attempt error:`, err && err.message ? err.message : err);
         }
-        const inlinePart = (data?.candidates?.[0]?.content?.parts || []).find(p => p && p.inlineData && p.inlineData.data)?.inlineData;
-        const rawAudioData = inlinePart?.data;
-        if (rawAudioData) {
-          let finalBase64 = rawAudioData;
-          let finalMime = (inlinePart.mimeType || 'audio/wav').split(';')[0].trim();
-          const rawBuf = Buffer.from(rawAudioData, 'base64');
-          const isAlreadyRiff = rawBuf.length > 4 && rawBuf.slice(0, 4).toString('ascii') === 'RIFF';
-          if (!isAlreadyRiff && (finalMime.includes('l16') || finalMime.includes('pcm') || finalMime === 'audio/wav')) {
-            const rateMatch = String(inlinePart.mimeType || '').match(/rate=(\d+)/i);
-            const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
-            const wavHeader = Buffer.alloc(44);
-            wavHeader.write('RIFF', 0);
-            wavHeader.writeUInt32LE(36 + rawBuf.length, 4);
-            wavHeader.write('WAVE', 8);
-            wavHeader.write('fmt ', 12);
-            wavHeader.writeUInt32LE(16, 16);
-            wavHeader.writeUInt16LE(1, 20);
-            wavHeader.writeUInt16LE(1, 22);
-            wavHeader.writeUInt32LE(sampleRate, 24);
-            wavHeader.writeUInt32LE(sampleRate * 2, 28);
-            wavHeader.writeUInt16LE(2, 32);
-            wavHeader.writeUInt16LE(16, 34);
-            wavHeader.write('data', 36);
-            wavHeader.writeUInt32LE(rawBuf.length, 40);
-            finalBase64 = Buffer.concat([wavHeader, rawBuf]).toString('base64');
-            finalMime = 'audio/wav';
-          }
-          console.log(`[Gemini TTS] ✅ Successfully generated genuine Gemini ${voice} Voice (${finalBase64.length} chars, ${finalMime}) via ${model}`);
-          return { audioBase64: finalBase64, mimeType: finalMime, isGemini: true };
-        }
-        const finReason = data?.candidates?.[0]?.finishReason || 'NO_AUDIO';
-        console.warn(`[Gemini TTS] ${model} returned no audio (finishReason: ${finReason})`);
-      } catch (err) {
-        console.warn(`[Gemini TTS] ${model} attempt error:`, err && err.message ? err.message : err);
       }
     }
   }
 
-  // Normal / Robotic TTS has been completely removed per user instruction.
+  recordAiLog({ category: 'tts', provider: ttsProviderMode, status: 'busy', latencyMs: Date.now() - ttsStart, summary: 'All configured TTS providers busy or exhausted' });
   console.warn('[Gemini TTS] All Gemini Voice keys temporarily busy.');
-  return { audioBase64: null, mimeType: 'audio/wav', isGemini: false };
+  return { audioBase64: null, mimeType: 'audio/wav', isGemini: false, provider: 'none', cached: false };
 }
 
 function buildSystemPrompt(sess, datasetText, userLang, userMessage, detectedLang = 'Sinhala') {
@@ -5649,6 +5883,7 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
           .join('')
           .trim();
         if (text) {
+          recordAiLog({ category: 'stt', model, provider: 'gemini', status: 'ok', summary: `STT: "${text.slice(0, 90)}"` });
           console.log(`[voice-transcribe] 🎙️ Gemini (${model}) transcribed voice note: "${text}"`);
           return text;
         }
@@ -5668,9 +5903,41 @@ async function analyzeImageBuffer(imgBuffer, mimeType = 'image/jpeg', caption = 
   }
   const result = await analyzeImageWithGeminiVision(imgBuffer, mimeType, keysToTry, { caption, storeName });
   if (result && (result.isBankSlip || result.imageDescription)) {
+    recordAiLog({ category: 'vision', model: result.model || 'gemini-vision', provider: 'gemini', status: 'ok', summary: `Image (${result.isBankSlip ? 'Slip Rs.' + result.amount : 'Product/Query'}): ${(result.imageDescription || '').slice(0, 80)}` });
     console.log(`[image-vision] 👁️ Image analyzed (isBankSlip=${result.isBankSlip}): "${(result.imageDescription || result.summary || '').slice(0, 80)}"`);
   }
   return result;
+}
+
+// ─── PDF / Document & Short Video Analyzers ───────────────────────────────────
+async function analyzeDocumentBuffer(docBuffer, mimeType = 'application/pdf', fileName = 'Document.pdf', caption = '', storeName = 'OmniSix AI', sessionKey = null) {
+  const keysToTry = getOrderedKeys(sessionKey);
+  const start = Date.now();
+  const res = await analyzeDocumentWithGemini(docBuffer, mimeType, fileName, caption, storeName, keysToTry, GEMINI_API_BASE);
+  recordAiLog({
+    category: 'pdf',
+    model: res?.model || 'pdf-parse',
+    provider: 'gemini',
+    status: 'ok',
+    latencyMs: Date.now() - start,
+    summary: `PDF "${fileName}" (${res?.isBankSlip ? 'Slip Rs.' + res.amount : 'Document'}): ${(res?.summary || '').slice(0, 80)}`
+  });
+  return res;
+}
+
+async function analyzeVideoBuffer(videoBuffer, caption = '', storeName = 'OmniSix AI', sessionKey = null) {
+  const keysToTry = getOrderedKeys(sessionKey);
+  const start = Date.now();
+  const res = await analyzeVideoWithGemini(videoBuffer, caption, storeName, keysToTry, GEMINI_API_BASE);
+  recordAiLog({
+    category: 'video',
+    model: res?.model || 'ffmpeg-keyframes',
+    provider: 'gemini',
+    status: 'ok',
+    latencyMs: Date.now() - start,
+    summary: `Video (${res?.frameCount || 0} frames): ${(res?.videoSummary || '').slice(0, 80)}`
+  });
+  return res;
 }
 
 // ─── Attach Handlers to WhatsApp Multi-Device Engine ────────────────────────
@@ -5741,15 +6008,18 @@ const followUpEngineTimer = setInterval(async () => {
         }
         if (!targetAccId) continue;
 
-        const isStage2 = lead.isFollowUpSent;
-        const template = isStage2 ? (settings.followUpStage2Message || settings.followUpMessage) : settings.followUpMessage;
+        const stage = lead.isStage2FollowUpSent ? 3 : (lead.isFollowUpSent ? 2 : 1);
+        const template = stage === 3
+          ? (settings.followUpStage3Message || settings.followUpStage2Message || settings.followUpMessage)
+          : (stage === 2 ? (settings.followUpStage2Message || settings.followUpMessage) : settings.followUpMessage);
         const msg = renderFollowUpTemplate(template, lead, biz);
 
         const res = await waEngine.sendTextMessage(lead.customerPhone, msg, targetAccId);
         if (res.ok) {
-          db.markFollowUpSent(lead.id, isStage2 ? 2 : 1);
+          db.markFollowUpSent(lead.id, stage);
           db.addChatMessage(lead.customerPhone, 'ai', msg, lead.customerName, lead.customerPhone, biz.id, { accountId: targetAccId });
-          console.log(`[followup-engine] Automated Stage ${isStage2 ? 2 : 1} sent to ${lead.customerPhone} via ${targetAccId} for ${biz.name}`);
+          recordAiLog({ category: 'drip', provider: 'whatsapp', status: 'ok', businessId: biz.id, phone: lead.customerPhone, summary: `Stage ${stage} follow-up sent` });
+          console.log(`[followup-engine] Automated Stage ${stage} sent to ${lead.customerPhone} via ${targetAccId} for ${biz.name}`);
         } else {
           lead.retryCount = (lead.retryCount || 0) + 1;
           lead.lastAttemptTimestamp = Date.now();
@@ -5765,6 +6035,33 @@ const followUpEngineTimer = setInterval(async () => {
 }, 5 * 60 * 1000);
 if (followUpEngineTimer.unref) followUpEngineTimer.unref();
 
+// ─── 🔄 Hourly Google Sheets / CSV Live Dataset Auto-Sync Engine ───────────────
+const datasetAutoSyncTimer = setInterval(async () => {
+  try {
+    const businesses = db.getAllBusinesses();
+    for (const biz of businesses) {
+      const settings = db.getTenantSettings(biz.id) || db.getSettings();
+      if (!settings.datasetAutoSyncEnabled || !settings.datasetSyncUrl) continue;
+      const elapsed = Date.now() - (Number(settings.datasetLastSyncedAt) || 0);
+      if (elapsed < 55 * 60 * 1000) continue;
+      try {
+        const syncRes = await fetchAndSyncDatasetFromUrl(settings.datasetSyncUrl, biz.dataset || '');
+        biz.dataset = syncRes.mergedDataset;
+        db.saveBusiness(biz);
+        syncBusinessDatasetToSessions(biz.id, biz.dataset);
+        db.updateTenantSettings(biz.id, {
+          datasetLastSyncedAt: syncRes.syncedAt,
+          datasetLastSyncRows: syncRes.rowCount
+        });
+        recordAiLog({ category: 'sync', provider: 'sheets', status: 'ok', businessId: biz.id, summary: `Auto-synced ${syncRes.rowCount} rows for ${biz.name}` });
+      } catch (syncErr) {
+        recordAiLog({ category: 'sync', provider: 'sheets', status: 'error', businessId: biz.id, summary: syncErr?.message || 'Auto-sync error' });
+      }
+    }
+  } catch (_) {}
+}, 15 * 60 * 1000);
+if (datasetAutoSyncTimer.unref) datasetAutoSyncTimer.unref();
+
 waEngine.setHandlers({
   aiReplyHandler: async (text, sess) => {
     return await getGeminiReply(text, sess);
@@ -5778,8 +6075,14 @@ waEngine.setHandlers({
   imageAnalyzeHandler: async (imgBuffer, mimeType, caption, storeName, customKey) => {
     return await analyzeImageBuffer(imgBuffer, mimeType, caption, storeName, customKey);
   },
-  voiceSynthesizeHandler: async (text, preferredVoice, customKey) => {
-    return await synthesizeVoiceAudio(text, preferredVoice, customKey);
+  voiceSynthesizeHandler: async (text, preferredVoice, customKey, tenantSettings) => {
+    return await synthesizeVoiceAudio(text, preferredVoice, customKey, tenantSettings);
+  },
+  documentAnalyzeHandler: async (docBuffer, mimeType, fileName, caption, storeName, customKey) => {
+    return await analyzeDocumentBuffer(docBuffer, mimeType, fileName, caption, storeName, customKey);
+  },
+  videoAnalyzeHandler: async (videoBuffer, caption, storeName, customKey) => {
+    return await analyzeVideoBuffer(videoBuffer, caption, storeName, customKey);
   }
 });
 

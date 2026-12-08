@@ -1,0 +1,389 @@
+// ─── OmniSix AI Voice Upgrade Engine ────────────────────────────────────────
+// 1. Smart Voice Note OGG/Opus Cache (In-Memory LRU + Disk Persistence)
+// 2. Backup Neural TTS (ElevenLabs Owner Voice Cloning + Azure Neural si-LK/ta-LK)
+// 3. Real-Time AI Logcat Ring Buffer & API Health Snapshot
+
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const CACHE_DIR = path.join(__dirname, 'data', 'tts-cache');
+const MAX_MEM_ENTRIES = 150;
+const MAX_DISK_FILES = 250;
+const CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const MAX_LOG_ENTRIES = 200;
+
+const memCache = new Map(); // cacheKey -> { buffer, createdAt }
+const cacheStats = { hits: 0, misses: 0, bytesSaved: 0 };
+
+const aiLogs = [];
+const aiLogListeners = new Set();
+
+function ensureCacheDir() {
+  try {
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function buildTtsCacheKey(speechText, voiceProfile = 'Leda', provider = 'gemini_first') {
+  const normalized = String(speechText || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  return crypto
+    .createHash('sha256')
+    .update(`${String(provider || 'gemini_first')}|${String(voiceProfile || 'Leda')}|${normalized}`)
+    .digest('hex');
+}
+
+function getCachedTtsOgg(key) {
+  if (!key) return null;
+  const now = Date.now();
+
+  if (memCache.has(key)) {
+    const entry = memCache.get(key);
+    if (entry && entry.buffer && (now - entry.createdAt) < CACHE_TTL_MS) {
+      // Refresh LRU insertion order
+      memCache.delete(key);
+      memCache.set(key, entry);
+      cacheStats.hits += 1;
+      cacheStats.bytesSaved += entry.buffer.length;
+      return {
+        buffer: entry.buffer,
+        audioBase64: entry.buffer.toString('base64'),
+        mimeType: 'audio/ogg; codecs=opus',
+        cached: true
+      };
+    }
+    memCache.delete(key);
+  }
+
+  try {
+    const diskPath = path.join(CACHE_DIR, `${key}.ogg`);
+    if (fs.existsSync(diskPath)) {
+      const stat = fs.statSync(diskPath);
+      if ((now - stat.mtimeMs) < CACHE_TTL_MS) {
+        const buf = fs.readFileSync(diskPath);
+        if (buf && buf.length > 16) {
+          if (memCache.size >= MAX_MEM_ENTRIES) {
+            const oldestKey = memCache.keys().next().value;
+            if (oldestKey) memCache.delete(oldestKey);
+          }
+          memCache.set(key, { buffer: buf, createdAt: stat.mtimeMs });
+          cacheStats.hits += 1;
+          cacheStats.bytesSaved += buf.length;
+          return {
+            buffer: buf,
+            audioBase64: buf.toString('base64'),
+            mimeType: 'audio/ogg; codecs=opus',
+            cached: true
+          };
+        }
+      } else {
+        try { fs.unlinkSync(diskPath); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+
+  cacheStats.misses += 1;
+  return null;
+}
+
+function setCachedTtsOgg(key, oggBuffer) {
+  if (!key || !Buffer.isBuffer(oggBuffer) || oggBuffer.length < 16) return false;
+  if (memCache.has(key)) memCache.delete(key);
+  if (memCache.size >= MAX_MEM_ENTRIES) {
+    const oldestKey = memCache.keys().next().value;
+    if (oldestKey) memCache.delete(oldestKey);
+  }
+  memCache.set(key, { buffer: oggBuffer, createdAt: Date.now() });
+
+  if (!ensureCacheDir()) return true;
+  try {
+    fs.writeFileSync(path.join(CACHE_DIR, `${key}.ogg`), oggBuffer);
+    const files = fs.readdirSync(CACHE_DIR)
+      .filter(f => f.endsWith('.ogg'))
+      .map(f => {
+        const full = path.join(CACHE_DIR, f);
+        try { return { full, mtimeMs: fs.statSync(full).mtimeMs }; } catch (_) { return null; }
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.mtimeMs - b.mtimeMs);
+    if (files.length > MAX_DISK_FILES) {
+      const toRemove = files.slice(0, files.length - MAX_DISK_FILES);
+      for (const item of toRemove) {
+        try { fs.unlinkSync(item.full); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  return true;
+}
+
+function getTtsCacheStats() {
+  let diskEntries = 0;
+  try {
+    if (fs.existsSync(CACHE_DIR)) {
+      diskEntries = fs.readdirSync(CACHE_DIR).filter(f => f.endsWith('.ogg')).length;
+    }
+  } catch (_) {}
+  const totalLookups = cacheStats.hits + cacheStats.misses;
+  const hitRate = totalLookups > 0 ? Math.round((cacheStats.hits / totalLookups) * 100) : 0;
+  return {
+    hits: cacheStats.hits,
+    misses: cacheStats.misses,
+    hitRate,
+    entries: Math.max(memCache.size, diskEntries),
+    memEntries: memCache.size,
+    diskEntries,
+    bytesSaved: cacheStats.bytesSaved
+  };
+}
+
+function clearTtsCache() {
+  memCache.clear();
+  cacheStats.hits = 0;
+  cacheStats.misses = 0;
+  cacheStats.bytesSaved = 0;
+  try {
+    if (fs.existsSync(CACHE_DIR)) {
+      for (const f of fs.readdirSync(CACHE_DIR)) {
+        if (f.endsWith('.ogg')) {
+          try { fs.unlinkSync(path.join(CACHE_DIR, f)); } catch (_) {}
+        }
+      }
+    }
+  } catch (_) {}
+  return getTtsCacheStats();
+}
+
+// ─── Backup Neural TTS & Owner Voice Cloning ──────────────────────────────────
+function escapeXml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function selectAzureVoice(speechText, settings = {}) {
+  const configured = String(settings.azureTtsVoice || '').trim();
+  if (configured && configured !== 'auto') {
+    return configured;
+  }
+  const s = String(speechText || '');
+  if (/[\u0D80-\u0DFF]/.test(s)) return 'si-LK-ThiliniNeural';
+  if (/[\u0B80-\u0BFF]/.test(s)) return 'ta-LK-SaranyaNeural';
+  return 'en-US-JennyNeural';
+}
+
+function getLangCodeFromAzureVoice(voiceName) {
+  const m = String(voiceName || '').match(/^([a-z]{2}-[A-Z]{2})-/);
+  return m ? m[1] : 'en-US';
+}
+
+async function synthesizeWithElevenLabs(speechText, settings = {}, fetchFn = fetch) {
+  const apiKey = String(settings.elevenlabsApiKey || '').trim();
+  const voiceId = String(settings.elevenlabsVoiceId || '').trim();
+  if (!apiKey || !voiceId || !speechText) return null;
+
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`;
+  try {
+    const res = await fetchFn(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'xi-api-key': apiKey,
+        Accept: 'audio/mpeg'
+      },
+      body: JSON.stringify({
+        text: speechText,
+        model_id: 'eleven_multilingual_v2',
+        voice_settings: { stability: 0.45, similarity_boost: 0.78 }
+      }),
+      signal: AbortSignal.timeout(25000)
+    });
+    if (!res || !res.ok) {
+      const errText = res ? await res.text().catch(() => '') : 'No response';
+      console.warn(`[ElevenLabs TTS] Failed (${res ? res.status : 'ERR'}): ${String(errText).slice(0, 120)}`);
+      return null;
+    }
+    const arrBuf = await res.arrayBuffer();
+    const buf = Buffer.from(arrBuf);
+    if (buf.length < 32) return null;
+    return {
+      audioBase64: buf.toString('base64'),
+      mimeType: 'audio/mpeg',
+      provider: 'elevenlabs',
+      isGemini: false
+    };
+  } catch (err) {
+    console.warn('[ElevenLabs TTS] Attempt error:', err && err.message ? err.message : err);
+    return null;
+  }
+}
+
+async function synthesizeWithAzureNeural(speechText, settings = {}, fetchFn = fetch) {
+  const apiKey = String(settings.azureTtsKey || '').trim();
+  const region = String(settings.azureTtsRegion || 'eastasia').trim() || 'eastasia';
+  if (!apiKey || !speechText) return null;
+
+  const voiceName = selectAzureVoice(speechText, settings);
+  const xmlLang = getLangCodeFromAzureVoice(voiceName);
+  const ssml = `<speak version='1.0' xml:lang='${xmlLang}'><voice name='${escapeXml(voiceName)}'>${escapeXml(speechText)}</voice></speak>`;
+  const url = `https://${encodeURIComponent(region)}.tts.speech.microsoft.com/cognitiveservices/v1`;
+
+  try {
+    const res = await fetchFn(url, {
+      method: 'POST',
+      headers: {
+        'Ocp-Apim-Subscription-Key': apiKey,
+        'Content-Type': 'application/ssml+xml',
+        'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3'
+      },
+      body: ssml,
+      signal: AbortSignal.timeout(25000)
+    });
+    if (!res || !res.ok) {
+      const errText = res ? await res.text().catch(() => '') : 'No response';
+      console.warn(`[Azure Neural TTS] Failed (${res ? res.status : 'ERR'}): ${String(errText).slice(0, 120)}`);
+      return null;
+    }
+    const arrBuf = await res.arrayBuffer();
+    const buf = Buffer.from(arrBuf);
+    if (buf.length < 32) return null;
+    return {
+      audioBase64: buf.toString('base64'),
+      mimeType: 'audio/mpeg',
+      provider: 'azure',
+      voiceName,
+      isGemini: false
+    };
+  } catch (err) {
+    console.warn('[Azure Neural TTS] Attempt error:', err && err.message ? err.message : err);
+    return null;
+  }
+}
+
+function getTtsProviderOrder(ttsProvider = 'gemini_first') {
+  if (ttsProvider === 'elevenlabs_first') return ['elevenlabs', 'gemini', 'azure'];
+  if (ttsProvider === 'azure_first') return ['azure', 'gemini', 'elevenlabs'];
+  return ['gemini', 'elevenlabs', 'azure'];
+}
+
+async function synthesizeBackupNeuralTts(speechText, settings = {}, fetchFn = fetch) {
+  const order = getTtsProviderOrder(settings.ttsProvider).filter(p => p !== 'gemini');
+  for (const prov of order) {
+    if (prov === 'elevenlabs') {
+      const r = await synthesizeWithElevenLabs(speechText, settings, fetchFn);
+      if (r && r.audioBase64) return r;
+    } else if (prov === 'azure') {
+      const r = await synthesizeWithAzureNeural(speechText, settings, fetchFn);
+      if (r && r.audioBase64) return r;
+    }
+  }
+  return null;
+}
+
+// ─── Real-Time AI Logcat Ring Buffer & API Health Snapshot ────────────────────
+function recordAiLog(entry = {}) {
+  const evt = {
+    id: crypto.randomUUID ? crypto.randomUUID() : `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    ts: Date.now(),
+    category: String(entry.category || 'system').toLowerCase(),
+    model: entry.model || '-',
+    provider: entry.provider || 'gemini',
+    status: entry.status || 'ok',
+    latencyMs: typeof entry.latencyMs === 'number' ? Math.round(entry.latencyMs) : null,
+    businessId: entry.businessId || null,
+    phone: entry.phone || null,
+    summary: String(entry.summary || '').slice(0, 260),
+    detail: entry.detail ? String(entry.detail).slice(0, 600) : ''
+  };
+
+  aiLogs.push(evt);
+  if (aiLogs.length > MAX_LOG_ENTRIES) {
+    aiLogs.splice(0, aiLogs.length - MAX_LOG_ENTRIES);
+  }
+
+  for (const listener of aiLogListeners) {
+    try { listener(evt); } catch (_) {}
+  }
+  return evt;
+}
+
+function onAiLog(listener) {
+  if (typeof listener !== 'function') return () => {};
+  aiLogListeners.add(listener);
+  return () => aiLogListeners.delete(listener);
+}
+
+function getAiLogs({ category = '', limit = 80, businessId = null } = {}) {
+  const cleanCat = String(category || '').trim().toLowerCase();
+  const max = Math.max(1, Math.min(200, Number(limit) || 80));
+  let filtered = aiLogs;
+  if (cleanCat && cleanCat !== 'all') {
+    filtered = filtered.filter(l => l.category === cleanCat);
+  }
+  if (businessId && businessId !== 'all') {
+    filtered = filtered.filter(l => !l.businessId || l.businessId === businessId);
+  }
+  return filtered.slice(-max).reverse();
+}
+
+function getApiHealthSnapshot(pooledKeys = [], keyCooldowns = new Map(), modelUnavailableUntil = new Map()) {
+  const now = Date.now();
+  const keys = (Array.isArray(pooledKeys) ? pooledKeys : []).map((k, idx) => {
+    const str = String(k || '').trim();
+    const masked = str.length >= 6 ? `...${str.slice(-4)}` : '****';
+    const until = keyCooldowns instanceof Map ? (keyCooldowns.get(str) || 0) : 0;
+    const cooldownRemainingSec = until > now ? Math.ceil((until - now) / 1000) : 0;
+    return {
+      index: idx + 1,
+      masked,
+      status: cooldownRemainingSec > 0 ? 'cooldown' : 'ready',
+      cooldownRemainingSec
+    };
+  });
+
+  const unavailableModels = [];
+  if (modelUnavailableUntil instanceof Map) {
+    for (const [model, until] of modelUnavailableUntil.entries()) {
+      if (until > now) {
+        unavailableModels.push({
+          model,
+          remainingSec: Math.ceil((until - now) / 1000)
+        });
+      }
+    }
+  }
+
+  return {
+    totalKeys: keys.length,
+    readyKeys: keys.filter(k => k.status === 'ready').length,
+    keys,
+    unavailableModels,
+    ttsCache: getTtsCacheStats()
+  };
+}
+
+module.exports = {
+  buildTtsCacheKey,
+  getCachedTtsOgg,
+  setCachedTtsOgg,
+  getTtsCacheStats,
+  clearTtsCache,
+  escapeXml,
+  selectAzureVoice,
+  synthesizeWithElevenLabs,
+  synthesizeWithAzureNeural,
+  getTtsProviderOrder,
+  synthesizeBackupNeuralTts,
+  recordAiLog,
+  onAiLog,
+  getAiLogs,
+  getApiHealthSnapshot
+};
