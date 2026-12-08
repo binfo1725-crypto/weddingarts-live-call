@@ -1,5 +1,6 @@
 
 const { isWithinQuietHours } = require('./richMediaAndSyncEngine.js');
+const { decryptSettingsObject, encryptSecret } = require('./securityHardening.js');
 
 // ─── 💰 Price Inquiry & Customer Intent Detection Engine ──────────────────────
 const PriceInquiryEngine = {
@@ -1193,7 +1194,7 @@ class Database {
   }
 
   // ─── Store & AI Persona Settings (From APK) ──────────────────────────────────
-  getSettings() {
+  getRawSettings() {
     if (!this.data.settings) {
       this.data.settings = { ...DEFAULT_SETTINGS };
     } else if (this.data.settings.isDeliveryDetailsEnabled === undefined) {
@@ -1202,20 +1203,23 @@ class Database {
     return this.data.settings;
   }
 
-  updateSettings(updates) {
-    const current = this.getSettings();
-    this.data.settings = { ...current, ...updates };
-    this.save();
-    return this.data.settings;
+  getSettings() {
+    return decryptSettingsObject(this.getRawSettings());
   }
 
-  // Tenant-Scoped Store Settings (Multi-Tenant SaaS)
-  getTenantSettings(businessId) {
-    if (!businessId) return this.getSettings();
+  updateSettings(updates) {
+    const current = this.getRawSettings();
+    this.data.settings = { ...current, ...updates };
+    this.save();
+    return this.getSettings();
+  }
+
+  getRawTenantSettings(businessId) {
+    if (!businessId) return this.getRawSettings();
     const biz = this.getBusiness(businessId);
-    if (!biz) return this.getSettings();
+    if (!biz) return this.getRawSettings();
     if (!biz.settings) {
-      const globalSettings = this.getSettings();
+      const globalSettings = this.getRawSettings();
       biz.settings = {
         ...DEFAULT_SETTINGS,
         isDeliveryDetailsEnabled: globalSettings.isDeliveryDetailsEnabled !== false,
@@ -1229,13 +1233,44 @@ class Database {
     return biz.settings;
   }
 
+  // Tenant-Scoped Store Settings (Multi-Tenant SaaS)
+  getTenantSettings(businessId) {
+    return decryptSettingsObject(this.getRawTenantSettings(businessId));
+  }
+
   updateTenantSettings(businessId, updates) {
     if (!businessId) return this.updateSettings(updates);
     const biz = this.getBusiness(businessId);
     if (!biz) return this.updateSettings(updates);
     biz.settings = { ...(biz.settings || DEFAULT_SETTINGS), ...updates };
     this.save();
-    return biz.settings;
+    return this.getTenantSettings(businessId);
+  }
+
+  revokeAllAdminSessions() {
+    this.data.adminSessions = {};
+    this.save();
+  }
+
+  getAdminSecurityConfig() {
+    if (!this.data.adminSecurity || typeof this.data.adminSecurity !== 'object') {
+      this.data.adminSecurity = { totpEnabled: false, totpSecret: '', pendingTotpSecret: '' };
+    }
+    return this.data.adminSecurity;
+  }
+
+  updateAdminSecurityConfig(updates = {}) {
+    const cur = this.getAdminSecurityConfig();
+    const next = { ...cur, ...updates };
+    if (Object.prototype.hasOwnProperty.call(updates, 'totpSecret')) {
+      next.totpSecret = updates.totpSecret ? encryptSecret(updates.totpSecret) : '';
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, 'pendingTotpSecret')) {
+      next.pendingTotpSecret = updates.pendingTotpSecret ? encryptSecret(updates.pendingTotpSecret) : '';
+    }
+    this.data.adminSecurity = next;
+    this.save();
+    return this.data.adminSecurity;
   }
 
   // ─── Real Orders Pipeline Methods ────────────────────────────────────────────

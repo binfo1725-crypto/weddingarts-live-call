@@ -149,15 +149,21 @@ class MediaStore {
     const metaPath = path.join(MEDIA_DIR, `${mediaId}.json`);
     if (fs.existsSync(binPath)) {
       let mimeType = 'application/octet-stream';
+      let meta = {};
       try {
         if (fs.existsSync(metaPath)) {
-          mimeType = JSON.parse(fs.readFileSync(metaPath, 'utf8')).mimeType || mimeType;
+          const parsedMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+          if (parsedMeta && typeof parsedMeta === 'object') {
+            meta = parsedMeta;
+            mimeType = parsedMeta.mimeType || mimeType;
+          }
         }
       } catch (_) {}
       return {
         id: mediaId,
         buffer: fs.readFileSync(binPath),
         mimeType,
+        meta,
         storage: 'disk'
       };
     }
@@ -176,14 +182,15 @@ class MediaStore {
             ds.on('error', reject);
           });
           const buffer = Buffer.concat(chunks);
-          const mimeType = (doc.metadata && doc.metadata.mimeType) || 'application/octet-stream';
+          const meta = (doc.metadata && typeof doc.metadata === 'object') ? { ...doc.metadata } : {};
+          const mimeType = meta.mimeType || 'application/octet-stream';
           // Warm local disk cache cleanly
           try {
             if (!fs.existsSync(MEDIA_DIR)) fs.mkdirSync(MEDIA_DIR, { recursive: true });
             fs.writeFileSync(binPath, buffer);
-            fs.writeFileSync(metaPath, JSON.stringify({ id: mediaId, mimeType, bytes: buffer.length }), 'utf8');
+            fs.writeFileSync(metaPath, JSON.stringify({ ...meta, id: mediaId, mimeType, bytes: buffer.length }), 'utf8');
           } catch (_) {}
-          return { id: mediaId, buffer, mimeType, storage: 'gridfs' };
+          return { id: mediaId, buffer, mimeType, meta, storage: 'gridfs' };
         }
       } catch (gErr) {
         console.warn('[media-store] GridFS read warning:', gErr.message);

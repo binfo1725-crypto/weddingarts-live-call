@@ -95,8 +95,21 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const QRCode = require('qrcode');
 const db = require('./db.js');
 const mediaStore = require('./mediaStore.js');
+const {
+  isAllowedCorsOrigin,
+  decryptSecret,
+  sanitizeSettingsUpdate,
+  maskSettingsForClient,
+  resolveSafeMediaHeaders,
+  isPrivateMediaMeta,
+  verifyMediaToken,
+  generateTotpSecret,
+  buildTotpOtpAuthUri,
+  verifyTotpCode
+} = require('./securityHardening.js');
 const commerce = require('./commerceIntegrations.js');
 const { AgentFleetManager } = require('./agentTeam.js');
 const agentFleet = new AgentFleetManager(db);
@@ -263,7 +276,7 @@ app.disable('x-powered-by');
 // Trust the reverse proxy (Render/Nginx) to prevent X-Forwarded-For spoofing
 app.set('trust proxy', 1);
 
-// 1. HTTP Security Headers (OWASP Top 10 Hardened)
+// 1. Unified HTTP Security Headers & API Caching Control (OWASP Hardened)
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -271,42 +284,31 @@ app.use((req, res, next) => {
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=()');
-  res.setHeader('Content-Security-Policy', "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval' wss:; font-src 'self' https: data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; media-src 'self' https: data: blob:; frame-ancestors 'self';");
+  res.setHeader('Content-Security-Policy', "default-src 'self' https: data: blob: 'unsafe-inline' wss:; font-src 'self' https: data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; media-src 'self' https: data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';");
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+  }
   next();
 });
 
-// 2. Strict Origin & CORS Guard
+// 2. Strict Exact-Origin CORS Guard (Prevents substring-domain spoofing & wildcard+credentials)
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  const host = req.headers.host;
-  const allowed = !origin || origin.includes(host) || origin.includes('localhost') || origin.includes('127.0.0.1') || origin.includes('onrender.com') || origin.includes('github.io');
-  if (allowed) {
-    res.setHeader('Access-Control-Allow-Origin', origin || '*');
+  const corsCheck = isAllowedCorsOrigin(origin, req.headers.host);
+  if (origin && corsCheck.allowed && corsCheck.allowOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', corsCheck.allowOrigin);
+    res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-admin-token, x-license-key, x-staff-token, x-business-id, x-api-key');
   }
   if (req.method === 'OPTIONS') {
+    if (origin && !corsCheck.allowed) {
+      return res.status(403).end();
+    }
     return res.status(200).end();
-  }
-  next();
-});
-
-
-// ─── HTTP Security Headers & Browser Caching Control ──────────────────────────
-app.use((req, res, next) => {
-  // OWASP Recommended Security Headers
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
-
-  // Disable aggressive browser caching only for API routes (static middleware handles assets)
-  if (req.path.startsWith('/api/')) {
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
   }
   next();
 });
@@ -432,6 +434,13 @@ const freeTrialLimiter = createRateLimiter({
   message: 'Daily trial license registration limit reached for this IP.'
 });
 
+const staffLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 8,
+  message: 'Too many staff login attempts. Please wait 15 minutes before trying again.'
+});
+const staffFailureTracker = new Map(); // username -> { count, lockedUntil }
+
 const datasetUploadLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000,
   maxRequests: 10,
@@ -471,7 +480,7 @@ function sanitizeNoSql(payload) {
   if (Array.isArray(payload)) return payload.map(sanitizeNoSql);
   const clean = {};
   for (const [key, value] of Object.entries(payload)) {
-    if (key.startsWith('$') || key.includes('.')) continue;
+    if (key.startsWith('$') || key.includes('.') || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
     clean[key] = sanitizeNoSql(value);
   }
   return clean;
@@ -520,9 +529,9 @@ app.use(express.static(path.join(__dirname, 'public'), {
 // ─── 📊 Production Observability & Health Probes (Modular routes/health.js) ──
 registerHealthRoutes(app, { db, sessions, waEngine });
 
-// Enterprise Audit Trail Log Endpoint
+// Enterprise Audit Trail Log Endpoint (Tenant-Isolated)
 app.get('/api/audit-logs', requireSessionAuth, (req, res) => {
-  const bizId = req.query.businessId || null;
+  const bizId = isTenantReq(req) ? resolveReqBusinessId(req) : (req.query.businessId || null);
   const limit = Math.min(100, parseInt(req.query.limit, 10) || 50);
   const logs = db.getAuditLogs(bizId, limit);
   res.json({ ok: true, logs });
@@ -611,19 +620,9 @@ app.post('/api/auth/free-trial', freeTrialLimiter, (req, res) => {
   );
 
   if (existingTrials.length > 0 || existingTrialBiz) {
-    const latestTrial = existingTrials.length > 0 ? existingTrials[existingTrials.length - 1] : null;
-    const bizIdToCheck = latestTrial ? latestTrial.businessId : existingTrialBiz.id;
-    const subStatus = db.isBusinessSubscriptionActive(bizIdToCheck);
-    if (latestTrial && subStatus && subStatus.active && !subStatus.isExpired) {
-      return res.json({
-        ok: true,
-        license: latestTrial,
-        message: 'ඔබගේ පවතින 3-Day Free Trial License Key එක සාර්ථකව ලබා ගන්නා ලදී!'
-      });
-    }
     return res.status(403).json({
       ok: false,
-      error: 'මෙම දුරකථන අංකයට දැනටමත් 3-Day Free Trial Key එකක් නිකුත් කර ඇත. එක් අංකයකට Trial Key එකක් ලබා ගත හැක්කේ එක් වරක් පමණි. කරුණාකර Paid Plan එකක් මිලදී ගන්න.'
+      error: 'මෙම දුරකථන අංකයට දැනටමත් 3-Day Free Trial Key එකක් නිකුත් කර ඇත. එක් අංකයකට Trial Key එකක් ලබා ගත හැක්කේ එක් වරක් පමණි. කරුණාකර ලියාපදිංචි Email/WhatsApp හරහා ලබාගත් Key එක භාවිතා කරන්න හෝ Paid Plan එකක් මිලදී ගන්න.'
     });
   }
 
@@ -705,7 +704,7 @@ const adminPruneTimer = setInterval(pruneAdminSessions, 30 * 60 * 1000);
 if (adminPruneTimer.unref) adminPruneTimer.unref();
 
 function requireAdminAuth(req, res, next) {
-  const token = req.headers['x-admin-token'] || (req.query && req.query.adminToken);
+  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token;
   if (!isAdminTokenValid(token)) {
     return res.status(401).json({ ok: false, error: 'Unauthorized: Master Admin Security PIN required.' });
   }
@@ -713,7 +712,7 @@ function requireAdminAuth(req, res, next) {
 }
 
 app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
-  const { password } = req.body || {};
+  const { password, totpCode } = req.body || {};
   const rawIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
   const clientIp = String(rawIp).split(',')[0].trim();
 
@@ -742,6 +741,34 @@ app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
     return res.status(401).json({ ok: false, error: 'වැරදි Master Security Password එකක්. නැවත උත්සාහ කරන්න.' });
   }
 
+  // Enforce Super Admin 2FA TOTP if enabled
+  const adminSec = typeof db.getAdminSecurityConfig === 'function' ? db.getAdminSecurityConfig() : { totpEnabled: false };
+  if (adminSec && adminSec.totpEnabled && adminSec.totpSecret) {
+    const cleanTotp = String(totpCode || '').trim();
+    if (!cleanTotp) {
+      return res.status(401).json({
+        ok: false,
+        requireTotp: true,
+        error: 'Enter your 6-digit Authenticator 2FA code to complete login.'
+      });
+    }
+    const plainTotpSecret = decryptSecret(adminSec.totpSecret);
+    if (!verifyTotpCode(plainTotpSecret, cleanTotp)) {
+      db.logAuditEvent({
+        type: 'ADMIN_2FA_FAILED',
+        actor: 'Super Admin',
+        ip: clientIp,
+        status: 'FAILED',
+        details: { reason: 'Invalid 6-digit TOTP code' }
+      });
+      return res.status(401).json({
+        ok: false,
+        requireTotp: true,
+        error: 'Invalid or expired 6-digit 2FA Authenticator code.'
+      });
+    }
+  }
+
   const token = 'adm_' + crypto.randomBytes(32).toString('hex');
   const exp = Date.now() + ADMIN_SESSION_DURATION;
   activeAdminSessions.set(token, exp);
@@ -754,7 +781,7 @@ app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
     actor: 'Super Admin',
     ip: clientIp,
     status: 'SUCCESS',
-    details: { authMethod: 'Master PIN' }
+    details: { authMethod: adminSec?.totpEnabled ? 'Master PIN + 2FA' : 'Master PIN' }
   });
 
   setAuthCookie(res, req, 'omnisix_admin_token', token, Math.floor(ADMIN_SESSION_DURATION / 1000));
@@ -762,7 +789,7 @@ app.post('/api/admin/login', adminLoginLimiter, (req, res) => {
 });
 
 app.get('/api/admin/verify', (req, res) => {
-  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token || (req.query && req.query.adminToken);
+  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token;
   if (isAdminTokenValid(token)) {
     return res.json({ ok: true, authenticated: true });
   }
@@ -770,7 +797,7 @@ app.get('/api/admin/verify', (req, res) => {
 });
 
 app.post('/api/admin/logout', (req, res) => {
-  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token || (req.query && req.query.adminToken);
+  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token;
   if (token) {
     activeAdminSessions.delete(token);
     if (db.data && db.data.adminSessions && db.data.adminSessions[token]) {
@@ -780,6 +807,84 @@ app.post('/api/admin/logout', (req, res) => {
   }
   setAuthCookie(res, req, 'omnisix_admin_token', '', 0);
   res.json({ ok: true });
+});
+
+app.post('/api/admin/logout-all', requireAdminAuth, (req, res) => {
+  activeAdminSessions.clear();
+  if (typeof db.revokeAllAdminSessions === 'function') {
+    db.revokeAllAdminSessions();
+  }
+  db.logAuditEvent({
+    type: 'ADMIN_LOGOUT_ALL_DEVICES',
+    actor: 'Super Admin',
+    ip: req.ip || '',
+    status: 'SUCCESS',
+    details: { reason: 'All active admin sessions revoked' }
+  });
+  setAuthCookie(res, req, 'omnisix_admin_token', '', 0);
+  res.json({ ok: true, message: 'All active Super Admin sessions have been revoked.' });
+});
+
+app.get('/api/admin/2fa/status', requireAdminAuth, (req, res) => {
+  const sec = typeof db.getAdminSecurityConfig === 'function' ? db.getAdminSecurityConfig() : { totpEnabled: false };
+  res.json({ ok: true, enabled: Boolean(sec && sec.totpEnabled) });
+});
+
+app.post('/api/admin/2fa/setup', requireAdminAuth, async (req, res) => {
+  try {
+    const secret = generateTotpSecret();
+    const otpauthUrl = buildTotpOtpAuthUri(secret, 'SuperAdmin', 'OmniSix AI');
+    const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
+    if (typeof db.updateAdminSecurityConfig === 'function') {
+      db.updateAdminSecurityConfig({ pendingTotpSecret: secret });
+    }
+    res.json({ ok: true, secret, otpauthUrl, qrDataUrl });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err?.message || 'Failed to generate 2FA QR' });
+  }
+});
+
+app.post('/api/admin/2fa/verify-enable', requireAdminAuth, (req, res) => {
+  const { code } = req.body || {};
+  const sec = typeof db.getAdminSecurityConfig === 'function' ? db.getAdminSecurityConfig() : null;
+  const pending = sec && sec.pendingTotpSecret ? decryptSecret(sec.pendingTotpSecret) : '';
+  if (!pending) {
+    return res.status(400).json({ ok: false, error: 'Run 2FA setup first to generate a QR secret.' });
+  }
+  if (!verifyTotpCode(pending, code)) {
+    return res.status(400).json({ ok: false, error: 'Invalid 6-digit verification code.' });
+  }
+  db.updateAdminSecurityConfig({ totpEnabled: true, totpSecret: pending, pendingTotpSecret: '' });
+  db.logAuditEvent({
+    type: 'ADMIN_2FA_ENABLED',
+    actor: 'Super Admin',
+    ip: req.ip || '',
+    status: 'SUCCESS',
+    details: { method: 'RFC6238-TOTP' }
+  });
+  res.json({ ok: true, enabled: true });
+});
+
+app.post('/api/admin/2fa/disable', requireAdminAuth, (req, res) => {
+  const { code, password } = req.body || {};
+  const sec = typeof db.getAdminSecurityConfig === 'function' ? db.getAdminSecurityConfig() : null;
+  const currentSecret = sec && sec.totpSecret ? decryptSecret(sec.totpSecret) : '';
+  const codeOk = currentSecret && code && verifyTotpCode(currentSecret, code);
+  const pwBuf = Buffer.from(String(password || '').trim());
+  const masterBuf = Buffer.from(ADMIN_MASTER_PASSWORD);
+  const pwOk = pwBuf.length === masterBuf.length && crypto.timingSafeEqual(pwBuf, masterBuf);
+  if (!codeOk && !pwOk) {
+    return res.status(401).json({ ok: false, error: 'Valid 6-digit 2FA code or Master Password required to disable 2FA.' });
+  }
+  db.updateAdminSecurityConfig({ totpEnabled: false, totpSecret: '', pendingTotpSecret: '' });
+  db.logAuditEvent({
+    type: 'ADMIN_2FA_DISABLED',
+    actor: 'Super Admin',
+    ip: req.ip || '',
+    status: 'SUCCESS',
+    details: { reason: 'Disabled by Super Admin' }
+  });
+  res.json({ ok: true, enabled: false });
 });
 
 // ─── Super Admin License Management APIs ─────────────────────────────────────
@@ -866,15 +971,13 @@ function sanitizeBusinessData(b, isAdmin = false) {
   if (!b) return null;
   const clone = JSON.parse(JSON.stringify(b));
   if (clone.settings) {
-    if (clone.settings.geminiApiKey) {
-      if (isAdmin) {
-        const k = clone.settings.geminiApiKey;
-        clone.settings.geminiApiKey = k.length > 10 ? (k.slice(0, 6) + '••••••••' + k.slice(-4)) : '••••••••';
-      } else {
-        delete clone.settings.geminiApiKey;
-        clone.settings.hasConfiguredApiKey = true;
-      }
+    const masked = maskSettingsForClient(clone.settings);
+    const hasConfiguredApiKey = Boolean(masked?._hasSecrets?.geminiApiKey);
+    if (!isAdmin) {
+      delete masked.geminiApiKey;
+      masked.hasConfiguredApiKey = hasConfiguredApiKey;
     }
+    clone.settings = masked;
   }
   return clone;
 }
@@ -964,7 +1067,7 @@ function requireSessionAuth(req, res, next) {
 }
 
 function isAdminReq(req) {
-  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token || (req.query && req.query.adminToken);
+  const token = req.headers['x-admin-token'] || parseCookies(req).omnisix_admin_token;
   return isAdminTokenValid(token);
 }
 
@@ -1202,8 +1305,30 @@ app.get('/api/media/:id', async (req, res) => {
     if (!item || !item.buffer) {
       return res.status(404).json({ ok: false, error: 'Media not found' });
     }
-    res.setHeader('Content-Type', item.mimeType || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+
+    const meta = item.meta || {};
+    const isPrivate = isPrivateMediaMeta(meta);
+    if (isPrivate) {
+      const signedOk = verifyMediaToken(req.params.id, req.query?.sig, req.query?.exp, meta.businessId || '');
+      const adminOk = isAdminReq(req);
+      const staffSess = !adminOk ? getStaffSessionFromReq(req) : null;
+      const tenantOk = !adminOk && (isTenantReq(req) || Boolean(staffSess));
+      if (!signedOk && !adminOk) {
+        if (!tenantOk) {
+          return res.status(401).json({ ok: false, error: 'Authentication required for private media' });
+        }
+        const callerBiz = resolveReqBusinessId(req);
+        if (meta.businessId && callerBiz && callerBiz !== 'all' && meta.businessId !== callerBiz) {
+          return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant private media access denied.' });
+        }
+      }
+    }
+
+    const safeHeaders = resolveSafeMediaHeaders(item.mimeType);
+    for (const [hk, hv] of Object.entries(safeHeaders.headers)) {
+      res.setHeader(hk, hv);
+    }
+    res.setHeader('Cache-Control', isPrivate ? 'private, no-store, max-age=0' : 'public, max-age=31536000, immutable');
     res.send(item.buffer);
   } catch (e) {
     res.status(500).json({ ok: false, error: e.message });
@@ -2779,42 +2904,55 @@ app.post('/api/flows/delete', requireSessionAuth, (req, res) => {
 app.get('/api/settings', requireSessionAuth, (req, res) => {
   const bId = resolveReqBusinessId(req);
   if (bId) {
-    return res.json({ ok: true, settings: db.getTenantSettings(bId) });
+    return res.json({ ok: true, settings: maskSettingsForClient(db.getTenantSettings(bId)) });
   }
-  res.json({ ok: true, settings: db.getSettings() });
+  res.json({ ok: true, settings: maskSettingsForClient(db.getSettings()) });
 });
 
 app.post('/api/settings', requireSessionAuth, (req, res) => {
+  if (req.staffUser) {
+    const role = String(req.staffUser.role || '').toLowerCase();
+    if (!['admin', 'owner', 'superadmin', 'manager'].includes(role)) {
+      return res.status(403).json({ ok: false, error: 'Forbidden: Admin/Manager role required to modify settings.' });
+    }
+  }
   const bId = resolveReqBusinessId(req);
   const activeBiz = db.getActiveBusiness();
   if (bId) {
-    const settings = db.updateTenantSettings(bId, req.body);
+    const rawExisting = db.getRawTenantSettings(bId);
+    const cleanUpdates = sanitizeSettingsUpdate(req.body, rawExisting);
+    const settings = db.updateTenantSettings(bId, cleanUpdates);
     if (activeBiz && activeBiz.id === bId) {
-      db.updateSettings(req.body);
+      db.updateSettings(cleanUpdates);
     }
-    return res.json({ ok: true, settings });
+    return res.json({ ok: true, settings: maskSettingsForClient(settings) });
   }
-  const settings = db.updateSettings(req.body);
+  const rawExisting = db.getRawSettings();
+  const cleanUpdates = sanitizeSettingsUpdate(req.body, rawExisting);
+  const settings = db.updateSettings(cleanUpdates);
   if (activeBiz && activeBiz.id) {
-    db.updateTenantSettings(activeBiz.id, req.body);
+    db.updateTenantSettings(activeBiz.id, cleanUpdates);
   }
-  res.json({ ok: true, settings });
+  res.json({ ok: true, settings: maskSettingsForClient(settings) });
 });
 
 // ─── Live AI Logcat, API Health, TTS Cache & Voice Simulator Endpoints ───────
 app.get('/api/admin/ai-logcat', requireSessionAuth, (req, res) => {
+  const adminCaller = isAdminReq(req);
   const bId = resolveReqBusinessId(req);
   const category = String(req.query.category || 'all').trim();
   const limit = Number(req.query.limit) || 80;
   res.json({
     ok: true,
-    logs: getAiLogs({ category, limit, businessId: isTenantReq(req) ? bId : 'all' }),
-    health: getApiHealthSnapshot(POOLED_GEMINI_API_KEYS, keyCooldowns, modelUnavailableUntil),
+    logs: getAiLogs({ category, limit, businessId: adminCaller ? 'all' : bId }),
+    health: adminCaller
+      ? getApiHealthSnapshot(POOLED_GEMINI_API_KEYS, keyCooldowns, modelUnavailableUntil)
+      : { totalKeys: 0, readyKeys: 0, keys: [], unavailableModels: [], ttsCache: getTtsCacheStats() },
     cacheStats: getTtsCacheStats()
   });
 });
 
-app.post('/api/admin/tts-cache/clear', requireSessionAuth, (req, res) => {
+app.post('/api/admin/tts-cache/clear', requireAdminAuth, (req, res) => {
   const cacheStats = clearTtsCache();
   recordAiLog({ category: 'tts', provider: 'cache', model: 'ogg-cache', status: 'cleared', summary: 'TTS audio cache cleared by admin' });
   res.json({ ok: true, cacheStats });
@@ -3515,6 +3653,8 @@ app.post('/api/webhook/meta', async (req, res) => {
           if (sigA.length !== sigB.length || !crypto.timingSafeEqual(sigA, sigB)) {
             return res.status(403).json({ ok: false, error: 'Invalid Meta webhook signature' });
           }
+        } else if (process.env.NODE_ENV === 'production' && !isAdminReq(req) && !isTenantReq(req)) {
+          return res.status(401).json({ ok: false, error: 'META_APP_SECRET is required in production' });
         }
 
         const accId = 'wa_' + targetBiz.id;
@@ -3659,7 +3799,7 @@ app.post('/api/webhook/meta', async (req, res) => {
           console.warn('[meta-webhook] Invalid signature on Messenger/Instagram branch');
           return res.status(403).json({ ok: false, error: 'Invalid Meta webhook signature' });
         }
-      } else if (!explicitMatchedBiz && !isAdminReq(req) && !isTenantReq(req)) {
+      } else if ((process.env.NODE_ENV === 'production' || !explicitMatchedBiz) && !isAdminReq(req) && !isTenantReq(req)) {
         return res.status(401).json({ ok: false, error: 'Configure META_APP_SECRET or bind recipient Page/IG ID in Omnichannel settings.' });
       }
 
@@ -3851,11 +3991,27 @@ app.post('/api/staff/delete', requireSessionAuth, (req, res) => {
   }
 });
 
-app.post('/api/staff/login', (req, res) => {
+app.post('/api/staff/login', staffLoginLimiter, (req, res) => {
   const { username, password } = req.body || {};
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const failInfo = cleanUser ? staffFailureTracker.get(cleanUser) : null;
+  if (failInfo && failInfo.lockedUntil > Date.now()) {
+    const mins = Math.ceil((failInfo.lockedUntil - Date.now()) / 60000);
+    return res.status(429).json({ ok: false, error: `Account temporarily locked due to failed logins. Retry in ${mins}m.` });
+  }
+
   const staff = db.authenticateStaff(username, password);
   if (staff) {
+    if (cleanUser) staffFailureTracker.delete(cleanUser);
     const token = db.createStaffSession(staff);
+    db.logAuditEvent({
+      type: 'STAFF_LOGIN_SUCCESS',
+      businessId: staff.businessId || null,
+      actor: `${staff.name} (${staff.username})`,
+      ip: req.ip || '',
+      status: 'SUCCESS',
+      details: { role: staff.role }
+    });
     setAuthCookie(res, req, 'omnisix_staff_token', token, 7 * 24 * 60 * 60);
     res.json({
       ok: true,
@@ -3869,6 +4025,19 @@ app.post('/api/staff/login', (req, res) => {
       }
     });
   } else {
+    if (cleanUser) {
+      const isExpiredLock = failInfo && failInfo.lockedUntil > 0 && failInfo.lockedUntil <= Date.now();
+      const nextCount = (isExpiredLock ? 0 : (failInfo?.count || 0)) + 1;
+      const lockedUntil = nextCount >= 5 ? Date.now() + 10 * 60 * 1000 : 0;
+      staffFailureTracker.set(cleanUser, { count: nextCount, lockedUntil });
+    }
+    db.logAuditEvent({
+      type: 'STAFF_LOGIN_FAILED',
+      actor: cleanUser || 'Unknown',
+      ip: req.ip || '',
+      status: 'FAILED',
+      details: { reason: 'Invalid staff credentials' }
+    });
     res.status(401).json({ ok: false, error: 'Invalid staff username or password' });
   }
 });

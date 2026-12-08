@@ -3176,6 +3176,11 @@ table tr:hover td {
         </button>
       </div>
 
+      <div id="admin-login-totp-wrap" style="display:none;margin-bottom:16px;">
+        <input type="text" id="admin-login-totp" inputmode="numeric" maxlength="6" placeholder="Enter 6-Digit Authenticator 2FA Code"
+          style="width:100%;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.4);border-radius:12px;padding:12px 16px;color:#34d399;font-size:1.05rem;font-family:'JetBrains Mono',monospace;letter-spacing:0.25em;text-align:center;outline:none;" />
+      </div>
+
       <div id="admin-auth-msg" style="display:none;margin-bottom:16px;padding:10px 14px;border-radius:8px;font-size:0.84rem;font-weight:600;"></div>
 
       <button type="submit" id="btn-admin-unlock" class="btn-primary" style="width:100%;padding:14px;font-size:0.98rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:12px;background:linear-gradient(135deg,#6366f1,#8b5cf6);box-shadow:0 8px 24px rgba(99,102,241,0.4);cursor:pointer;">
@@ -5618,6 +5623,36 @@ table tr:hover td {
         </div>
       </div>
 
+      <!-- Super Admin 2FA & Session Revocation Controls -->
+      <div style="background:#07080c;border:1px solid rgba(99,102,241,0.3);border-radius:14px;padding:16px;margin-bottom:20px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="font-weight:750;font-size:0.95rem;color:#f8fafc;display:flex;align-items:center;gap:8px;">
+              <span>🔐 Super Admin Authenticator 2FA &amp; Sessions</span>
+              <span id="admin-2fa-status-badge" style="font-size:0.72rem;padding:2px 9px;border-radius:12px;background:rgba(148,163,184,0.16);color:#94a3b8;font-weight:700;">Checking...</span>
+            </div>
+            <div style="font-size:0.78rem;color:#94a3b8;margin-top:3px;">
+              Google Authenticator 2FA සක්‍රිය කරන්න හෝ සියලුම devices වලින් එක්වරම Logout වන්න.
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-primary" id="btn-2fa-setup" onclick="setupAdmin2fa()" style="padding:7px 13px;font-size:0.8rem;">🔐 Setup 2FA</button>
+            <button type="button" class="btn-secondary hidden" id="btn-2fa-disable" onclick="disableAdmin2fa()" style="padding:7px 13px;font-size:0.8rem;color:#fda4af;">🚫 Disable 2FA</button>
+            <button type="button" class="btn-danger" onclick="logoutAllAdminDevices()" style="padding:7px 13px;font-size:0.8rem;">🚪 Logout All Devices</button>
+          </div>
+        </div>
+        <div id="admin-2fa-setup-box" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid rgba(255,255,255,0.08);display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
+          <img id="admin-2fa-qr" src="" alt="2FA QR Code" style="width:130px;height:130px;border-radius:10px;background:#fff;padding:6px;">
+          <div style="flex:1;min-width:220px;">
+            <div style="font-size:0.8rem;color:#cbd5e1;margin-bottom:6px;">1. Scan QR in Google Authenticator or enter Secret: <code id="admin-2fa-secret" style="color:#34d399;"></code></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="text" id="admin-2fa-verify-code" class="form-input" inputmode="numeric" maxlength="6" placeholder="6-digit code" style="width:160px;">
+              <button type="button" class="btn-primary" onclick="confirmEnableAdmin2fa()">✅ Verify &amp; Enable 2FA</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Audit Logs Table -->
       <div class="table-responsive">
         <table class="data-table">
@@ -7357,13 +7392,18 @@ async function handleAdminLogin(e) {
   btn.innerHTML = '<span>⏳</span> Verifying PIN...';
 
   try {
+    const totpEl = document.getElementById('admin-login-totp');
+    const totpCode = totpEl ? totpEl.value.trim() : '';
     const res = await _adminOriginalFetch('/api/admin/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password })
+      body: JSON.stringify({ password, ...(totpCode ? { totpCode } : {}) })
     });
     const data = await res.json();
     if (data.ok && data.token) {
+      if (totpEl) totpEl.value = '';
+      const totpWrap = document.getElementById('admin-login-totp-wrap');
+      if (totpWrap) totpWrap.style.display = 'none';
       adminToken = data.token;
       sessionStorage.setItem('omnisix_admin_token', adminToken);
       localStorage.setItem('omnisix_admin_token', adminToken);
@@ -7387,6 +7427,17 @@ async function handleAdminLogin(e) {
       initInboxWebSocket();
       fetchOverview();
       if (typeof loadLicenses === 'function') loadLicenses();
+    } else if (data.requireTotp) {
+      const totpWrap = document.getElementById('admin-login-totp-wrap');
+      if (totpWrap) totpWrap.style.display = 'block';
+      msg.style.display = 'block';
+      msg.style.background = 'rgba(56,189,248,0.15)';
+      msg.style.color = '#38bdf8';
+      msg.style.border = '1px solid rgba(56,189,248,0.3)';
+      msg.textContent = data.error || '🔐 Enter your 6-digit 2FA Authenticator code.';
+      btn.disabled = false;
+      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg> Verify 2FA &amp; Unlock';
+      if (totpEl) totpEl.focus();
     } else {
       failedAdminAttempts++;
       msg.style.display = 'block';
@@ -8398,6 +8449,7 @@ async function loadAuditLogs() {
   if (!tbody) return;
   tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--text-muted);">Fetching audit records...</td></tr>';
   loadSystemMetrics();
+  if (typeof loadAdmin2faStatus === 'function') loadAdmin2faStatus();
 
   try {
     const adminToken = localStorage.getItem('omnisix_admin_token') || '';
@@ -14619,6 +14671,104 @@ if (typeof Notification !== 'undefined' && Notification.permission === 'default'
   document.addEventListener('click', () => {
     try { Notification.requestPermission().catch(() => {}); } catch (_) {}
   }, { once: true });
+}
+
+// ─── Super Admin 2FA & Session Revocation Controls ────────────────────────────
+async function loadAdmin2faStatus() {
+  try {
+    const res = await fetch('/api/admin/2fa/status');
+    const data = await res.json();
+    const badge = document.getElementById('admin-2fa-status-badge');
+    const setupBtn = document.getElementById('btn-2fa-setup');
+    const disBtn = document.getElementById('btn-2fa-disable');
+    if (data.ok && badge) {
+      if (data.enabled) {
+        badge.textContent = '● 2FA Active';
+        badge.style.background = 'rgba(16,185,129,0.18)';
+        badge.style.color = '#34d399';
+        if (setupBtn) setupBtn.classList.add('hidden');
+        if (disBtn) disBtn.classList.remove('hidden');
+      } else {
+        badge.textContent = 'Not Enabled';
+        badge.style.background = 'rgba(245,158,11,0.18)';
+        badge.style.color = '#fbbf24';
+        if (setupBtn) setupBtn.classList.remove('hidden');
+        if (disBtn) disBtn.classList.add('hidden');
+      }
+    }
+  } catch (_) {}
+}
+
+async function setupAdmin2fa() {
+  try {
+    const res = await fetch('/api/admin/2fa/setup', { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      const box = document.getElementById('admin-2fa-setup-box');
+      const qr = document.getElementById('admin-2fa-qr');
+      const sec = document.getElementById('admin-2fa-secret');
+      if (qr) qr.src = data.qrDataUrl;
+      if (sec) sec.textContent = data.secret;
+      if (box) box.classList.remove('hidden');
+    } else {
+      alert('2FA Setup Error: ' + (data.error || 'Failed'));
+    }
+  } catch (e) { alert('2FA Setup Error: ' + e.message); }
+}
+
+async function confirmEnableAdmin2fa() {
+  const code = document.getElementById('admin-2fa-verify-code')?.value?.trim();
+  if (!code) return alert('Enter the 6-digit code from Google Authenticator.');
+  try {
+    const res = await fetch('/api/admin/2fa/verify-enable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      document.getElementById('admin-2fa-setup-box')?.classList.add('hidden');
+      loadAdmin2faStatus();
+      alert('✅ Super Admin 2FA Authenticator enabled!');
+    } else {
+      alert('Verification failed: ' + (data.error || 'Invalid code'));
+    }
+  } catch (e) { alert('2FA Enable Error: ' + e.message); }
+}
+
+async function disableAdmin2fa() {
+  const code = prompt('Enter current 6-digit Authenticator 2FA code (or leave empty to verify with Master PIN):');
+  const password = code ? '' : prompt('Enter Master Security Password (PIN) to disable 2FA:');
+  if (!code && !password) return;
+  try {
+    const res = await fetch('/api/admin/2fa/disable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: code || '', password: password || '' })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      loadAdmin2faStatus();
+      alert('2FA disabled.');
+    } else {
+      alert('Disable 2FA failed: ' + (data.error || 'Unauthorized'));
+    }
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+async function logoutAllAdminDevices() {
+  if (!confirm('Revoke ALL active Super Admin sessions on all devices?')) return;
+  try {
+    const res = await fetch('/api/admin/logout-all', { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      adminToken = '';
+      sessionStorage.removeItem('omnisix_admin_token');
+      localStorage.removeItem('omnisix_admin_token');
+      alert('All Super Admin sessions revoked!');
+      showLockScreen();
+    }
+  } catch (e) { alert('Logout all error: ' + e.message); }
 }
 </script>
 <script src="/pro-ui.js?v=2"></script>

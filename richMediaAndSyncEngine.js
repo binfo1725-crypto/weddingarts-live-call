@@ -576,15 +576,12 @@ function mergeSyncedCatalogIntoDataset(existingDataset = '', syncedBlock = '') {
   return base.trim() ? `${base.trim()}\n\n${cleanSynced}` : cleanSynced;
 }
 
-async function fetchAndSyncDatasetFromUrl(rawUrl, existingDataset = '', fetchFn = fetch) {
-  const normalizedUrl = normalizeGoogleSheetCsvUrl(rawUrl);
-  if (!isSafePublicHttpsUrl(normalizedUrl)) {
+async function validateUrlNotPrivate(urlStr) {
+  if (!isSafePublicHttpsUrl(urlStr)) {
     throw new Error('Only public HTTPS URLs (e.g. Google Sheets or HTTPS CSV) are allowed');
   }
-
-  // DNS check when online to block DNS rebinding onto internal IPs
   try {
-    const host = new URL(normalizedUrl).hostname;
+    const host = new URL(urlStr).hostname;
     if (!net.isIP(host)) {
       const resolved = await dns.lookup(host).catch(() => null);
       if (resolved && resolved.address && isPrivateOrBlockedIp(resolved.address)) {
@@ -594,16 +591,46 @@ async function fetchAndSyncDatasetFromUrl(rawUrl, existingDataset = '', fetchFn 
   } catch (err) {
     if (err && /Blocked private/.test(err.message)) throw err;
   }
+}
 
-  const res = await fetchFn(normalizedUrl, {
-    method: 'GET',
-    headers: { 'User-Agent': 'OmniSixAI-SheetSync/2.0' },
-    signal: AbortSignal.timeout(15000)
-  });
+async function fetchAndSyncDatasetFromUrl(rawUrl, existingDataset = '', fetchFn = fetch) {
+  let currentUrl = normalizeGoogleSheetCsvUrl(rawUrl);
+  const maxBytes = 2 * 1024 * 1024; // 2MB remote sheet cap
+  const maxRedirects = 3;
+  let res = null;
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    await validateUrlNotPrivate(currentUrl);
+    res = await fetchFn(currentUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { 'User-Agent': 'OmniSixAI-SheetSync/2.0' },
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!res) {
+      throw new Error('Sheet sync HTTP ERROR');
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers && (typeof res.headers.get === 'function' ? res.headers.get('location') : res.headers.location);
+      if (!loc) throw new Error(`Redirect HTTP ${res.status} missing Location header`);
+      if (hop >= maxRedirects) throw new Error('Too many redirects while syncing sheet');
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+    break;
+  }
+
   if (!res || !res.ok) {
     throw new Error(`Sheet sync HTTP ${res ? res.status : 'ERROR'}`);
   }
+  const declaredLen = res.headers && (typeof res.headers.get === 'function' ? Number(res.headers.get('content-length') || 0) : 0);
+  if (declaredLen > maxBytes) {
+    throw new Error('Synced sheet exceeds 2MB size limit');
+  }
   const bodyText = await res.text();
+  if (Buffer.byteLength(bodyText || '', 'utf8') > maxBytes) {
+    throw new Error('Synced sheet exceeds 2MB size limit');
+  }
   if (!bodyText || !bodyText.trim()) {
     throw new Error('Synced sheet/file is empty');
   }
@@ -611,6 +638,7 @@ async function fetchAndSyncDatasetFromUrl(rawUrl, existingDataset = '', fetchFn 
     throw new Error('Google Sheet must be shared as "Anyone with link can view" or published to CSV');
   }
 
+  const normalizedUrl = currentUrl;
   const isCsv = /format=csv|\.csv(\?|$)/i.test(normalizedUrl) || bodyText.includes(',');
   const { markdown, rowCount } = isCsv
     ? parseCsvToDatasetMarkdown(bodyText, 'Google Sheet / CSV')

@@ -1,0 +1,337 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const SERVER_DIR = path.resolve(__dirname, '..');
+const origEnvAdmin = process.env.ADMIN_PASSWORD;
+if (!process.env.ADMIN_PASSWORD) {
+  process.env.ADMIN_PASSWORD = 'TestSecurityPin99!';
+}
+
+function extractHtmlInlineScripts(html) {
+  const scripts = [];
+  const regex = /<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = regex.exec(html)) !== null) {
+    scripts.push(match[1]);
+  }
+  return scripts.join('\n;\n');
+}
+
+function cleanupMedia(id) {
+  const dirs = [
+    path.join(SERVER_DIR, 'data', 'media'),
+    process.env.DATA_DIR ? path.join(process.env.DATA_DIR, 'media') : null
+  ].filter(Boolean);
+  for (const dir of dirs) {
+    for (const ext of ['.bin', '.json']) {
+      const p = path.join(dir, `${id}${ext}`);
+      try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch (_) {}
+    }
+  }
+}
+
+test('Security #2 & #7: Exact-origin CORS validation and SSRF redirect-hop / 2MB cap guard', async () => {
+  const sec = require(path.join(SERVER_DIR, 'securityHardening.js'));
+  const richMedia = require(path.join(SERVER_DIR, 'richMediaAndSyncEngine.js'));
+
+  assert.equal(sec.isAllowedCorsOrigin('https://omnisixai.onrender.com', 'localhost:3000').allowed, true);
+  assert.equal(sec.isAllowedCorsOrigin('http://localhost:5173', 'example.com').allowed, true);
+  assert.equal(sec.isAllowedCorsOrigin('https://evil.onrender.com', 'omnisixai.onrender.com').allowed, false);
+  assert.equal(sec.isAllowedCorsOrigin('https://attacker.github.io', 'omnisixai.onrender.com').allowed, false);
+  assert.equal(sec.isAllowedCorsOrigin('https://omnisixai.onrender.com.evil.com', 'omnisixai.onrender.com').allowed, false);
+
+  await assert.rejects(
+    richMedia.fetchAndSyncDatasetFromUrl('https://docs.google.com/spreadsheets/d/1TestId/export?format=csv', '', async () => ({
+      status: 302,
+      ok: false,
+      headers: { get: (k) => (k.toLowerCase() === 'location' ? 'http://169.254.169.254/latest/meta-data/' : null) }
+    })),
+    /Only public HTTPS URLs/i
+  );
+
+  await assert.rejects(
+    richMedia.fetchAndSyncDatasetFromUrl('https://example.com/huge.csv', '', async () => ({
+      status: 200,
+      ok: true,
+      headers: { get: (k) => (k.toLowerCase() === 'content-length' ? String(3 * 1024 * 1024) : null) },
+      text: async () => ''
+    })),
+    /exceeds 2MB/i
+  );
+});
+
+test('Security #1–#8 Full HTTP & Auth Hardening Regression Suite', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const mediaStore = require(path.join(SERVER_DIR, 'mediaStore.js'));
+  const sec = require(path.join(SERVER_DIR, 'securityHardening.js'));
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const createdMediaIds = [];
+  const prevNodeEnv = process.env.NODE_ENV;
+
+  const prevState = {
+    businesses: JSON.parse(JSON.stringify(db.data.businesses || [])),
+    licenses: JSON.parse(JSON.stringify(db.data.licenses || [])),
+    staff: JSON.parse(JSON.stringify(db.data.staff || [])),
+    staffSessions: JSON.parse(JSON.stringify(db.data.staffSessions || {})),
+    tenantSettings: JSON.parse(JSON.stringify(db.data.tenantSettings || {})),
+    auditLogs: JSON.parse(JSON.stringify(db.data.auditLogs || [])),
+    adminSessions: JSON.parse(JSON.stringify(db.data.adminSessions || {})),
+    adminSecurity: JSON.parse(JSON.stringify(db.data.adminSecurity || { totpEnabled: false, totpSecret: '', pendingTotpSecret: '' }))
+  };
+
+  let srv;
+  try {
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // Security #8 (CSP without unsafe-eval & Strict CORS rejection on HTTP)
+    const corsPre = await fetch(`${base}/health`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.onrender.com' }
+    });
+    assert.equal(corsPre.status, 403);
+    assert.equal(corsPre.headers.get('access-control-allow-origin'), null);
+    const csp = corsPre.headers.get('content-security-policy') || '';
+    assert.ok(csp.length > 0 && !csp.includes("'unsafe-eval'"), 'CSP must disallow unsafe-eval: ' + csp);
+
+    // Setup two businesses & two staff roles for tenant/RBAC tests
+    db.saveBusiness({ id: 'sec_biz_a', name: 'Security Shop A' });
+    db.saveBusiness({ id: 'sec_biz_b', name: 'Security Shop B' });
+    db.addStaff({ id: 'stf_sec_adm', name: 'Sec Admin', username: 'sec_admin_user', password: 'StrongPw!1', role: 'admin', businessId: 'sec_biz_a' });
+    db.addStaff({ id: 'stf_sec_sup', name: 'Sec Support', username: 'sec_support_user', password: 'StrongPw!1', role: 'support', businessId: 'sec_biz_a' });
+
+    const admLoginRes = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: process.env.ADMIN_PASSWORD })
+    });
+    const admLogin = await admLoginRes.json();
+    assert.equal(admLogin.ok, true);
+    const adminToken = admLogin.token;
+
+    // Query-string adminToken must NOT authenticate protected routes
+    const qVerify = await fetch(`${base}/api/admin/verify?adminToken=${encodeURIComponent(adminToken)}`);
+    assert.equal(qVerify.status, 401);
+
+    // Security #1: Free Trial key takeover prevention
+    const uniqPhone = '077' + String(Date.now()).slice(-7);
+    const ft1 = await fetch(`${base}/api/auth/free-trial`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientName: 'Trial Victim Store', clientPhone: uniqPhone })
+    });
+    const ft1Data = await ft1.json();
+    assert.equal(ft1.status, 200);
+    assert.ok(ft1Data.license && ft1Data.license.key);
+
+    const ft2 = await fetch(`${base}/api/auth/free-trial`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientName: 'Attacker Clone', clientPhone: uniqPhone })
+    });
+    const ft2Data = await ft2.json();
+    assert.equal(ft2.status, 403);
+    assert.equal(ft2Data.license, undefined, 'Must NEVER return active trial license key on duplicate phone');
+
+    // Security #3: Private Media Protection & Stored-XSS SVG Guard
+    const privSlip = await mediaStore.saveMedia(Buffer.from('fake-png-slip'), 'image/png', {
+      source: 'wa_slip',
+      businessId: 'sec_biz_a'
+    });
+    createdMediaIds.push(privSlip.id);
+
+    const svgPayload = await mediaStore.saveMedia(Buffer.from('<svg onload="alert(1)"></svg>'), 'image/svg+xml', {
+      purpose: 'test_svg'
+    });
+    createdMediaIds.push(svgPayload.id);
+
+    const unauthSlipRes = await fetch(`${base}${privSlip.url}`);
+    assert.equal(unauthSlipRes.status, 401);
+
+    const staffLoginA = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'sec_admin_user', password: 'StrongPw!1' })
+    });
+    const { token: staffTokA } = await staffLoginA.json();
+    assert.ok(staffTokA);
+
+    const authSlipRes = await fetch(`${base}${privSlip.url}`, {
+      headers: { 'x-staff-token': staffTokA }
+    });
+    assert.equal(authSlipRes.status, 200);
+
+    const signed = sec.signMediaToken(privSlip.id, 'sec_biz_a', 60);
+    const signedSlipRes = await fetch(`${base}${privSlip.url}?sig=${signed.sig}&exp=${signed.exp}`);
+    assert.equal(signedSlipRes.status, 200);
+
+    const svgRes = await fetch(`${base}${svgPayload.url}`);
+    assert.equal(svgRes.status, 200);
+    assert.equal(svgRes.headers.get('content-type'), 'application/octet-stream');
+    assert.ok((svgRes.headers.get('content-disposition') || '').includes('attachment'));
+
+    // Security #4: Encrypted Settings at Rest, Masking on GET, Allowlist & RBAC on POST
+    const staffSupLogin = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'sec_support_user', password: 'StrongPw!1' })
+    });
+    const { token: staffSupTok } = await staffSupLogin.json();
+
+    const supWrite = await fetch(`${base}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': staffSupTok },
+      body: JSON.stringify({ aiName: 'Hacked By Support' })
+    });
+    assert.equal(supWrite.status, 403);
+
+    const admWrite = await fetch(`${base}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': staffTokA },
+      body: JSON.stringify({
+        geminiApiKey: 'AIzaSySecretKeyForTesting9876',
+        elevenlabsApiKey: 'sk_live_clone_secret_4321',
+        evilExtraAdminFlag: true
+      })
+    });
+    assert.equal(admWrite.status, 200);
+    const admWriteJson = await admWrite.json();
+    assert.equal(admWriteJson.settings.evilExtraAdminFlag, undefined, 'Unknown settings key must be stripped');
+    assert.ok(admWriteJson.settings.geminiApiKey.startsWith('••••'), 'API response must mask secret');
+
+    const rawStored = db.getRawTenantSettings('sec_biz_a');
+    assert.ok(String(rawStored.geminiApiKey).startsWith('enc:v1:'), 'Secret at rest must be AES-256-GCM encrypted');
+    assert.equal(db.getTenantSettings('sec_biz_a').geminiApiKey, 'AIzaSySecretKeyForTesting9876');
+
+    // Re-POST masked placeholder should preserve real secret
+    await fetch(`${base}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': staffTokA },
+      body: JSON.stringify({ geminiApiKey: admWriteJson.settings.geminiApiKey })
+    });
+    assert.equal(db.getTenantSettings('sec_biz_a').geminiApiKey, 'AIzaSySecretKeyForTesting9876');
+
+    // Security #5 & Audit IDOR: Tenant/Staff cannot clear global TTS cache or read global keys or foreign audit logs
+    const tenantCacheClear = await fetch(`${base}/api/admin/tts-cache/clear`, {
+      method: 'POST',
+      headers: { 'x-staff-token': staffTokA }
+    });
+    assert.equal(tenantCacheClear.status, 401);
+
+    const tenantLogcatRes = await fetch(`${base}/api/admin/ai-logcat`, {
+      headers: { 'x-staff-token': staffTokA }
+    });
+    const tenantLogcat = await tenantLogcatRes.json();
+    assert.equal(tenantLogcat.health.totalKeys, 0);
+
+    db.logAuditEvent({ type: 'FOREIGN_BIZ_SECRET_EVENT', businessId: 'sec_biz_b', actor: 'Owner B', status: 'OK' });
+    const auditTenantRes = await fetch(`${base}/api/audit-logs?businessId=sec_biz_b`, {
+      headers: { 'x-staff-token': staffTokA }
+    });
+    const auditTenantData = await auditTenantRes.json();
+    assert.equal(auditTenantData.logs.some(l => l.type === 'FOREIGN_BIZ_SECRET_EVENT'), false);
+
+    // Security #6: Meta webhook fail-closed in production + Staff brute-force lockout
+    process.env.NODE_ENV = 'production';
+    const metaNoSecret = await fetch(`${base}/api/webhook/meta`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [{ changes: [{ value: { messages: [{ from: '94771112223', text: { body: 'hi' } }] } }] }]
+      })
+    });
+    assert.equal(metaNoSecret.status, 401);
+    process.env.NODE_ENV = prevNodeEnv;
+
+    for (let i = 0; i < 5; i += 1) {
+      const badStf = await fetch(`${base}/api/staff/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'sec_support_user', password: 'WrongPassword!' })
+      });
+      assert.equal(badStf.status, 401);
+    }
+    const lockedStf = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'sec_support_user', password: 'StrongPw!1' })
+    });
+    assert.equal(lockedStf.status, 429);
+
+    // Security #8: Super Admin 2FA TOTP flow & Logout All Devices
+    const setup2faRes = await fetch(`${base}/api/admin/2fa/setup`, {
+      method: 'POST',
+      headers: { 'x-admin-token': adminToken }
+    });
+    const setup2fa = await setup2faRes.json();
+    assert.equal(setup2fa.ok, true);
+    assert.ok(setup2fa.secret && setup2fa.qrDataUrl.startsWith('data:image/png;base64,'));
+
+    const validCode = sec.computeTotpAtTime(setup2fa.secret);
+    const enable2faRes = await fetch(`${base}/api/admin/2fa/verify-enable`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+      body: JSON.stringify({ code: validCode })
+    });
+    assert.equal((await enable2faRes.json()).enabled, true);
+
+    const loginNoTotp = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: process.env.ADMIN_PASSWORD })
+    });
+    const loginNoTotpJson = await loginNoTotp.json();
+    assert.equal(loginNoTotp.status, 401);
+    assert.equal(loginNoTotpJson.requireTotp, true);
+
+    const loginWithTotp = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: process.env.ADMIN_PASSWORD, totpCode: sec.computeTotpAtTime(setup2fa.secret) })
+    });
+    const loginWithTotpJson = await loginWithTotp.json();
+    assert.equal(loginWithTotp.status, 200);
+    assert.ok(loginWithTotpJson.token);
+
+    const logoutAllRes = await fetch(`${base}/api/admin/logout-all`, {
+      method: 'POST',
+      headers: { 'x-admin-token': loginWithTotpJson.token }
+    });
+    assert.equal(logoutAllRes.status, 200);
+
+    const oldTokAfterRevoke = await fetch(`${base}/api/admin/verify`, {
+      headers: { 'x-admin-token': adminToken }
+    });
+    assert.equal(oldTokAfterRevoke.status, 401);
+
+    // Confirm admin.html UI scripts compile with new 2FA/Logout controls
+    const adminHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'admin.html'), 'utf8');
+    assert.ok(adminHtml.includes('id="admin-login-totp"'));
+    assert.ok(adminHtml.includes('id="admin-2fa-setup-box"'));
+    assert.ok(adminHtml.includes('logoutAllAdminDevices'));
+    new vm.Script(extractHtmlInlineScripts(adminHtml), { filename: 'admin.html' });
+  } finally {
+    process.env.NODE_ENV = prevNodeEnv;
+    if (origEnvAdmin === undefined) delete process.env.ADMIN_PASSWORD;
+    else process.env.ADMIN_PASSWORD = origEnvAdmin;
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    createdMediaIds.forEach(cleanupMedia);
+    db.data.businesses = prevState.businesses;
+    db.data.licenses = prevState.licenses;
+    db.data.staff = prevState.staff;
+    db.data.staffSessions = prevState.staffSessions;
+    db.data.tenantSettings = prevState.tenantSettings;
+    db.data.auditLogs = prevState.auditLogs;
+    db.data.adminSessions = prevState.adminSessions;
+    db.data.adminSecurity = prevState.adminSecurity;
+    db.save = origSave;
+  }
+});
