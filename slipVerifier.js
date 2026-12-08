@@ -90,7 +90,7 @@ Return strict JSON matching these keys:
         const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
         const buildBody = (useThinkingCfg) => {
           const genCfg = { ...payload.generationConfig };
-          if (useThinkingCfg && /-flash/i.test(model)) {
+          if (useThinkingCfg && /-flash/i.test(model) && !/-lite/i.test(model)) {
             genCfg.thinkingConfig = { thinkingBudget: 0 };
           }
           return JSON.stringify({ contents: payload.contents, generationConfig: genCfg });
@@ -107,7 +107,7 @@ Return strict JSON matching these keys:
         });
 
         let data = await res.json();
-        if (data?.error?.code === 400 && /-flash/i.test(model)) {
+        if (data?.error?.code === 400 && /-flash/i.test(model) && !/-lite/i.test(model)) {
           res = await fetchFn(url, {
             method: 'POST',
             headers: {
@@ -122,7 +122,7 @@ Return strict JSON matching these keys:
 
         if (!res.ok || data.error) {
           console.warn(`[vision] ${model} failed (${res.status}):`, data?.error?.message || 'HTTP error');
-          if (res.status === 404 || data?.error?.code === 404 || data?.error?.status === 'NOT_FOUND') {
+          if (res.status === 404 || res.status === 503 || res.status === 500 || data?.error?.code === 404 || data?.error?.code === 503 || data?.error?.status === 'NOT_FOUND' || data?.error?.status === 'UNAVAILABLE') {
             break;
           }
           continue;

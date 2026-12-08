@@ -658,6 +658,15 @@ class WhatsAppAccountSession {
             if (!isQuickActionHandled) {
               if (this.manager.aiReplyHandler) {
                 const freshChat = db.getChat(senderPhone) || chat;
+                const planIdPre = (activeBiz && activeBiz.subscriptionPlan) || 'enterprise';
+                const activePlanPre = (db.SUBSCRIPTION_PLANS && db.SUBSCRIPTION_PLANS[planIdPre]) || db.SUBSCRIPTION_PLANS?.enterprise;
+                const isVoiceAllowedPre = !activePlanPre || (activePlanPre.limits && activePlanPre.limits.voiceNotes !== false);
+                const voiceModePre = settings.voiceReplyMode || 'auto';
+                const willReplyWithVoice = isVoiceAllowedPre && (
+                  voiceModePre === 'always' ||
+                  voiceModePre === 'both' ||
+                  (voiceModePre === 'auto' && isVoiceNote)
+                );
                 const tempSess = {
                   storeName: activeBiz.name,
                   businessId: activeBiz.id,
@@ -670,6 +679,7 @@ class WhatsAppAccountSession {
                   isVoiceCall: false,
                   isCustomerImage: isImage,
                   isCustomerVoiceNote: isVoiceNote,
+                  willReplyWithVoice,
                   customerAudioBase64: voiceWavBase64 || null,
                   customerAudioMime: voiceWavBase64 ? 'audio/wav' : null,
                   rawCaption: customerOriginalCaption,
