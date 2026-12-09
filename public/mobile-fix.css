@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   OmniSix AI — Mobile View UI & PWA Layout Fix (v2.0)
-   Eliminates horizontal overflow, fixes cramped navbar, stacks grids cleanly,
-   and polishes mobile chat inbox, tables, and modals.
+   OmniSix AI — Mobile View UI & PWA Layout Fix (v3.0)
+   Eliminates horizontal overflow, locks single-row top navbar across Portal & Admin,
+   fixes Overview alignment, and polishes 2x2 KPI cards, chat inbox, tables & modals.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /* 1. Strict viewport containment (never let tables/grids push page horizontally) */
@@ -13,6 +13,7 @@ html, body {
 
 .dashboard-container,
 .main-content,
+.main-stage,
 .tab-content,
 .tab-panel,
 .glass-card {
@@ -55,8 +56,10 @@ html, body {
     margin: 0 !important;
   }
 
-  .main-content {
+  .main-content,
+  .main-stage {
     width: 100% !important;
+    max-width: 100% !important;
     padding: 0 !important;
     margin: 0 !important;
   }
@@ -65,35 +68,65 @@ html, body {
 /* ── Smartphones (< 768px) ─────────────────────────────────────────────── */
 @media (max-width: 768px) {
   /* Clean single-row compact top navbar */
-  .navbar {
+  .navbar,
+  #admin-header {
     padding: 0 10px !important;
     height: 56px !important;
     min-height: 56px !important;
+    max-height: 56px !important;
     gap: 6px !important;
+    display: flex !important;
+    flex-direction: row !important;
     flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
     overflow: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Keep Admin lock-screen hidden state intact until PIN unlock */
+  #admin-header[style*="display:none"],
+  #admin-header[style*="display: none"] {
+    display: none !important;
   }
 
   .nav-left {
     display: flex !important;
+    flex-direction: row !important;
     align-items: center !important;
     gap: 8px !important;
     min-width: 0 !important;
+    width: auto !important;
     flex: 1 1 auto !important;
     flex-wrap: nowrap !important;
     overflow: hidden !important;
   }
 
-  /* Compact brand logo text */
+  .mobile-menu-toggle-btn {
+    width: 36px !important;
+    height: 36px !important;
+    flex-shrink: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  /* Compact brand logo */
   .nav-left a[onclick*="overview"] {
-    margin-right: 4px !important;
+    margin-right: 2px !important;
     gap: 7px !important;
     flex-shrink: 0 !important;
     display: inline-flex !important;
     align-items: center !important;
   }
+  .nav-left a[onclick*="overview"] > div {
+    width: 30px !important;
+    height: 30px !important;
+    flex-shrink: 0 !important;
+    font-size: 1rem !important;
+  }
   .nav-left a[onclick*="overview"] span {
-    font-size: 0.95rem !important;
+    font-size: 0.92rem !important;
     white-space: nowrap !important;
   }
 
@@ -101,19 +134,50 @@ html, body {
   .biz-switcher-wrap,
   .whatzi-breadcrumb,
   .status-pill,
+  #nav-cloud-status,
+  #nav-cloud-live-pill,
+  #nav-master-pin-pill,
   #nav-store-avatar,
+  #btn-audio-toggle,
+  #btn-pwa-install,
+  #omnisix-theme-toggle-btn,
   #theme-toggle-btn,
   #rtl-toggle-btn,
   .whatzi-nav-icon-btn[onclick*="toggleRTLMode"],
-  .nav-right > .whatzi-nav-btn:first-child {
+  .whatzi-nav-icon-btn[onclick*="showTab('settings')"],
+  button[onclick*="openEODReportModal"],
+  div[title="Switch Color Theme"],
+  div[title="Live MongoDB"] {
     display: none !important;
   }
 
   .nav-right {
     display: flex !important;
+    flex-direction: row !important;
     align-items: center !important;
-    gap: 5px !important;
+    gap: 6px !important;
+    flex: 0 0 auto !important;
+    width: auto !important;
+    margin-left: auto !important;
+    flex-wrap: nowrap !important;
+  }
+
+  .nav-right .whatzi-nav-btn {
+    height: 34px !important;
+    padding: 0 8px !important;
+    font-size: 0.74rem !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    white-space: nowrap !important;
     flex-shrink: 0 !important;
+  }
+
+  #ui-lang-switcher {
+    font-size: 12px !important;
+    max-width: 68px !important;
+    padding: 0 2px !important;
+    height: 30px !important;
   }
 
   .nav-right .whatzi-nav-icon-btn {
@@ -123,21 +187,36 @@ html, body {
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
+    flex-shrink: 0 !important;
   }
 
   .nav-right a[href="/call"] {
-    padding: 0 9px !important;
+    padding: 0 10px !important;
     height: 34px !important;
-    font-size: 0.72rem !important;
+    font-size: 0.74rem !important;
     display: inline-flex !important;
     align-items: center !important;
     white-space: nowrap !important;
+    flex-shrink: 0 !important;
   }
 
   .pwa-install-trigger {
     padding: 0 8px !important;
     height: 34px !important;
     font-size: 0.72rem !important;
+    flex-shrink: 0 !important;
+  }
+
+  /* Fix Overview header & ACTIVE STORE alignment on phones */
+  #tab-overview > div:first-child > div[style*="text-align:right"],
+  #tab-overview > div:first-child > div[style*="text-align: right"] {
+    text-align: left !important;
+    width: 100% !important;
+  }
+
+  #tab-overview h2 {
+    font-size: 1.25rem !important;
+    line-height: 1.25 !important;
   }
 
   /* Collapse ALL multi-column inline grids cleanly */
@@ -156,6 +235,40 @@ html, body {
   div[style*="grid-template-columns:repeat(auto-fit, minmax(210px"] {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 10px !important;
+  }
+
+  /* Spacious, non-cramped KPI cards on smartphones */
+  .metric-card {
+    padding: 12px 11px !important;
+    border-radius: 14px !important;
+  }
+  .metric-card > div[style*="display:flex"],
+  .metric-card > div[style*="display: flex"] {
+    gap: 6px !important;
+    align-items: flex-start !important;
+  }
+  .metric-card .nav-pro-icon {
+    width: 32px !important;
+    height: 32px !important;
+    border-radius: 9px !important;
+    flex-shrink: 0 !important;
+  }
+  .metric-card .nav-pro-icon svg {
+    width: 16px !important;
+    height: 16px !important;
+  }
+  .metric-card .metric-title {
+    font-size: 0.76rem !important;
+    line-height: 1.25 !important;
+  }
+  .metric-card .metric-value {
+    font-size: 1.22rem !important;
+    margin: 4px 0 !important;
+    word-break: break-word !important;
+  }
+  .metric-card .metric-subtitle {
+    font-size: 0.68rem !important;
+    line-height: 1.3 !important;
   }
 
   /* Wrap flex headers/toolbars inside cards so nothing overflows */
@@ -231,8 +344,15 @@ html, body {
   }
 }
 
-/* ── Extra Small Phones (< 380px) ──────────────────────────────────────── */
-@media (max-width: 380px) {
+/* Narrow phones (< 420px): keep only the crisp '6' icon in header so nav-right fits comfortably */
+@media (max-width: 420px) {
+  .nav-left a[onclick*="overview"] span {
+    display: none !important;
+  }
+}
+
+/* ── Ultra Narrow Phones (< 340px) ──────────────────────────────────────── */
+@media (max-width: 340px) {
   .metrics-grid,
   .overview-stats-grid,
   .stats-grid,
@@ -241,8 +361,5 @@ html, body {
   div[style*="grid-template-columns: repeat(auto-fit, minmax(210px"],
   div[style*="grid-template-columns:repeat(auto-fit, minmax(210px"] {
     grid-template-columns: 1fr !important;
-  }
-  .biz-switcher-wrap {
-    display: none !important;
   }
 }
