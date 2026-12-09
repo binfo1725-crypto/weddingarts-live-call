@@ -7,6 +7,23 @@
   if (window.__omniSixMobileUiLoaded) return;
   window.__omniSixMobileUiLoaded = true;
 
+  function enforceLtr() {
+    if (document.documentElement.getAttribute('dir') === 'rtl') {
+      document.documentElement.setAttribute('dir', 'ltr');
+    }
+    document.documentElement.dir = 'ltr';
+    if (document.body && document.body.getAttribute('dir') === 'rtl') {
+      document.body.setAttribute('dir', 'ltr');
+    }
+    try {
+      if (localStorage.getItem('omnisix_dir') === 'rtl') {
+        localStorage.setItem('omnisix_dir', 'ltr');
+      }
+    } catch (_) {}
+  }
+
+  enforceLtr();
+
   const QUICK_TAB_CATALOG = [
     { tab: 'overview', label: 'Overview', icon: '📊' },
     { tab: 'inbox', label: 'Inbox', icon: '💬' },
@@ -188,14 +205,16 @@
       btn.classList.toggle('active', btn.getAttribute('data-tab') === current);
     });
 
-    // Horizontal quick-nav pill highlight + gentle scroll into view
+    // Horizontal quick-nav pill highlight + lightweight centered rAF scroll
+    const pillbar = document.getElementById('omnisix-mob-pillbar');
     document.querySelectorAll('#omnisix-mob-pillbar .mob-quick-pill').forEach((pill) => {
       const isMatch = pill.getAttribute('data-tab') === current;
       pill.classList.toggle('active', isMatch);
-      if (isMatch && pill.scrollIntoView) {
-        try {
-          pill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-        } catch (_) {}
+      if (isMatch && pillbar) {
+        requestAnimationFrame(() => {
+          const targetLeft = pill.offsetLeft - (pillbar.clientWidth / 2) + (pill.offsetWidth / 2);
+          pillbar.scrollLeft = Math.max(0, targetLeft);
+        });
       }
     });
 
@@ -300,6 +319,7 @@
   }
 
   function buildMobileShell() {
+    enforceLtr();
     if (document.getElementById('omnisix-mob-topbar')) return;
 
     const { sections, availableTabs } = collectSidebarData();
@@ -481,10 +501,11 @@
 
     renderSheetItems(sections, '');
 
-    // Wrap showTab to keep Top Bar, Pills, Bottom Nav & Sheet in sync
+    // Wrap showTab to apply instant UI highlight before tab DOM switches
     if (typeof window.showTab === 'function' && !window.__omniSixMobWrappedShowTab) {
       const origShowTab = window.showTab;
       window.showTab = function (tabName) {
+        syncActiveTabUI(tabName);
         const res = origShowTab.apply(this, arguments);
         syncActiveTabUI(tabName);
         return res;
@@ -522,25 +543,33 @@
       }
     };
 
-    // Observe lock overlays & store badge updates cleanly
-    const obs = new MutationObserver(() => {
-      syncLockState();
-      syncStoreMetadata();
+    // Observe lock overlays & store badges cleanly (no heavy subtree:true, debounced via rAF)
+    let syncQueued = false;
+    function scheduleSync() {
+      if (syncQueued) return;
+      syncQueued = true;
+      requestAnimationFrame(() => {
+        syncQueued = false;
+        syncLockState();
+        syncStoreMetadata();
+      });
+    }
+
+    const attrObs = new MutationObserver(scheduleSync);
+    ['admin-lock-overlay', 'portal-auth-guard-overlay'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) attrObs.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
     });
-    ['admin-lock-overlay', 'portal-auth-guard-overlay', 'portal-header-store-badge', 'whatzi-cur-page-title'].forEach(
-      (id) => {
-        const el = document.getElementById(id);
-        if (el) obs.observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
-      }
-    );
+
+    const textObs = new MutationObserver(scheduleSync);
+    ['portal-header-store-badge', 'metric-store-name', 'whatzi-cur-page-title', 'business-select'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) textObs.observe(el, { childList: true, characterData: true });
+    });
 
     syncLockState();
     updateLangButton();
     syncActiveTabUI(window.currentTab || 'overview');
-    setInterval(() => {
-      syncLockState();
-      syncStoreMetadata();
-    }, 1500);
   }
 
   if (document.readyState === 'loading') {

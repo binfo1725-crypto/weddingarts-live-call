@@ -22,6 +22,48 @@
 
 /* ── Native Mobile App Shell (<= 991px) ───────────────────────────────── */
 @media (max-width: 991px) {
+  /* Force strict Left-to-Right layout even if legacy dir="rtl" was saved */
+  html,
+  body,
+  #omnisix-mob-topbar,
+  #omnisix-mob-pillbar,
+  #omnisix-mob-bottomnav,
+  #omnisix-mob-sheet,
+  .dashboard-container,
+  .main-stage,
+  .glass-card,
+  .metric-card {
+    direction: ltr !important;
+  }
+
+  /* 60fps Mobile Performance: disable expensive blurs, continuous float-3d & hover lifts */
+  .float-3d,
+  .metric-card .float-3d {
+    animation: none !important;
+  }
+  .glass-card,
+  .metric-card,
+  .modal-overlay {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .glass-card,
+  .metric-card {
+    contain: layout style;
+  }
+  .metric-card:hover,
+  .glass-card:hover {
+    transform: none !important;
+  }
+  .mob-nav-item,
+  .mob-quick-pill,
+  .mob-icon-btn,
+  .mob-app-tile,
+  .mob-qa-btn,
+  button {
+    touch-action: manipulation;
+  }
+
   /* Hide legacy desktop navbar & old bottom dock cleanly */
   header.navbar,
   #admin-header,
@@ -78,11 +120,13 @@
     justify-content: space-between !important;
     gap: 10px !important;
     padding: 0 12px !important;
-    background: rgba(9, 11, 16, 0.94) !important;
-    backdrop-filter: blur(18px) !important;
-    -webkit-backdrop-filter: blur(18px) !important;
+    background: #0a0d14 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
     box-sizing: border-box !important;
+    transform: translateZ(0);
+    contain: layout style;
   }
 
   .mob-top-left {
@@ -175,7 +219,7 @@
     cursor: pointer !important;
     text-decoration: none !important;
     flex-shrink: 0 !important;
-    transition: transform 0.14s ease, background 0.15s ease !important;
+    transition: transform 0.1s ease, background-color 0.12s ease !important;
   }
   .mob-icon-btn:active {
     transform: scale(0.92) !important;
@@ -227,15 +271,17 @@
     align-items: center !important;
     gap: 7px !important;
     padding: 0 12px !important;
-    background: rgba(11, 14, 20, 0.92) !important;
-    backdrop-filter: blur(16px) !important;
-    -webkit-backdrop-filter: blur(16px) !important;
+    background: #0c1018 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
     border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
     overflow-x: auto !important;
     overflow-y: hidden !important;
     -webkit-overflow-scrolling: touch !important;
     scrollbar-width: none !important;
     box-sizing: border-box !important;
+    transform: translateZ(0);
+    contain: layout style;
   }
   #omnisix-mob-pillbar::-webkit-scrollbar {
     display: none !important;
@@ -257,7 +303,7 @@
     align-items: center !important;
     gap: 5px !important;
     cursor: pointer !important;
-    transition: all 0.16s ease !important;
+    transition: transform 0.1s ease, background-color 0.12s ease, color 0.12s ease !important;
   }
   .mob-quick-pill:active {
     transform: scale(0.95) !important;
@@ -281,12 +327,14 @@
     grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
     align-items: center !important;
     padding: 6px 6px calc(8px + env(safe-area-inset-bottom, 0px)) 6px !important;
-    background: rgba(9, 11, 16, 0.96) !important;
-    backdrop-filter: blur(22px) !important;
-    -webkit-backdrop-filter: blur(22px) !important;
+    background: #0a0d14 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
     border-top: 1px solid rgba(255, 255, 255, 0.1) !important;
-    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.65) !important;
+    box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.55) !important;
     box-sizing: border-box !important;
+    transform: translateZ(0);
+    contain: layout style;
   }
 
   .mob-nav-item {
@@ -367,13 +415,13 @@
   #omnisix-mob-sheet-backdrop {
     position: fixed !important;
     inset: 0 !important;
-    background: rgba(2, 4, 9, 0.72) !important;
-    backdrop-filter: blur(4px) !important;
-    -webkit-backdrop-filter: blur(4px) !important;
+    background: rgba(2, 4, 9, 0.78) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
     z-index: 2147483100 !important;
     opacity: 0 !important;
     pointer-events: none !important;
-    transition: opacity 0.24s ease !important;
+    transition: opacity 0.18s ease !important;
   }
   #omnisix-mob-sheet-backdrop.open {
     opacity: 1 !important;
@@ -392,14 +440,15 @@
     background: #0d1017 !important;
     border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
     border-radius: 22px 22px 0 0 !important;
-    box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.85) !important;
-    transform: translateY(105%) !important;
-    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    box-shadow: 0 -16px 42px rgba(0, 0, 0, 0.8) !important;
+    transform: translate3d(0, 105%, 0) !important;
+    will-change: transform !important;
+    transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1) !important;
     padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
     box-sizing: border-box !important;
   }
   #omnisix-mob-sheet.open {
-    transform: translateY(0) !important;
+    transform: translate3d(0, 0, 0) !important;
   }
 
   .mob-sheet-handle-wrap {
@@ -449,6 +498,7 @@
   .mob-sheet-scroll {
     overflow-y: auto !important;
     -webkit-overflow-scrolling: touch !important;
+    overscroll-behavior-y: contain !important;
     padding: 12px 14px 20px 14px !important;
     display: flex !important;
     flex-direction: column !important;
@@ -562,7 +612,7 @@
     cursor: pointer !important;
     min-height: 48px !important;
     box-sizing: border-box !important;
-    transition: background 0.15s ease, transform 0.12s ease !important;
+    transition: background-color 0.12s ease, transform 0.1s ease !important;
   }
   .mob-app-tile:active {
     transform: scale(0.97) !important;
@@ -625,7 +675,7 @@
 
   /* ── Light Mode Support ───────────────────────────────────────────────── */
   html[data-pro-theme="light"] #omnisix-mob-topbar {
-    background: rgba(255, 255, 255, 0.94) !important;
+    background: #ffffff !important;
     border-bottom-color: #e2e8f0 !important;
   }
   html[data-pro-theme="light"] #mob-page-title {
@@ -645,7 +695,7 @@
     border-color: transparent !important;
   }
   html[data-pro-theme="light"] #omnisix-mob-pillbar {
-    background: rgba(248, 250, 252, 0.94) !important;
+    background: #f8fafc !important;
     border-bottom-color: #e2e8f0 !important;
   }
   html[data-pro-theme="light"] .mob-quick-pill {
@@ -659,9 +709,9 @@
     color: #047857 !important;
   }
   html[data-pro-theme="light"] #omnisix-mob-bottomnav {
-    background: rgba(255, 255, 255, 0.96) !important;
+    background: #ffffff !important;
     border-top-color: #e2e8f0 !important;
-    box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.1) !important;
+    box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.08) !important;
   }
   html[data-pro-theme="light"] .mob-nav-item {
     color: #64748b !important;
