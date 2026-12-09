@@ -2796,11 +2796,13 @@ table tr:hover td {
   }
 }
 </style>
-<link rel="stylesheet" href="/pro-theme.css?v=4">
+<link rel="stylesheet" href="/mobile-fix.css?v=2">
 <link rel="icon" type="image/png" href="/app-icon.png">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/app-icon-round.png">
+<meta name="theme-color" content="#10b981">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="OmniSix AI">
 </head>
 <body style="background:#09090b;color:#fafafa;">
@@ -2874,6 +2876,11 @@ table tr:hover td {
       <div class="status-dot"></div>
       <span id="nav-cloud-status">24/7 Active</span>
     </div>
+
+    <!-- Install PWA App Button -->
+    <button type="button" class="pwa-install-trigger" onclick="window.triggerOmniSixPWAInstall && window.triggerOmniSixPWAInstall()" title="Install OmniSix AI Web App">
+      📲 Install
+    </button>
 
     <!-- Live Call Button -->
     <a href="/call" target="_blank" class="whatzi-nav-btn" style="background:#22c55e;color:#fff;border-color:#22c55e;text-decoration:none;" title="Open Live Voice Interface">
@@ -9924,6 +9931,6 @@ if (typeof Notification !== 'undefined' && Notification.permission === 'default'
   }, { once: true });
 }
 </script>
-<script src="/pro-ui.js?v=2"></script>
+<script src="/pwa-install.js?v=2"></script>
 </body>
 </html>

@@ -1,0 +1,248 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   OmniSix AI — Mobile View UI & PWA Layout Fix (v2.0)
+   Eliminates horizontal overflow, fixes cramped navbar, stacks grids cleanly,
+   and polishes mobile chat inbox, tables, and modals.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* 1. Strict viewport containment (never let tables/grids push page horizontally) */
+html, body {
+  max-width: 100vw !important;
+  overflow-x: hidden !important;
+  -webkit-text-size-adjust: 100%;
+}
+
+.dashboard-container,
+.main-content,
+.tab-content,
+.tab-panel,
+.glass-card {
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+
+/* Keep tables scrollable strictly inside their wrapper */
+.table-responsive {
+  width: 100% !important;
+  max-width: 100% !important;
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+
+/* PWA Install button styling */
+.pwa-install-trigger {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
+  color: #052e16 !important;
+  border: none !important;
+  border-radius: 10px !important;
+  padding: 6px 12px !important;
+  font-weight: 800 !important;
+  font-size: 0.76rem !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.35) !important;
+}
+
+/* ── Tablet & Mobile (< 991px) ─────────────────────────────────────────── */
+@media (max-width: 991px) {
+  .dashboard-container {
+    display: block !important;
+    width: 100% !important;
+    padding: 12px 12px 92px 12px !important;
+    margin: 0 !important;
+  }
+
+  .main-content {
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}
+
+/* ── Smartphones (< 768px) ─────────────────────────────────────────────── */
+@media (max-width: 768px) {
+  /* Clean single-row compact top navbar */
+  .navbar {
+    padding: 0 10px !important;
+    height: 56px !important;
+    min-height: 56px !important;
+    gap: 6px !important;
+    flex-wrap: nowrap !important;
+    overflow: hidden !important;
+  }
+
+  .nav-left {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    min-width: 0 !important;
+    flex: 1 1 auto !important;
+    flex-wrap: nowrap !important;
+    overflow: hidden !important;
+  }
+
+  /* Compact brand logo text */
+  .nav-left a[onclick*="overview"] {
+    margin-right: 4px !important;
+    gap: 7px !important;
+    flex-shrink: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+  }
+  .nav-left a[onclick*="overview"] span {
+    font-size: 0.95rem !important;
+    white-space: nowrap !important;
+  }
+
+  /* Hide non-essential desktop navbar items on phones so nav-left never crushes */
+  .biz-switcher-wrap,
+  .whatzi-breadcrumb,
+  .status-pill,
+  #nav-store-avatar,
+  #theme-toggle-btn,
+  #rtl-toggle-btn,
+  .whatzi-nav-icon-btn[onclick*="toggleRTLMode"],
+  .nav-right > .whatzi-nav-btn:first-child {
+    display: none !important;
+  }
+
+  .nav-right {
+    display: flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .nav-right .whatzi-nav-icon-btn {
+    width: 34px !important;
+    height: 34px !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  .nav-right a[href="/call"] {
+    padding: 0 9px !important;
+    height: 34px !important;
+    font-size: 0.72rem !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    white-space: nowrap !important;
+  }
+
+  .pwa-install-trigger {
+    padding: 0 8px !important;
+    height: 34px !important;
+    font-size: 0.72rem !important;
+  }
+
+  /* Collapse ALL multi-column inline grids cleanly */
+  div[style*="grid-template-columns"] {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+
+  /* Keep 4-col KPI stat grids at clean 2x2 on phones */
+  .metrics-grid,
+  .overview-stats-grid,
+  .stats-grid,
+  div[style*="grid-template-columns: repeat(4"],
+  div[style*="grid-template-columns:repeat(4"],
+  div[style*="grid-template-columns: repeat(auto-fit, minmax(210px"],
+  div[style*="grid-template-columns:repeat(auto-fit, minmax(210px"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  /* Wrap flex headers/toolbars inside cards so nothing overflows */
+  .glass-card,
+  .section-header {
+    padding: 14px 12px !important;
+    border-radius: 14px !important;
+  }
+
+  .glass-card > div[style*="display:flex"],
+  .glass-card > div[style*="display: flex"] {
+    flex-wrap: wrap !important;
+    gap: 10px !important;
+  }
+
+  /* Fix Kanban board on mobile */
+  .kanban-board {
+    grid-template-columns: repeat(5, 82vw) !important;
+    gap: 12px !important;
+    padding-bottom: 12px !important;
+  }
+
+  /* Chat Inbox Layout on Mobile */
+  .chat-layout {
+    grid-template-columns: 1fr !important;
+    height: calc(100dvh - 134px) !important;
+    min-height: 420px !important;
+    border-radius: 14px !important;
+  }
+
+  .chat-sidebar,
+  .chat-list,
+  .chat-main {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: 100% !important;
+  }
+
+  .chat-input-area,
+  .chat-compose-bar {
+    padding: 8px 10px !important;
+    gap: 6px !important;
+  }
+
+  .canned-snippets-bar {
+    padding: 6px 10px !important;
+  }
+
+  /* Prevent iOS auto-zoom & ensure touch target size */
+  input, select, textarea {
+    font-size: 16px !important;
+    max-width: 100% !important;
+  }
+
+  button, .btn-primary, .btn-secondary {
+    min-height: 36px;
+  }
+
+  /* Modals fit mobile screen comfortably */
+  .modal-overlay {
+    padding: 12px 8px 80px 8px !important;
+  }
+  .modal-card,
+  .modal-content,
+  .whatzi-modal-content,
+  .modal-overlay > div {
+    width: 95vw !important;
+    max-width: 95vw !important;
+    max-height: 86dvh !important;
+    padding: 16px 14px !important;
+    border-radius: 16px !important;
+  }
+}
+
+/* ── Extra Small Phones (< 380px) ──────────────────────────────────────── */
+@media (max-width: 380px) {
+  .metrics-grid,
+  .overview-stats-grid,
+  .stats-grid,
+  div[style*="grid-template-columns: repeat(4"],
+  div[style*="grid-template-columns:repeat(4"],
+  div[style*="grid-template-columns: repeat(auto-fit, minmax(210px"],
+  div[style*="grid-template-columns:repeat(auto-fit, minmax(210px"] {
+    grid-template-columns: 1fr !important;
+  }
+  .biz-switcher-wrap {
+    display: none !important;
+  }
+}

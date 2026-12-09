@@ -1,10 +1,12 @@
-const CACHE_NAME = 'omnisix-pwa-v1';
+const CACHE_NAME = 'omnisix-pwa-v2';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/app-icon.png',
   '/app-icon-round.png',
-  '/pro-theme.css',
-  '/whatzi_theme.css'
+  '/whatzi_theme.css',
+  '/whatzi_suite.css',
+  '/mobile-fix.css',
+  '/pwa-install.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -53,7 +55,7 @@ self.addEventListener('notificationclick', (event) => {
       if (clientsArr.length > 0) {
         return clientsArr[0].focus();
       }
-      return self.clients.openWindow('/admin');
+      return self.clients.openWindow('/portal.html');
     })
   );
 });

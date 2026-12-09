@@ -1,13 +1,14 @@
 {
-  "name": "OmniSix AI — Cloud Omnichannel & Voice AI",
+  "name": "OmniSix AI — Cloud WhatsApp Sales Agent",
   "short_name": "OmniSix AI",
-  "description": "Autonomous Sri Lankan WhatsApp Sales, Voice Notes, Slip Verification & Live AI Dashboard",
-  "start_url": "/admin",
+  "description": "Autonomous Sri Lankan WhatsApp Sales, Live Voice AI, 20-Agent Fleet, Slip Verification & Cloud Dashboard",
+  "start_url": "/portal.html",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#07080c",
-  "theme_color": "#09090b",
+  "theme_color": "#10b981",
+  "categories": ["business", "productivity"],
   "icons": [
     {
       "src": "/app-icon.png",
@@ -16,10 +17,36 @@
       "purpose": "any"
     },
     {
+      "src": "/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
       "src": "/app-icon-round.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Client Portal",
+      "short_name": "Portal",
+      "url": "/portal.html",
+      "icons": [{ "src": "/app-icon.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Live AI Voice Call",
+      "short_name": "Voice Call",
+      "url": "/call",
+      "icons": [{ "src": "/app-icon.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "3-Day Free Trial",
+      "short_name": "Free Trial",
+      "url": "/free",
+      "icons": [{ "src": "/app-icon.png", "sizes": "192x192" }]
     }
   ]
 }

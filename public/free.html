@@ -4,6 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>OmniSix AI • Free Edition & 3-Day Trial</title>
+  <link rel="icon" type="image/png" href="/app-icon.png">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/app-icon-round.png">
+  <meta name="theme-color" content="#10b981">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="OmniSix AI">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
@@ -413,6 +419,7 @@
         <span>OMNISIX AI</span>
       </a>
       <div class="nav-actions">
+        <button type="button" class="pwa-install-trigger" onclick="window.triggerOmniSixPWAInstall && window.triggerOmniSixPWAInstall()" style="display:none;background:#059669;color:#fff;border:none;border-radius:10px;padding:8px 12px;font-weight:700;font-size:0.8rem;cursor:pointer;">📲 Install App</button>
         <a href="/login" class="btn-nav-login">Sign In</a>
         <a href="#trial-box" class="btn-nav-cta">Start Free Trial</a>
       </div>
@@ -595,5 +602,6 @@
       }
     }
   </script>
+  <script src="/pwa-install.js?v=2"></script>
 </body>
 </html>
