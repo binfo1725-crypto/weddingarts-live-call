@@ -6,9 +6,23 @@ const { parseLkrAmount } = require('./commerceIntegrations.js');
 
 const GEMINI_ADV_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-2.5-flash'];
 
-async function callGeminiJsonOrText(prompt, apiKey, imagePart = null, expectJson = false) {
-  const key = String(apiKey || process.env.GEMINI_API_KEY || '').trim();
-  if (!key) return null;
+async function callGeminiJsonOrText(prompt, apiKeyOrKeys, imagePart = null, expectJson = false) {
+  const rawList = Array.isArray(apiKeyOrKeys)
+    ? [...apiKeyOrKeys, process.env.GEMINI_API_KEY]
+    : [apiKeyOrKeys, process.env.GEMINI_API_KEY];
+  const keys = [];
+  const seen = new Set();
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    for (const part of item.split(/[\r\n,;\s]+/)) {
+      const k = part.trim();
+      if (k.length >= 15 && !seen.has(k)) {
+        seen.add(k);
+        keys.push(k);
+      }
+    }
+  }
+  if (keys.length === 0) return null;
   const parts = [];
   if (imagePart && imagePart.data) {
     parts.push({ inline_data: { mime_type: imagePart.mimeType || 'image/jpeg', data: imagePart.data } });
@@ -16,33 +30,35 @@ async function callGeminiJsonOrText(prompt, apiKey, imagePart = null, expectJson
   parts.push({ text: prompt });
 
   for (const model of GEMINI_ADV_MODELS) {
-    try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': key
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 700,
-            ...(expectJson ? { responseMimeType: 'application/json' } : {})
-          }
-        }),
-        signal: AbortSignal.timeout(15000)
-      });
-      if (!res.ok) continue;
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      if (!text) continue;
-      if (expectJson) {
-        const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-        return JSON.parse(cleaned);
-      }
-      return text.trim();
-    } catch (_) {}
+    for (const key of keys) {
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key
+          },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              temperature: 0.4,
+              maxOutputTokens: 700,
+              ...(expectJson ? { responseMimeType: 'application/json' } : {})
+            }
+          }),
+          signal: AbortSignal.timeout(15000)
+        });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        if (!text) continue;
+        if (expectJson) {
+          const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+          return JSON.parse(cleaned);
+        }
+        return text.trim();
+      } catch (_) {}
+    }
   }
   return null;
 }
@@ -50,7 +66,13 @@ async function callGeminiJsonOrText(prompt, apiKey, imagePart = null, expectJson
 // ─── 1. AI Live Chat Copilot (Suggest Replies & 1-Click Polish) ───────────────
 async function generateCopilotSuggestions({ chat, business, settings, draftText = '', mode = 'suggest' }) {
   const storeName = business?.name || 'OmniSix Store';
-  const apiKey = settings?.geminiApiKey || business?.geminiApiKey || process.env.GEMINI_API_KEY;
+  const apiKey = [
+    ...(Array.isArray(settings?.geminiApiKeys) ? settings.geminiApiKeys : []),
+    settings?.geminiApiKey,
+    ...(Array.isArray(business?.geminiApiKeys) ? business.geminiApiKeys : []),
+    business?.geminiApiKey,
+    process.env.GEMINI_API_KEY
+  ].filter(Boolean);
   const recentMsgs = (chat?.messages || []).slice(-6).map(m => `${m.sender}: ${m.text}`).join('\n');
   const lastCustomerMsg = [...(chat?.messages || [])].reverse().find(m => m.sender === 'customer')?.text || '';
 

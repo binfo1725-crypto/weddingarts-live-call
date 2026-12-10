@@ -181,8 +181,9 @@ const DEFAULT_SETTINGS = {
     pageId: '',
     igAccountId: ''
   },
-  // Customer Self-Service Gemini API Key
-  geminiApiKey: ''
+  // Customer Self-Service Gemini API Key Pool (single + multi-key rotation)
+  geminiApiKey: '',
+  geminiApiKeys: []
 };
 
 // ─── Database Class ───────────────────────────────────────────────────────────

@@ -277,7 +277,12 @@ Run a fast 3-agent internal debate and output STRICT VALID JSON ONLY (no markdow
   "finalReply": "The final customer-ready WhatsApp reply strictly in ${detectedLang} using ONLY accurate facts from the dataset"
 }`;
 
-  const keys = getOrderedKeys((settings && settings.geminiApiKey) || (biz && biz.geminiApiKey));
+  const keys = getOrderedKeys([
+    ...((settings && Array.isArray(settings.geminiApiKeys)) ? settings.geminiApiKeys : []),
+    settings && settings.geminiApiKey,
+    ...(biz && Array.isArray(biz.geminiApiKeys) ? biz.geminiApiKeys : []),
+    biz && biz.geminiApiKey
+  ].filter(Boolean));
   let result = null;
   let usedModel = 'local-consensus';
 

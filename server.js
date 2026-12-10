@@ -105,7 +105,11 @@ const db = require('./db.js');
 const mediaStore = require('./mediaStore.js');
 const {
   isAllowedCorsOrigin,
+  encryptSecret,
   decryptSecret,
+  parseGeminiKeysList,
+  makeGeminiKeyId,
+  maskGeminiKeyPreview,
   sanitizeSettingsUpdate,
   maskSettingsForClient,
   resolveSafeMediaHeaders,
@@ -222,29 +226,68 @@ function markKeyCooldown(key, durationMs = 15 * 60 * 1000) {
 }
 
 let keyRoundRobin = 0;
-function getOrderedKeys(sessionKey) {
+let tenantKeyRoundRobin = 0;
+
+function collectTenantGeminiKeys(settings, biz) {
+  const candidates = [];
+  if (settings) {
+    if (Array.isArray(settings.geminiApiKeys)) candidates.push(...settings.geminiApiKeys);
+    if (typeof settings.geminiApiKey === 'string' && settings.geminiApiKey.trim()) {
+      candidates.push(settings.geminiApiKey);
+    }
+  }
+  if (biz) {
+    if (Array.isArray(biz.geminiApiKeys)) candidates.push(...biz.geminiApiKeys);
+    if (typeof biz.geminiApiKey === 'string' && biz.geminiApiKey.trim()) {
+      candidates.push(biz.geminiApiKey);
+    }
+  }
+  return parseGeminiKeysList(candidates, 25).filter(k => k.length >= 15);
+}
+
+function getOrderedKeys(sessionKeyOrKeys) {
   const now = Date.now();
-  const cleanSessionKey = (typeof sessionKey === 'string' && sessionKey.trim().length >= 15) ? sessionKey.trim() : '';
-  const available = POOLED_GEMINI_API_KEYS.filter(k => {
+  const cleanTenantKeys = parseGeminiKeysList(
+    Array.isArray(sessionKeyOrKeys)
+      ? sessionKeyOrKeys
+      : (typeof sessionKeyOrKeys === 'string' ? [sessionKeyOrKeys] : []),
+    25
+  ).filter(k => k.length >= 15);
+
+  const tenantSet = new Set(cleanTenantKeys);
+  const readyTenantKeys = [];
+  const cooledTenantKeys = [];
+  for (const tk of cleanTenantKeys) {
+    const cd = keyCooldowns.get(tk);
+    if (!cd || cd <= now) readyTenantKeys.push(tk);
+    else cooledTenantKeys.push(tk);
+  }
+
+  let rotatedReadyTenant = [];
+  if (readyTenantKeys.length > 0) {
+    const startT = tenantKeyRoundRobin % readyTenantKeys.length;
+    tenantKeyRoundRobin = (tenantKeyRoundRobin + 1) % readyTenantKeys.length;
+    rotatedReadyTenant = [...readyTenantKeys.slice(startT), ...readyTenantKeys.slice(0, startT)];
+  }
+
+  const availableEnv = POOLED_GEMINI_API_KEYS.filter(k => {
+    if (tenantSet.has(k)) return false;
     const cd = keyCooldowns.get(k);
     return !cd || cd <= now;
   });
 
-  const activePool = available.length > 0 ? available : POOLED_GEMINI_API_KEYS;
-  let rotatedPool = [];
-  if (activePool.length > 0) {
-    const start = keyRoundRobin % activePool.length;
-    keyRoundRobin = (keyRoundRobin + 1) % activePool.length;
-    rotatedPool = [...activePool.slice(start), ...activePool.slice(0, start)];
+  const activeEnvPool = availableEnv.length > 0
+    ? availableEnv
+    : POOLED_GEMINI_API_KEYS.filter(k => !tenantSet.has(k));
+
+  let rotatedEnvPool = [];
+  if (activeEnvPool.length > 0) {
+    const start = keyRoundRobin % activeEnvPool.length;
+    keyRoundRobin = (keyRoundRobin + 1) % activeEnvPool.length;
+    rotatedEnvPool = [...activeEnvPool.slice(start), ...activeEnvPool.slice(0, start)];
   }
 
-  if (cleanSessionKey) {
-    const sessCd = keyCooldowns.get(cleanSessionKey);
-    const others = rotatedPool.filter(k => k !== cleanSessionKey);
-    // Always try the store's own configured Dashboard API key FIRST when not on cooldown
-    return (!sessCd || sessCd <= now) ? [cleanSessionKey, ...others] : [...others, cleanSessionKey];
-  }
-  return rotatedPool;
+  return [...new Set([...rotatedReadyTenant, ...rotatedEnvPool, ...cooledTenantKeys])];
 }
 
 // ─── Session Store ───────────────────────────────────────────────────────────
@@ -479,7 +522,7 @@ const sessionApiLimiter = createRateLimiter({
 
 const geminiVerifyLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  maxRequests: 5,
+  maxRequests: 20,
   message: 'Gemini key verification rate limit reached. Please wait a moment.'
 });
 
@@ -1538,10 +1581,13 @@ function sanitizeBusinessData(b, isAdmin = false) {
   const clone = JSON.parse(JSON.stringify(b));
   if (clone.settings) {
     const masked = maskSettingsForClient(clone.settings);
-    const hasConfiguredApiKey = Boolean(masked?._hasSecrets?.geminiApiKey);
+    const hasConfiguredApiKey = Boolean(masked?._hasSecrets?.geminiApiKey || masked?._hasSecrets?.geminiApiKeys);
+    const geminiApiKeyCount = Number(masked?.geminiApiKeyCount || (hasConfiguredApiKey ? 1 : 0));
     if (!isAdmin) {
       delete masked.geminiApiKey;
+      delete masked.geminiApiKeys;
       masked.hasConfiguredApiKey = hasConfiguredApiKey;
+      masked.geminiApiKeyCount = geminiApiKeyCount;
     }
     clone.settings = masked;
   }
@@ -2185,7 +2231,7 @@ app.post('/api/ai/photo-to-product', requireSessionAuth, async (req, res) => {
       imgData,
       mimeType || 'image/jpeg',
       biz.name,
-      settings.geminiApiKey || biz.geminiApiKey
+      collectTenantGeminiKeys(settings, biz)
     );
     res.json({ ok: true, product });
   } catch (e) {
@@ -2210,7 +2256,7 @@ app.post('/api/ai/ask-data', requireSessionAuth, async (req, res) => {
         chats: db.getChats(bId),
         leads: db.getLeads ? db.getLeads(bId) : []
       },
-      settings.geminiApiKey || biz.geminiApiKey
+      collectTenantGeminiKeys(settings, biz)
     );
     res.json({ ok: true, ...result });
   } catch (e) {
@@ -2255,7 +2301,7 @@ app.post('/api/ai/extract-order', requireSessionAuth, async (req, res) => {
     const extracted = await aiAdv.extractStructuredOrderFromText(
       targetText,
       db.getProducts(bId),
-      settings.geminiApiKey || biz.geminiApiKey
+      collectTenantGeminiKeys(settings, biz)
     );
     res.json({ ok: true, extracted });
   } catch (e) {
@@ -3524,7 +3570,11 @@ app.get('/api/admin/ai-logcat', requireSessionAuth, (req, res) => {
     ok: true,
     logs: getAiLogs({ category, limit, businessId: adminCaller ? 'all' : bId }),
     health: adminCaller
-      ? getApiHealthSnapshot(POOLED_GEMINI_API_KEYS, keyCooldowns, modelUnavailableUntil)
+      ? getApiHealthSnapshot(
+          [...new Set([...collectTenantGeminiKeys(db.getSettings(), db.getActiveBusiness()), ...POOLED_GEMINI_API_KEYS])],
+          keyCooldowns,
+          modelUnavailableUntil
+        )
       : { totalKeys: 0, readyKeys: 0, keys: [], unavailableModels: [], ttsCache: getTtsCacheStats() },
     cacheStats: getTtsCacheStats()
   });
@@ -3553,7 +3603,8 @@ app.post('/api/admin/simulate-voice', requireSessionAuth, async (req, res) => {
       business: activeBiz,
       customerName: 'Simulator Test',
       customerPhone: '0770000000',
-      apiKey: settings?.geminiApiKey || activeBiz?.geminiApiKey || '',
+      apiKey: (collectTenantGeminiKeys(settings, activeBiz)[0]) || '',
+      apiKeys: collectTenantGeminiKeys(settings, activeBiz),
       dataset: activeBiz?.dataset || '',
       isWhatsApp: true,
       isVoiceCall: false,
@@ -3624,16 +3675,9 @@ app.post('/api/dataset/sync-sheet', requireSessionAuth, async (req, res) => {
   }
 });
 
-// Customer Self-Service Gemini API Key Verification
-app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
-  const { apiKey } = req.body || {};
-  const keyToTest = (apiKey || '').trim();
-  if (!keyToTest || keyToTest.length < 15) {
-    return res.status(400).json({ ok: false, error: 'Please enter a valid Gemini API key (starts with AIza... or AQ....)' });
-  }
-
+// ─── Customer Self-Service Multi-Gemini API Key Pool Verification & Management ──
+async function verifySingleGeminiKeyLive(keyToTest) {
   const modelsToTry = GEMINI_TEXT_MODELS;
-
   let lastErrMsg = '';
   let verifiedModel = null;
 
@@ -3670,36 +3714,244 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
     const friendlyErr = isGeoBlock
       ? 'Google AI Studio blocked this server region ("User location is not supported"). Your API key is valid — move your Render service to a US region (Oregon / Ohio) or enable billing on Google AI Studio.'
       : (lastErrMsg || 'Failed to verify key with Google AI Studio');
-    return res.status(400).json({ ok: false, error: friendlyErr });
+    return { ok: false, model: null, error: friendlyErr };
+  }
+  return { ok: true, model: verifiedModel, error: null };
+}
+
+function getScopedGeminiKeysForReq(req) {
+  const bId = resolveReqBusinessId(req);
+  if (bId) {
+    const biz = db.getBusiness(bId);
+    const settings = db.getTenantSettings(bId);
+    return { bId, biz, keys: collectTenantGeminiKeys(settings, biz) };
+  }
+  const activeBiz = db.getActiveBusiness();
+  const settings = db.getSettings();
+  return { bId: activeBiz?.id || null, biz: activeBiz, keys: collectTenantGeminiKeys(settings, activeBiz) };
+}
+
+function persistTenantGeminiKeys(req, plainKeysArray) {
+  const cleanPlain = parseGeminiKeysList(plainKeysArray, 25).filter(k => k.length >= 15);
+  const encryptedList = cleanPlain.map(k => encryptSecret(k));
+  const primaryEnc = encryptedList[0] || '';
+  const updatePayload = {
+    geminiApiKeys: encryptedList,
+    geminiApiKey: primaryEnc
+  };
+
+  const bId = resolveReqBusinessId(req);
+  const activeBiz = db.getActiveBusiness();
+  if (bId) {
+    db.updateTenantSettings(bId, updatePayload);
+    const biz = db.getBusiness(bId);
+    if (biz && biz.geminiApiKey) {
+      biz.geminiApiKey = '';
+      db.saveBusiness(biz);
+    }
+    if (activeBiz && activeBiz.id === bId) {
+      db.updateSettings(updatePayload);
+    }
+  } else {
+    db.updateSettings(updatePayload);
+    if (activeBiz) {
+      db.updateTenantSettings(activeBiz.id, updatePayload);
+      if (activeBiz.geminiApiKey) {
+        activeBiz.geminiApiKey = '';
+        db.saveBusiness(activeBiz);
+      }
+    }
+  }
+  return cleanPlain;
+}
+
+function formatMaskedKeyPoolResponse(plainKeysArray) {
+  const now = Date.now();
+  const keys = (plainKeysArray || []).map((k, idx) => {
+    const cd = keyCooldowns.get(k) || 0;
+    const cooldownRemainingSec = cd > now ? Math.ceil((cd - now) / 1000) : 0;
+    return {
+      id: makeGeminiKeyId(k),
+      index: idx,
+      masked: maskGeminiKeyPreview(k),
+      last4: k.slice(-4),
+      isPrimary: idx === 0,
+      status: cooldownRemainingSec > 0 ? 'cooldown' : 'ready',
+      cooldownRemainingSec
+    };
+  });
+  const readyKeys = keys.filter(k => k.status === 'ready').length;
+  return {
+    totalKeys: keys.length,
+    readyKeys,
+    cooldownKeys: keys.length - readyKeys,
+    hasCloudFallback: POOLED_GEMINI_API_KEYS.length > 0,
+    keys
+  };
+}
+
+function isStaffAllowedToManageKeys(req, res) {
+  if (req.staffUser) {
+    const role = String(req.staffUser.role || '').toLowerCase();
+    if (!['admin', 'owner', 'superadmin', 'manager'].includes(role)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: Admin/Manager role required to manage Gemini API keys.' });
+      return false;
+    }
+  }
+  return true;
+}
+
+// List masked Gemini API Keys configured for the caller's store
+app.get('/api/gemini/keys', requireSessionAuth, (req, res) => {
+  const { keys } = getScopedGeminiKeysForReq(req);
+  res.json({ ok: true, ...formatMaskedKeyPoolResponse(keys) });
+});
+
+// Add one or multiple Gemini API Keys (with optional live verification)
+app.post('/api/gemini/keys', requireSessionAuth, geminiVerifyLimiter, async (req, res) => {
+  if (!isStaffAllowedToManageKeys(req, res)) return;
+  const { apiKey, apiKeys, rawKeys, verify } = req.body || {};
+  const shouldVerify = verify !== false;
+  const rawInputList = [
+    ...(Array.isArray(apiKeys) ? apiKeys : (typeof apiKeys === 'string' ? [apiKeys] : [])),
+    ...(typeof rawKeys === 'string' ? [rawKeys] : []),
+    ...(typeof apiKey === 'string' ? [apiKey] : [])
+  ];
+  const candidates = parseGeminiKeysList(rawInputList, 50, { deduplicate: false });
+  if (candidates.length === 0) {
+    return res.status(400).json({ ok: false, error: 'Please provide at least one Gemini API key.' });
   }
 
-  // Key is verified and has live quota! Clear any cooldown and persist for active tenant + global settings
+  const { keys: existingKeys } = getScopedGeminiKeysForReq(req);
+  const pool = [...existingKeys];
+  const results = [];
+  let addedCount = 0;
+  let duplicateCount = 0;
+  let failedCount = 0;
+
+  for (const cand of candidates) {
+    if (cand.length < 15) {
+      failedCount += 1;
+      results.push({ masked: maskGeminiKeyPreview(cand) || 'invalid', status: 'invalid', error: 'Key too short (min 15 chars)' });
+      continue;
+    }
+    if (pool.includes(cand)) {
+      duplicateCount += 1;
+      keyCooldowns.delete(cand);
+      results.push({ id: makeGeminiKeyId(cand), masked: maskGeminiKeyPreview(cand), status: 'duplicate' });
+      continue;
+    }
+    if (pool.length >= 25) {
+      failedCount += 1;
+      results.push({ masked: maskGeminiKeyPreview(cand), status: 'limit_reached', error: 'Maximum 25 keys per store' });
+      continue;
+    }
+    if (shouldVerify) {
+      const check = await verifySingleGeminiKeyLive(cand);
+      if (!check.ok) {
+        failedCount += 1;
+        results.push({ masked: maskGeminiKeyPreview(cand), status: 'failed', error: check.error });
+        continue;
+      }
+      keyCooldowns.delete(cand);
+      pool.push(cand);
+      addedCount += 1;
+      results.push({ id: makeGeminiKeyId(cand), masked: maskGeminiKeyPreview(cand), status: 'added', model: check.model });
+    } else {
+      keyCooldowns.delete(cand);
+      pool.push(cand);
+      addedCount += 1;
+      results.push({ id: makeGeminiKeyId(cand), masked: maskGeminiKeyPreview(cand), status: 'added', model: 'unverified' });
+    }
+  }
+
+  const updated = persistTenantGeminiKeys(req, pool);
+  if (addedCount > 0) {
+    controlRoom.resolveIncident('gemini_error');
+    controlRoom.resolveIncident('gemini_key_missing');
+  }
+
+  const ok = addedCount > 0 || duplicateCount > 0;
+  res.status(ok ? 200 : 400).json({
+    ok,
+    addedCount,
+    duplicateCount,
+    failedCount,
+    results,
+    error: !ok ? (results[0]?.error || 'No valid Gemini API keys were added.') : undefined,
+    ...formatMaskedKeyPoolResponse(updated)
+  });
+});
+
+// Live-verify an already saved key by id
+app.post('/api/gemini/keys/:keyId/test', requireSessionAuth, geminiVerifyLimiter, async (req, res) => {
+  const keyId = String(req.params.keyId || '').trim();
+  const { keys } = getScopedGeminiKeysForReq(req);
+  const found = keys.find(k => makeGeminiKeyId(k) === keyId);
+  if (!found) {
+    return res.status(404).json({ ok: false, error: 'Gemini API key not found in pool.' });
+  }
+  const check = await verifySingleGeminiKeyLive(found);
+  if (check.ok) {
+    keyCooldowns.delete(found);
+    controlRoom.resolveIncident('gemini_error');
+    controlRoom.resolveIncident('gemini_key_missing');
+  }
+  res.status(check.ok ? 200 : 400).json({
+    ok: check.ok,
+    keyId,
+    model: check.model,
+    error: check.error || undefined,
+    ...formatMaskedKeyPoolResponse(keys)
+  });
+});
+
+// Remove a key from the store's pool
+app.delete('/api/gemini/keys/:keyId', requireSessionAuth, (req, res) => {
+  if (!isStaffAllowedToManageKeys(req, res)) return;
+  const keyId = String(req.params.keyId || '').trim();
+  const { keys } = getScopedGeminiKeysForReq(req);
+  const idx = keys.findIndex(k => makeGeminiKeyId(k) === keyId);
+  if (idx === -1) {
+    return res.status(404).json({ ok: false, error: 'Gemini API key not found in pool.' });
+  }
+  const removedKey = keys[idx];
+  keyCooldowns.delete(removedKey);
+  const nextKeys = keys.filter((_, i) => i !== idx);
+  const updated = persistTenantGeminiKeys(req, nextKeys);
+  res.json({
+    ok: true,
+    removedId: keyId,
+    ...formatMaskedKeyPoolResponse(updated)
+  });
+});
+
+// Legacy single-key verification endpoint (now safely merges into store pool!)
+app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
+  const { apiKey } = req.body || {};
+  const keyToTest = (apiKey || '').trim();
+  if (!keyToTest || keyToTest.length < 15) {
+    return res.status(400).json({ ok: false, error: 'Please enter a valid Gemini API key (starts with AIza... or AQ....)' });
+  }
+
+  const check = await verifySingleGeminiKeyLive(keyToTest);
+  if (!check.ok) {
+    return res.status(400).json({ ok: false, error: check.error });
+  }
+
   keyCooldowns.delete(keyToTest);
   controlRoom.resolveIncident('gemini_error');
   controlRoom.resolveIncident('gemini_key_missing');
-  const bId = resolveReqBusinessId(req);
-  if (bId) {
-    db.updateTenantSettings(bId, { geminiApiKey: keyToTest });
-    const biz = db.getBusiness(bId);
-    if (biz) {
-      biz.geminiApiKey = keyToTest;
-      db.saveBusiness(biz);
-    }
-  } else {
-    db.updateSettings({ geminiApiKey: keyToTest });
-    const activeBiz = db.getActiveBusiness();
-    if (activeBiz) {
-      db.updateTenantSettings(activeBiz.id, { geminiApiKey: keyToTest });
-      activeBiz.geminiApiKey = keyToTest;
-      db.saveBusiness(activeBiz);
-    }
-  }
+  const { keys: existingKeys } = getScopedGeminiKeysForReq(req);
+  const mergedKeys = [keyToTest, ...existingKeys.filter(k => k !== keyToTest)].slice(0, 25);
+  const updated = persistTenantGeminiKeys(req, mergedKeys);
 
   res.json({
     ok: true,
     message: 'Google Gemini API Key verified successfully!',
-    model: verifiedModel,
-    keyPrefix: keyToTest.slice(0, 8) + '...'
+    model: check.model,
+    keyPrefix: keyToTest.slice(0, 8) + '...',
+    totalKeys: updated.length
   });
 });
 
@@ -4267,7 +4519,7 @@ app.post('/api/webhook/meta', async (req, res) => {
           if (dl.ok && dl.buffer) {
             extraMsgData.imageBase64 = dl.buffer.toString('base64');
             extraMsgData.imageMimeType = dl.mimeType || 'image/jpeg';
-            const vis = await analyzeImageBuffer(dl.buffer, dl.mimeType, rawCaption, targetBiz.name, settings.geminiApiKey);
+            const vis = await analyzeImageBuffer(dl.buffer, dl.mimeType, rawCaption, targetBiz.name, collectTenantGeminiKeys(settings, targetBiz));
             if (vis && vis.imageDescription) {
               extraMsgData.visionSummary = vis.isBankSlip
                 ? `Bank Slip Verified (${vis.amount || 'Amount N/A'})`
@@ -4458,7 +4710,7 @@ app.post('/api/webhook/meta', async (req, res) => {
             if (att.type === 'image') {
               hasImageAttachment = true;
               extraMsgData.imageMimeType = mime;
-              const vis = await analyzeImageBuffer(buf, mime, rawCaption, matchedBiz.name, settings.geminiApiKey);
+              const vis = await analyzeImageBuffer(buf, mime, rawCaption, matchedBiz.name, collectTenantGeminiKeys(settings, matchedBiz));
               if (vis && vis.imageDescription) {
                 extraMsgData.visionSummary = vis.imageDescription;
                 incomingText = `[📷 Image Content: ${vis.imageDescription}]${rawCaption ? `\nCustomer Caption: ${rawCaption}` : ''}`;
@@ -5650,10 +5902,13 @@ async function getGeminiReply(userMessage, sess, userLang) {
   db.recordAiReplyUsage(activeBiz.id, 1);
   const settings = (sess && sess.businessId && db.getTenantSettings(sess.businessId)) || db.getSettings();
   const storeName = sess.storeName || activeBiz.name || 'WEDDING ARTS';
-  // Always prioritize the store's live Dashboard Gemini API key over any stale DEFAULT_GEMINI_API_KEY
-  const liveTenantKey = (settings && settings.geminiApiKey) || (activeBiz && activeBiz.geminiApiKey) || '';
-  if (liveTenantKey) {
-    sess.apiKey = liveTenantKey;
+  // Always prioritize the store's live Dashboard Gemini API key pool over stale DEFAULT_GEMINI_API_KEY
+  const liveTenantKeys = collectTenantGeminiKeys(settings, activeBiz);
+  if (liveTenantKeys.length > 0) {
+    sess.apiKeys = liveTenantKeys;
+    sess.apiKey = liveTenantKeys[0];
+  } else {
+    sess.apiKeys = [];
   }
 
   // Detect customer's actual contextual language using raw caption when an image was uploaded (so English AI Vision description doesn't force English!)
@@ -5831,7 +6086,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
     turnInstruction += `\n[STRICT LANGUAGE MIRROR RULE: Reply 100% in the EXACT SAME language and script (${detectedLang}) as the customer's message above — even if the dataset is written in a different language. NEVER switch scripts!]`;
   }
 
-  const keysToTry = getOrderedKeys(sess.apiKey);
+  const keysToTry = getOrderedKeys((sess && Array.isArray(sess.apiKeys) && sess.apiKeys.length > 0) ? sess.apiKeys : sess.apiKey);
   const preferredModel = (controlRoom.getBrainConfig(false).primaryGeminiModel || 'auto').trim();
   const modelsToTry = (preferredModel && preferredModel !== 'auto')
     ? [preferredModel, ...GEMINI_TEXT_MODELS.filter(m => m !== preferredModel)]
@@ -6126,7 +6381,11 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
     }
   }
 
-  const keysToTry = getOrderedKeys(sessionKey);
+  const mergedVoiceKeys = parseGeminiKeysList([
+    ...(Array.isArray(sessionKey) ? sessionKey : (sessionKey ? [sessionKey] : [])),
+    ...collectTenantGeminiKeys(settings, null)
+  ], 25);
+  const keysToTry = getOrderedKeys(mergedVoiceKeys);
   const providerOrder = getTtsProviderOrder(ttsProviderMode);
 
   for (const prov of providerOrder) {
@@ -6579,7 +6838,11 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
     }
   }
   const audioBase64 = finalBuf.toString('base64');
-  const keysToTry = getOrderedKeys(sessionKey);
+  const mergedVoiceKeys = parseGeminiKeysList([
+    ...(Array.isArray(sessionKey) ? sessionKey : (sessionKey ? [sessionKey] : [])),
+    ...collectTenantGeminiKeys(settings, null)
+  ], 25);
+  const keysToTry = getOrderedKeys(mergedVoiceKeys);
   if (keysToTry.length === 0) return '';
 
   const sttModels = Array.from(new Set(['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.5-transcribe', ...GEMINI_TEXT_MODELS]));
@@ -6637,8 +6900,11 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
             modelUnavailableUntil.set(model, Date.now() + 2 * 60 * 1000);
             break;
           }
-          if (data.error.code === 429 || data.error.code === 401) {
-            markKeyCooldown(key, 10 * 60 * 1000);
+          if (data.error.code === 401 || data.error.code === 403) {
+            markKeyCooldown(key, 15 * 60 * 1000);
+          } else if (data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED') {
+            const isDailyExhausted = /per\s*day|daily|day/i.test(String(data.error.message || ''));
+            markKeyCooldown(key, isDailyExhausted ? 5 * 60 * 1000 : 60 * 1000);
           }
           continue;
         }
@@ -6662,7 +6928,11 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
 
 // ─── Gemini Multimodal Vision Analyzer for Incoming WhatsApp Images ──────────
 async function analyzeImageBuffer(imgBuffer, mimeType = 'image/jpeg', caption = '', storeName = 'OmniSix AI', sessionKey = null) {
-  const keysToTry = getOrderedKeys(sessionKey);
+  const mergedVoiceKeys = parseGeminiKeysList([
+    ...(Array.isArray(sessionKey) ? sessionKey : (sessionKey ? [sessionKey] : [])),
+    ...collectTenantGeminiKeys(settings, null)
+  ], 25);
+  const keysToTry = getOrderedKeys(mergedVoiceKeys);
   if (!imgBuffer || keysToTry.length === 0) {
     return { isBankSlip: false, imageDescription: '', customerIntent: '' };
   }
@@ -6676,7 +6946,11 @@ async function analyzeImageBuffer(imgBuffer, mimeType = 'image/jpeg', caption = 
 
 // ─── PDF / Document & Short Video Analyzers ───────────────────────────────────
 async function analyzeDocumentBuffer(docBuffer, mimeType = 'application/pdf', fileName = 'Document.pdf', caption = '', storeName = 'OmniSix AI', sessionKey = null) {
-  const keysToTry = getOrderedKeys(sessionKey);
+  const mergedVoiceKeys = parseGeminiKeysList([
+    ...(Array.isArray(sessionKey) ? sessionKey : (sessionKey ? [sessionKey] : [])),
+    ...collectTenantGeminiKeys(settings, null)
+  ], 25);
+  const keysToTry = getOrderedKeys(mergedVoiceKeys);
   const start = Date.now();
   const res = await analyzeDocumentWithGemini(docBuffer, mimeType, fileName, caption, storeName, keysToTry, GEMINI_API_BASE);
   recordAiLog({
@@ -6691,7 +6965,11 @@ async function analyzeDocumentBuffer(docBuffer, mimeType = 'application/pdf', fi
 }
 
 async function analyzeVideoBuffer(videoBuffer, caption = '', storeName = 'OmniSix AI', sessionKey = null) {
-  const keysToTry = getOrderedKeys(sessionKey);
+  const mergedVoiceKeys = parseGeminiKeysList([
+    ...(Array.isArray(sessionKey) ? sessionKey : (sessionKey ? [sessionKey] : [])),
+    ...collectTenantGeminiKeys(settings, null)
+  ], 25);
+  const keysToTry = getOrderedKeys(mergedVoiceKeys);
   const start = Date.now();
   const res = await analyzeVideoWithGemini(videoBuffer, caption, storeName, keysToTry, GEMINI_API_BASE);
   recordAiLog({
@@ -6933,4 +7211,4 @@ app.use((err, req, res, _next) => {
   });
 });
 
-module.exports = { app, server, buildSystemPrompt, checkForOrderTag, getGeminiReply };
+module.exports = { app, server, buildSystemPrompt, checkForOrderTag, getGeminiReply, getOrderedKeys, markKeyCooldown, keyCooldowns, collectTenantGeminiKeys };

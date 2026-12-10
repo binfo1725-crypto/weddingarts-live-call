@@ -4027,32 +4027,52 @@ table tr:hover td {
         <textarea id="setting-closed-msg" class="form-textarea" style="min-height:80px;"></textarea>
       </div>
 
-      <!-- Feature: Customer Self-Service Gemini API Key -->
+      <!-- Feature: Customer Self-Service Multi-Gemini API Key Pool -->
       <div style="background:linear-gradient(135deg, rgba(37,99,235,0.06), rgba(16,185,129,0.06));border:1.5px solid #bfdbfe;border-radius:14px;padding:20px;margin-bottom:24px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:10px;">
           <h4 style="font-size:0.98rem;font-weight:700;color:#1e40af;display:flex;align-items:center;gap:8px;margin:0;">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;display:inline-block;vertical-align:-2px;margin-right:4px;"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg> <span data-i18n="geminiKeyTitle">Google Gemini AI API Key (Customer Self-Service)</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px;display:inline-block;vertical-align:-2px;margin-right:4px;"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg> <span data-i18n="geminiKeyTitle">Google Gemini AI API Keys (Multi-Key Auto-Rotation Pool)</span>
           </h4>
           <span id="gemini-key-status-badge" style="font-size:0.75rem;padding:4px 10px;border-radius:20px;background:#eff6ff;color:#1d4ed8;font-weight:700;border:1px solid #bfdbfe;">
-            Cloud Key Active
+            Cloud Pool Active
           </span>
         </div>
         <p style="font-size:0.82rem;color:var(--text-secondary);margin-bottom:14px;" data-i18n="geminiKeyDesc">
-          ඔබගේම Google Gemini API Key එක ඇතුළත් කර සෘජුව සම්බන්ධ කරන්න. Google AI Studio මගින් 100% නොමිලේ ලබාගත හැක.
+          ඔබගේ Google Gemini API Keys 1ක් හෝ කිහිපයක් (උපරිම 25) මෙහි එක් කරන්න. එක Key එකක limit ආවොත් අනිත් Keys වලට ස්වයංක්‍රීයව මාරු වී (Auto-Rotation) බාධාවකින් තොරව Unlimited Replies ලබා දේ.
         </p>
 
-        <div style="display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;">
-          <div style="position:relative;flex:1;">
-            <input type="password" id="setting-gemini-api-key" class="form-input" placeholder="AQ.Ab8... or AIzaSy..." style="padding-right:40px;font-family:'JetBrains Mono';font-size:0.85rem;">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+          <div style="position:relative;flex:1 1 220px;min-width:0;">
+            <input type="password" id="setting-gemini-api-key" class="form-input" placeholder="AQ.Ab8... හෝ AIzaSy... (Add New Key)" style="padding-right:40px;font-family:'JetBrains Mono';font-size:0.85rem;width:100%;box-sizing:border-box;">
             <button type="button" onclick="toggleApiKeyVisibility()" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#64748b;font-size:1rem;" title="Show/Hide">👁️</button>
           </div>
-          <button type="button" class="btn-primary" onclick="verifyAndSaveGeminiKey()" style="padding:9px 16px;display:flex;align-items:center;gap:6px;font-weight:700;">
-            <span>⚡</span> <span data-i18n="btnVerifyKey">Verify & Save</span>
+          <button type="button" class="btn-primary" onclick="verifyAndSaveGeminiKey()" style="padding:9px 14px;display:inline-flex;align-items:center;gap:6px;font-weight:700;white-space:nowrap;">
+            <span>⚡</span> <span data-i18n="btnVerifyKey">Verify & Add Key</span>
           </button>
           <a href="https://aistudio.google.com/apikey" target="_blank" class="btn-secondary" style="text-decoration:none;padding:9px 14px;display:inline-flex;align-items:center;gap:6px;font-size:0.8rem;white-space:nowrap;">
-            <span>🔗</span> <span data-i18n="getFreeKey">Get Free Key</span>
+            <span>🔗</span> <span data-i18n="getFreeKey">Get Free Keys</span>
           </a>
         </div>
+
+        <details style="margin-top:12px;background:rgba(15,23,42,0.06);border:1px dashed rgba(59,130,246,0.35);border-radius:10px;padding:10px 12px;">
+          <summary style="cursor:pointer;font-size:0.8rem;font-weight:700;color:#2563eb;user-select:none;">
+            ➕ Bulk Add Multiple Keys at Once (Keys කිහිපයක් එකවර Paste කර එක් කරන්න)
+          </summary>
+          <div style="margin-top:10px;">
+            <textarea id="setting-gemini-bulk-keys" class="form-textarea" rows="3" placeholder="AIzaSy... (Key 1)&#10;AIzaSy... (Key 2)&#10;AIzaSy... (Key 3)" style="font-family:'JetBrains Mono';font-size:0.8rem;width:100%;box-sizing:border-box;"></textarea>
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-top:8px;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;color:var(--text-secondary);cursor:pointer;">
+                <input type="checkbox" id="setting-gemini-bulk-verify" checked>
+                <span>Verify each key with Google before adding</span>
+              </label>
+              <button type="button" class="btn-primary" onclick="addBulkGeminiKeys()" style="padding:7px 14px;font-size:0.8rem;font-weight:700;">
+                ➕ Add Multiple Keys
+              </button>
+            </div>
+          </div>
+        </details>
+
+        <div id="gemini-keys-list" style="margin-top:12px;display:flex;flex-direction:column;gap:8px;"></div>
         <div id="gemini-key-alert-msg" class="hidden" style="margin-top:10px;padding:10px 14px;border-radius:8px;font-size:0.82rem;"></div>
       </div>
 
@@ -8069,13 +8089,16 @@ async function loadSettingsForm() {
       if (typeof window.populateWorkingHoursUI === 'function') window.populateWorkingHoursUI(s);
       document.getElementById('setting-closed-msg').value = s.closedMessage || '';
 
-      // Customer Gemini API Key
+      // Customer Multi-Gemini API Key Pool
       const keyInput = document.getElementById('setting-gemini-api-key');
-      const keyBadge = document.getElementById('gemini-key-status-badge');
-      if (keyInput && s.geminiApiKey) {
-        keyInput.value = s.geminiApiKey;
-        if (keyBadge) {
-          keyBadge.textContent = 'Verified & Configured';
+      if (keyInput) keyInput.value = '';
+      if (typeof loadGeminiKeysPool === 'function') {
+        loadGeminiKeysPool();
+      } else {
+        const keyBadge = document.getElementById('gemini-key-status-badge');
+        const cnt = Number(s.geminiApiKeyCount || (s.geminiApiKey ? 1 : 0));
+        if (keyBadge && cnt > 0) {
+          keyBadge.textContent = `${cnt} Key${cnt > 1 ? 's' : ''} Active`;
           keyBadge.style.background = '#ecfdf5';
           keyBadge.style.color = '#059669';
         }
@@ -8149,8 +8172,9 @@ async function loadSettingsForm() {
 
 async function saveSettings(e) {
   e.preventDefault();
+  const typedSingleGeminiKey = document.getElementById('setting-gemini-api-key')?.value?.trim() || '';
   const settings = {
-    geminiApiKey: document.getElementById('setting-gemini-api-key')?.value?.trim() || '',
+    ...(typedSingleGeminiKey && !typedSingleGeminiKey.includes('••••') ? { geminiApiKey: typedSingleGeminiKey } : {}),
     aiName: document.getElementById('setting-ai-name').value,
     aiPersona: document.getElementById('setting-ai-persona').value,
     voiceProfile: document.getElementById('setting-voice-profile').value,
@@ -9301,7 +9325,8 @@ async function verifyGuideGeminiKey() {
       statusEl.style.color = '#059669';
       statusEl.innerHTML = `✅ ${data.message} (${data.model})`;
       const settingInput = document.getElementById('setting-gemini-api-key');
-      if (settingInput) settingInput.value = apiKey;
+      if (settingInput) settingInput.value = '';
+      if (typeof loadGeminiKeysPool === 'function') loadGeminiKeysPool();
       const keyBadge = document.getElementById('gemini-key-status-badge');
       if (keyBadge) {
         keyBadge.textContent = 'Verified & Configured';
@@ -9318,63 +9343,182 @@ async function verifyGuideGeminiKey() {
   }
 }
 
-// ─── Feature: Customer Self-Service Gemini API Key Verification ────────────────
-async function verifyAndSaveGeminiKey() {
-  const input = document.getElementById('setting-gemini-api-key');
+// ─── Feature: Customer Self-Service Multi-Gemini API Key Pool ────────────────
+function showGeminiPoolAlert(message, tone = 'info') {
   const alertEl = document.getElementById('gemini-key-alert-msg');
+  if (!alertEl) return;
+  alertEl.classList.remove('hidden');
+  alertEl.style.display = 'block';
+  if (tone === 'success') {
+    alertEl.style.background = 'rgba(16,185,129,0.15)';
+    alertEl.style.color = '#059669';
+  } else if (tone === 'error') {
+    alertEl.style.background = 'rgba(239,68,68,0.15)';
+    alertEl.style.color = '#dc2626';
+  } else {
+    alertEl.style.background = 'rgba(37,99,235,0.1)';
+    alertEl.style.color = '#60a5fa';
+  }
+  alertEl.textContent = message;
+}
+
+function renderGeminiKeysPool(data) {
+  const listEl = document.getElementById('gemini-keys-list');
   const badgeEl = document.getElementById('gemini-key-status-badge');
-  if (!input) return;
-  const apiKey = input.value.trim();
-  if (!apiKey) {
-    alert('Please enter a Google Gemini API Key first.');
+  const keys = Array.isArray(data?.keys) ? data.keys : [];
+  const total = Number(data?.totalKeys ?? keys.length);
+  const ready = Number(data?.readyKeys ?? keys.filter(k => k.status === 'ready').length);
+
+  if (badgeEl) {
+    if (total > 0) {
+      badgeEl.textContent = `${ready}/${total} Keys Active (Auto-Rotation)`;
+      badgeEl.style.background = ready > 0 ? '#ecfdf5' : '#fef3c7';
+      badgeEl.style.color = ready > 0 ? '#059669' : '#d97706';
+    } else {
+      badgeEl.textContent = data?.hasCloudFallback ? 'Cloud Pool Active (0 Store Keys)' : 'No Store Keys Added';
+      badgeEl.style.background = '#eff6ff';
+      badgeEl.style.color = '#1d4ed8';
+    }
+  }
+
+  if (!listEl) return;
+  if (keys.length === 0) {
+    listEl.innerHTML = `<div style="font-size:0.78rem;color:var(--text-secondary);padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.04);">🔑 තවම Store API Key එකක් එක් කර නැත (${data?.hasCloudFallback ? 'Default Cloud Pool භාවිතා වේ' : 'ඉහතින් Key එකක් හෝ කිහිපයක් එක් කරන්න'}).</div>`;
     return;
   }
 
-  if (alertEl) {
-    alertEl.classList.remove('hidden');
-    alertEl.style.display = 'block';
-    alertEl.style.background = 'rgba(37,99,235,0.1)';
-    alertEl.style.color = '#60a5fa';
-    alertEl.textContent = '⏳ Contacting Google Gemini API...';
+  listEl.innerHTML = keys.map((k, idx) => {
+    const safeId = escapeHtml(String(k.id || ''));
+    const safeMasked = escapeHtml(String(k.masked || '••••'));
+    const isReady = k.status === 'ready';
+    const statusPill = isReady
+      ? `<span style="font-size:0.7rem;padding:2px 8px;border-radius:12px;background:rgba(16,185,129,0.14);color:#10b981;font-weight:700;">🟢 Ready</span>`
+      : `<span style="font-size:0.7rem;padding:2px 8px;border-radius:12px;background:rgba(245,158,11,0.16);color:#f59e0b;font-weight:700;">⏳ Cooldown (${Number(k.cooldownRemainingSec || 0)}s)</span>`;
+    const primaryTag = idx === 0
+      ? `<span style="font-size:0.68rem;padding:2px 6px;border-radius:8px;background:rgba(37,99,235,0.15);color:#3b82f6;font-weight:700;">Primary #1</span>`
+      : `<span style="font-size:0.68rem;padding:2px 6px;border-radius:8px;background:rgba(100,116,139,0.15);color:#64748b;font-weight:700;">Pool #${idx + 1}</span>`;
+    return `
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:rgba(15,23,42,0.05);border:1px solid rgba(148,163,184,0.25);">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+          ${primaryTag}
+          <code style="font-family:'JetBrains Mono';font-size:0.8rem;font-weight:700;">${safeMasked}</code>
+          ${statusPill}
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" class="btn-secondary" onclick="testSavedGeminiKey('${safeId}')" style="padding:4px 9px;font-size:0.74rem;font-weight:700;">⚡ Test</button>
+          <button type="button" class="btn-danger" onclick="removeSavedGeminiKey('${safeId}')" style="padding:4px 9px;font-size:0.74rem;font-weight:700;">🗑️ Remove</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function loadGeminiKeysPool() {
+  try {
+    const res = await fetch('/api/gemini/keys');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.ok) {
+      renderGeminiKeysPool(data);
+    }
+  } catch (_) {}
+}
+
+async function verifyAndSaveGeminiKey() {
+  const input = document.getElementById('setting-gemini-api-key');
+  if (!input) return;
+  const rawInput = input.value.trim();
+  if (!rawInput) {
+    alert('Please enter one or more Google Gemini API Keys first.');
+    return;
   }
 
+  showGeminiPoolAlert('⏳ Contacting Google Gemini API & adding key(s) to pool...', 'info');
+
   try {
-    const res = await fetch('/api/gemini/verify-key', {
+    const res = await fetch('/api/gemini/keys', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey })
+      body: JSON.stringify({ rawKeys: rawInput, verify: true })
     });
     const data = await res.json();
+    renderGeminiKeysPool(data);
     if (data.ok) {
-      if (alertEl) {
-        alertEl.style.background = 'rgba(16,185,129,0.15)';
-        alertEl.style.color = '#059669';
-        alertEl.textContent = `✅ Success: Key verified & saved! Model active: ${data.model}`;
-      }
-      if (badgeEl) {
-        badgeEl.textContent = 'Verified & Active';
-        badgeEl.style.background = '#ecfdf5';
-        badgeEl.style.color = '#059669';
-      }
-      alert('✨ Gemini API Key verified & linked successfully!');
+      input.value = '';
+      const msg = data.addedCount > 0
+        ? `✅ ${data.addedCount} key(s) verified & added! Total active in pool: ${data.totalKeys}${data.duplicateCount ? ` (${data.duplicateCount} duplicate skipped)` : ''}${data.failedCount ? ` (${data.failedCount} failed)` : ''}`
+        : `ℹ️ Key already exists in your pool (Total: ${data.totalKeys}).`;
+      showGeminiPoolAlert(msg, 'success');
     } else {
-      if (alertEl) {
-        alertEl.style.background = 'rgba(239,68,68,0.15)';
-        alertEl.style.color = '#dc2626';
-        alertEl.textContent = '❌ Verification failed: ' + (data.error || 'Invalid Key');
-      }
-      if (badgeEl) {
-        badgeEl.textContent = 'Invalid Key';
-        badgeEl.style.background = '#fef2f2';
-        badgeEl.style.color = '#dc2626';
-      }
+      showGeminiPoolAlert('❌ Verification failed: ' + (data.error || 'Invalid Key'), 'error');
     }
   } catch (err) {
-    if (alertEl) {
-      alertEl.style.display = 'block';
-      alertEl.style.color = '#dc2626';
-      alertEl.textContent = '❌ Network error: ' + err.message;
+    showGeminiPoolAlert('❌ Network error: ' + err.message, 'error');
+  }
+}
+
+async function addBulkGeminiKeys() {
+  const bulkEl = document.getElementById('setting-gemini-bulk-keys');
+  const verifyEl = document.getElementById('setting-gemini-bulk-verify');
+  if (!bulkEl) return;
+  const rawKeys = bulkEl.value.trim();
+  if (!rawKeys) {
+    alert('කරුණාකර Gemini API Keys එකක් හෝ කිහිපයක් ඇතුළත් කරන්න.');
+    return;
+  }
+  const verify = verifyEl ? verifyEl.checked !== false : true;
+  showGeminiPoolAlert(verify ? '⏳ Verifying & adding multiple Gemini keys...' : '⏳ Saving multiple Gemini keys to pool...', 'info');
+
+  try {
+    const res = await fetch('/api/gemini/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rawKeys, verify })
+    });
+    const data = await res.json();
+    renderGeminiKeysPool(data);
+    if (data.ok) {
+      if (data.addedCount > 0) bulkEl.value = '';
+      showGeminiPoolAlert(`✅ Added: ${data.addedCount} | Duplicates: ${data.duplicateCount || 0} | Failed: ${data.failedCount || 0} • Pool Total: ${data.totalKeys}`, 'success');
+    } else {
+      showGeminiPoolAlert('❌ Failed to add keys: ' + (data.error || 'Invalid keys'), 'error');
     }
+  } catch (err) {
+    showGeminiPoolAlert('❌ Network error: ' + err.message, 'error');
+  }
+}
+
+async function testSavedGeminiKey(keyId) {
+  if (!keyId) return;
+  showGeminiPoolAlert('⏳ Testing saved Gemini API Key...', 'info');
+  try {
+    const res = await fetch(`/api/gemini/keys/${encodeURIComponent(keyId)}/test`, { method: 'POST' });
+    const data = await res.json();
+    renderGeminiKeysPool(data);
+    if (data.ok) {
+      showGeminiPoolAlert(`✅ Key verified live & ready! Active model: ${data.model}`, 'success');
+    } else {
+      showGeminiPoolAlert(`❌ Key test failed: ${data.error || 'Quota or Auth error'}`, 'error');
+    }
+  } catch (err) {
+    showGeminiPoolAlert('❌ Network error: ' + err.message, 'error');
+  }
+}
+
+async function removeSavedGeminiKey(keyId) {
+  if (!keyId) return;
+  if (!confirm('මෙම Gemini API Key එක Pool එකෙන් ඉවත් කරන්නද?')) return;
+  try {
+    const res = await fetch(`/api/gemini/keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (data.ok) {
+      renderGeminiKeysPool(data);
+      showGeminiPoolAlert(`🗑️ Key removed. Remaining keys in pool: ${data.totalKeys}`, 'info');
+    } else {
+      showGeminiPoolAlert('❌ ' + (data.error || 'Failed to remove key'), 'error');
+    }
+  } catch (err) {
+    showGeminiPoolAlert('❌ Network error: ' + err.message, 'error');
   }
 }
 

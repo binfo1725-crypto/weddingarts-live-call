@@ -114,6 +114,35 @@ function maskSecret(value) {
   return '••••••••';
 }
 
+function parseGeminiKeysList(input, maxKeys = 25, { deduplicate = true } = {}) {
+  const rawItems = Array.isArray(input) ? input : (typeof input === 'string' ? [input] : []);
+  const out = [];
+  const seen = new Set();
+  for (const item of rawItems) {
+    if (typeof item !== 'string') continue;
+    const parts = item.split(/[\r\n,;\s]+/);
+    for (const part of parts) {
+      const clean = part.trim();
+      if (!clean || (deduplicate && seen.has(clean))) continue;
+      if (deduplicate) seen.add(clean);
+      out.push(clean);
+      if (out.length >= maxKeys) return out;
+    }
+  }
+  return out;
+}
+
+function makeGeminiKeyId(plainKey) {
+  return crypto.createHash('sha256').update(String(plainKey || '').trim()).digest('hex').slice(0, 12);
+}
+
+function maskGeminiKeyPreview(plainKey) {
+  const plain = decryptSecret(plainKey).trim();
+  if (!plain) return '';
+  if (plain.length > 10) return `${plain.slice(0, 6)}••••${plain.slice(-4)}`;
+  return maskSecret(plain);
+}
+
 const SECRET_TOP_KEYS = ['geminiApiKey', 'elevenlabsApiKey', 'azureTtsKey'];
 const SECRET_NESTED_KEYS = [
   ['paymentGateway', 'merchantSecret'],
@@ -181,6 +210,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'googleSheets',
   'widget',
   'geminiApiKey',
+  'geminiApiKeys',
   'datasetSyncUrl',
   'datasetAutoSyncEnabled',
   'datasetLastSyncedAt',
@@ -205,8 +235,41 @@ function sanitizeSettingsUpdate(rawBody = {}, existingSettings = {}) {
   const updates = {};
   if (!rawBody || typeof rawBody !== 'object') return updates;
 
+  const hasGeminiListInput = Object.prototype.hasOwnProperty.call(rawBody, 'geminiApiKeys');
+
   for (const [key, val] of Object.entries(rawBody)) {
     if (FORBIDDEN_OBJ_KEYS.has(key) || !ALLOWED_SETTINGS_KEYS.has(key)) continue;
+
+    if (key === 'geminiApiKeys') {
+      const existingPlain = parseGeminiKeysList([
+        ...(Array.isArray(safeExisting.geminiApiKeys) ? safeExisting.geminiApiKeys : []),
+        safeExisting.geminiApiKey || ''
+      ].map(k => decryptSecret(k).trim()).filter(Boolean), 25);
+      const existingByMask = new Map();
+      for (const ek of existingPlain) {
+        existingByMask.set(maskSecret(ek), ek);
+        existingByMask.set(maskGeminiKeyPreview(ek), ek);
+      }
+
+      const incomingCandidates = parseGeminiKeysList(val, 25);
+      const resolvedPlain = [];
+      const seenPlain = new Set();
+      for (const cand of incomingCandidates) {
+        let actual = cand;
+        if (isMaskedSecret(cand)) {
+          actual = existingByMask.get(cand) || '';
+        }
+        actual = String(actual || '').trim();
+        if (!actual || actual.length < 15 || seenPlain.has(actual)) continue;
+        seenPlain.add(actual);
+        resolvedPlain.push(actual);
+      }
+      updates.geminiApiKeys = resolvedPlain.map(k => encryptSecret(k));
+      if (!Object.prototype.hasOwnProperty.call(rawBody, 'geminiApiKey')) {
+        updates.geminiApiKey = updates.geminiApiKeys[0] || '';
+      }
+      continue;
+    }
 
     if (SECRET_TOP_KEYS.includes(key)) {
       if (isMaskedSecret(val)) {
@@ -239,6 +302,30 @@ function sanitizeSettingsUpdate(rawBody = {}, existingSettings = {}) {
     updates[key] = deepCloneClean(val);
   }
 
+  // Keep single geminiApiKey and multi geminiApiKeys pool synchronized & encrypted
+  if (hasGeminiListInput && Object.prototype.hasOwnProperty.call(updates, 'geminiApiKey')) {
+    const primaryPlain = decryptSecret(updates.geminiApiKey || '').trim();
+    const listPlain = (updates.geminiApiKeys || []).map(k => decryptSecret(k).trim()).filter(Boolean);
+    if (primaryPlain && primaryPlain.length >= 15 && !listPlain.includes(primaryPlain)) {
+      const merged = [primaryPlain, ...listPlain].slice(0, 25);
+      updates.geminiApiKeys = merged.map(k => encryptSecret(k));
+    } else if (!primaryPlain && listPlain.length > 0) {
+      updates.geminiApiKey = updates.geminiApiKeys[0];
+    }
+  } else if (!hasGeminiListInput && Object.prototype.hasOwnProperty.call(updates, 'geminiApiKey')) {
+    const singlePlain = decryptSecret(updates.geminiApiKey || '').trim();
+    const existingListPlain = parseGeminiKeysList(
+      (Array.isArray(safeExisting.geminiApiKeys) ? safeExisting.geminiApiKeys : []).map(k => decryptSecret(k).trim()),
+      25
+    );
+    if (singlePlain && singlePlain.length >= 15) {
+      const merged = [singlePlain, ...existingListPlain.filter(k => k !== singlePlain)].slice(0, 25);
+      updates.geminiApiKeys = merged.map(k => encryptSecret(k));
+    } else if (!singlePlain && existingListPlain.length <= 1) {
+      updates.geminiApiKeys = [];
+    }
+  }
+
   return updates;
 }
 
@@ -249,6 +336,25 @@ function decryptSettingsObject(settingsObj) {
     if (typeof cloned[k] === 'string' && cloned[k].startsWith('enc:v1:')) {
       cloned[k] = decryptSecret(cloned[k]);
     }
+  }
+  const decryptedPool = [];
+  const seen = new Set();
+  if (Array.isArray(cloned.geminiApiKeys)) {
+    for (const item of cloned.geminiApiKeys) {
+      const plain = decryptSecret(item).trim();
+      if (plain && !seen.has(plain)) {
+        seen.add(plain);
+        decryptedPool.push(plain);
+      }
+    }
+  }
+  const singlePlain = String(cloned.geminiApiKey || '').trim();
+  if (singlePlain && !seen.has(singlePlain)) {
+    decryptedPool.unshift(singlePlain);
+  }
+  cloned.geminiApiKeys = decryptedPool.slice(0, 25);
+  if (!cloned.geminiApiKey && cloned.geminiApiKeys.length > 0) {
+    cloned.geminiApiKey = cloned.geminiApiKeys[0];
   }
   for (const [parent, child] of SECRET_NESTED_KEYS) {
     if (cloned[parent] && typeof cloned[parent] === 'object' && typeof cloned[parent][child] === 'string') {
@@ -264,6 +370,10 @@ function maskSettingsForClient(settingsObj) {
   if (!settingsObj || typeof settingsObj !== 'object') return {};
   const cloned = decryptSettingsObject(settingsObj);
   const hasSecrets = {};
+  const rawKeyList = Array.isArray(cloned.geminiApiKeys) ? cloned.geminiApiKeys.filter(k => String(k || '').trim().length > 0) : [];
+  hasSecrets.geminiApiKeys = rawKeyList.length > 0;
+  cloned.geminiApiKeys = rawKeyList.map(k => maskSecret(k));
+  cloned.geminiApiKeyCount = rawKeyList.length;
   for (const k of SECRET_TOP_KEYS) {
     const raw = String(cloned[k] || '').trim();
     hasSecrets[k] = raw.length > 0;
@@ -455,6 +565,9 @@ module.exports = {
   decryptSecret,
   isMaskedSecret,
   maskSecret,
+  parseGeminiKeysList,
+  makeGeminiKeyId,
+  maskGeminiKeyPreview,
   sanitizeSettingsUpdate,
   decryptSettingsObject,
   maskSettingsForClient,

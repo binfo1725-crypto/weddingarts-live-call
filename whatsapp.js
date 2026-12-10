@@ -34,6 +34,29 @@ const {
   buildQuickActionsMenu
 } = require('./deliveryPolicyHelper.js');
 
+function resolveStoreGeminiKeys(settings, biz) {
+  const candidates = [
+    ...(Array.isArray(settings?.geminiApiKeys) ? settings.geminiApiKeys : []),
+    settings?.geminiApiKey,
+    ...(Array.isArray(biz?.geminiApiKeys) ? biz.geminiApiKeys : []),
+    biz?.geminiApiKey,
+    process.env.GEMINI_API_KEY
+  ];
+  const out = [];
+  const seen = new Set();
+  for (const item of candidates) {
+    if (typeof item !== 'string') continue;
+    for (const part of item.split(/[\r\n,;\s]+/)) {
+      const k = part.trim();
+      if (k.length >= 15 && !seen.has(k)) {
+        seen.add(k);
+        out.push(k);
+      }
+    }
+  }
+  return out;
+}
+
 const AUTH_BASE = path.join(__dirname, 'data');
 const DEFAULT_AUTH_DIR = path.join(AUTH_BASE, 'baileys_auth');
 const MULTI_AUTH_DIR = path.join(AUTH_BASE, 'baileys_auth_multi');
@@ -385,11 +408,11 @@ class WhatsAppAccountSession {
                   }
                   const activeBiz = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
                   const settings = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
-                  const geminiKey = settings.geminiApiKey || activeBiz.geminiApiKey || process.env.GEMINI_API_KEY || '';
+                  const geminiKeys = resolveStoreGeminiKeys(settings, activeBiz);
                   if (this.manager.imageAnalyzeHandler) {
-                    slipResult = await this.manager.imageAnalyzeHandler(imgBuffer, rawImgMime, customerOriginalCaption, activeBiz.name, geminiKey || null);
-                  } else if (geminiKey) {
-                    slipResult = await verifyBankSlipWithGeminiVision(imgBuffer, rawImgMime, geminiKey);
+                    slipResult = await this.manager.imageAnalyzeHandler(imgBuffer, rawImgMime, customerOriginalCaption, activeBiz.name, geminiKeys.length > 0 ? geminiKeys : null);
+                  } else if (geminiKeys.length > 0) {
+                    slipResult = await verifyBankSlipWithGeminiVision(imgBuffer, rawImgMime, geminiKeys[0]);
                   }
                   if (slipResult && slipResult.imageDescription) {
                     imageVisionDescription = slipResult.imageDescription + (slipResult.customerIntent ? ` — ${slipResult.customerIntent}` : '');
@@ -434,8 +457,8 @@ class WhatsAppAccountSession {
                   if (this.manager.audioTranscribeHandler) {
                     const activeBizV = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
                     const settingsV = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
-                    const voiceGeminiKey = settingsV.geminiApiKey || activeBizV.geminiApiKey || process.env.GEMINI_API_KEY || '';
-                    const transcribed = await this.manager.audioTranscribeHandler(buffer, audioMsg.mimetype || 'audio/ogg; codecs=opus', voiceGeminiKey || null);
+                    const voiceGeminiKeys = resolveStoreGeminiKeys(settingsV, activeBizV);
+                    const transcribed = await this.manager.audioTranscribeHandler(buffer, audioMsg.mimetype || 'audio/ogg; codecs=opus', voiceGeminiKeys.length > 0 ? voiceGeminiKeys : null);
                     if (transcribed && transcribed.trim().length > 0) {
                       text = transcribed.trim();
                       isVoiceTranscribed = true;
@@ -472,7 +495,7 @@ class WhatsAppAccountSession {
                 if (docBuffer && docBuffer.length > 0 && docBuffer.length <= 6 * 1024 * 1024) {
                   const activeBizD = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
                   const settingsD = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
-                  const docKey = settingsD.geminiApiKey || activeBizD.geminiApiKey || process.env.GEMINI_API_KEY || '';
+                  const docKeys = resolveStoreGeminiKeys(settingsD, activeBizD);
                   if (this.manager.documentAnalyzeHandler) {
                     const docRes = await this.manager.documentAnalyzeHandler(
                       docBuffer,
@@ -480,7 +503,7 @@ class WhatsAppAccountSession {
                       docFileName,
                       customerOriginalCaption,
                       activeBizD.name,
-                      docKey || null
+                      docKeys.length > 0 ? docKeys : null
                     );
                     if (docRes && docRes.isBankSlip) {
                       slipResult = docRes;
@@ -551,8 +574,8 @@ class WhatsAppAccountSession {
                 if (vidBuffer && vidBuffer.length > 0 && vidBuffer.length <= 12 * 1024 * 1024 && this.manager.videoAnalyzeHandler) {
                   const activeBizVid = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
                   const settingsVid = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
-                  const vidKey = settingsVid.geminiApiKey || activeBizVid.geminiApiKey || process.env.GEMINI_API_KEY || '';
-                  const vidRes = await this.manager.videoAnalyzeHandler(vidBuffer, customerOriginalCaption, activeBizVid.name, vidKey || null);
+                  const vidKeys = resolveStoreGeminiKeys(settingsVid, activeBizVid);
+                  const vidRes = await this.manager.videoAnalyzeHandler(vidBuffer, customerOriginalCaption, activeBizVid.name, vidKeys.length > 0 ? vidKeys : null);
                   if (vidRes && vidRes.videoSummary) {
                     videoSummary = vidRes.videoSummary + (vidRes.customerIntent ? ` — ${vidRes.customerIntent}` : '');
                   }
@@ -654,8 +677,9 @@ class WhatsAppAccountSession {
               ? `🎤 ${text.trim()}`
               : (isImage ? (customerOriginalCaption ? `📷 ${customerOriginalCaption}` : '📷 [Customer Sent an Image]') : text.trim());
             const preSettings = (db.getTenantSettings && db.getTenantSettings(activeBiz.id)) || db.getSettings();
+            const preKeys = resolveStoreGeminiKeys(preSettings, activeBiz);
             const voiceExtractedOrder = (isVoiceNote && !isVoiceUnclear)
-              ? await extractStructuredOrderFromText(text.trim(), db.getProducts(activeBiz.id), preSettings?.geminiApiKey).catch(() => null)
+              ? await extractStructuredOrderFromText(text.trim(), db.getProducts(activeBiz.id), preKeys).catch(() => null)
               : null;
             db.addChatMessage(
               senderPhone,
@@ -800,13 +824,15 @@ class WhatsAppAccountSession {
                   voiceModePre === 'both' ||
                   (voiceModePre === 'auto' && isVoiceNote)
                 );
-                const tempSess = {
+                  const resolvedStoreKeys = resolveStoreGeminiKeys(bizSettings, activeBiz);
+                  const tempSess = {
                   storeName: activeBiz.name,
                   businessId: activeBiz.id,
                   business: activeBiz,
                   customerName: senderName,
                   customerPhone: senderPhone,
-                  apiKey: bizSettings.geminiApiKey || activeBiz.geminiApiKey || settings.geminiApiKey || '',
+                  apiKey: resolvedStoreKeys[0] || '',
+                  apiKeys: resolvedStoreKeys,
                   dataset: activeBiz.dataset,
                   isWhatsApp: true,
                   isVoiceCall: false,
@@ -981,8 +1007,8 @@ class WhatsAppAccountSession {
               if (shouldReplyVoice && this.manager.voiceSynthesizeHandler) {
                 try {
                   const preferredVoice = settings.voiceProfile || activeBiz.voice || 'Leda';
-                  const customKey = settings.geminiApiKey || activeBiz.geminiApiKey;
-                  const voiceRes = await this.manager.voiceSynthesizeHandler(cleanSpokenReply || aiReply, preferredVoice, customKey, settings);
+                  const customKeys = resolveStoreGeminiKeys(settings, activeBiz);
+                  const voiceRes = await this.manager.voiceSynthesizeHandler(cleanSpokenReply || aiReply, preferredVoice, customKeys.length > 0 ? customKeys : null, settings);
                   if (voiceRes && voiceRes.audioBase64) {
                     voiceAudioBase64 = voiceRes.audioBase64;
                     voiceMimeType = voiceRes.mimeType || 'audio/wav';
