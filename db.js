@@ -1842,6 +1842,52 @@ class Database {
     };
   }
 
+  normalizePhoneNumber(raw) {
+    let digits = String(raw || '').replace(/\D/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.startsWith('0') && digits.length === 10) digits = '94' + digits.slice(1);
+    else if (digits.length === 9 && digits.startsWith('7')) digits = '94' + digits;
+    return digits;
+  }
+
+  findLicensesByPhone(rawPhone) {
+    const cleanPhone = this.normalizePhoneNumber(rawPhone);
+    if (!cleanPhone || cleanPhone.length < 9) return [];
+
+    const seenKeys = new Set();
+    const matched = [];
+    for (const raw of (this.data.licenses || [])) {
+      if (!raw || !raw.key) continue;
+      const upperKey = String(raw.key).trim().toUpperCase();
+      if (seenKeys.has(upperKey)) continue;
+
+      let isMatch = this.normalizePhoneNumber(raw.clientPhone) === cleanPhone;
+      if (!isMatch && raw.businessId) {
+        const biz = this.getBusiness(raw.businessId);
+        if (biz) {
+          isMatch =
+            this.normalizePhoneNumber(biz.phone) === cleanPhone ||
+            this.normalizePhoneNumber(biz.whatsappPhone) === cleanPhone ||
+            this.normalizePhoneNumber(biz.trialPhone) === cleanPhone;
+        }
+      }
+      if (!isMatch) continue;
+
+      const resolved = this.getLicenseByKey(raw.key);
+      if (!resolved || resolved.status === 'Revoked') continue;
+      seenKeys.add(upperKey);
+      matched.push(resolved);
+    }
+
+    matched.sort((a, b) => {
+      const aActive = a.status === 'Active' ? 1 : 0;
+      const bActive = b.status === 'Active' ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+    });
+    return matched;
+  }
+
   generateLicense({ plan = '1M_STARTER', clientName = '', clientPhone = '', notes = '', businessId = null }) {
     if (!this.data.licenses) this.data.licenses = [];
     

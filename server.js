@@ -442,6 +442,18 @@ const staffLoginLimiter = createRateLimiter({
 });
 const staffFailureTracker = new Map(); // username -> { count, lockedUntil }
 
+const licenseRecoveryRequestLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 8,
+  message: 'Too many recovery requests. Please wait 15 minutes before trying again.'
+});
+const licenseRecoveryVerifyLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 15,
+  message: 'Too many OTP verification attempts. Please wait 15 minutes.'
+});
+const licenseRecoveryOtps = new Map(); // normalizedPhone -> { otpHash, expiresAt, cooldownUntil, attempts, keys }
+
 const datasetUploadLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000,
   maxRequests: 10,
@@ -557,6 +569,11 @@ app.get(['/portal-login', '/portal/login', '/portal-login.html'], (req, res) => 
 app.get(['/portal-signup', '/portal/signup', '/signup', '/portal-signup.html'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
   res.sendFile(path.join(__dirname, 'public', 'portal-signup.html'));
+});
+
+app.get(['/forgot-license', '/forgot-key', '/portal-forgot-key', '/forgot-license.html'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+  res.sendFile(path.join(__dirname, 'public', 'forgot-license.html'));
 });
 
 app.get('/portal', (req, res) => {
@@ -832,6 +849,198 @@ function normalizeTrialPhone(raw) {
   else if (digits.length === 9 && digits.startsWith('7')) digits = '94' + digits;
   return digits;
 }
+
+function maskPhoneForDisplay(cleanPhone) {
+  const d = String(cleanPhone || '');
+  if (d.length <= 6) return '+' + d;
+  if (d.startsWith('94') && d.length >= 11) {
+    return `+94 ${d.slice(2, 4)} ••• ${d.slice(-4)}`;
+  }
+  return `+${d.slice(0, 2)} ••• ${d.slice(-4)}`;
+}
+
+function hashRecoveryOtp(phone, otp) {
+  return crypto.createHash('sha256').update(`${phone}:${otp}`).digest();
+}
+
+app.post('/api/auth/forgot-license/request', licenseRecoveryRequestLimiter, async (req, res) => {
+  const { phone } = req.body || {};
+  const cleanPhone = normalizeTrialPhone(phone);
+  if (!cleanPhone || cleanPhone.length < 9) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Please enter a valid Mobile / WhatsApp number (වලංගු දුරකථන අංකයක් ඇතුළත් කරන්න).'
+    });
+  }
+
+  const now = Date.now();
+  for (const [k, v] of licenseRecoveryOtps.entries()) {
+    if (!v || v.expiresAt <= now) licenseRecoveryOtps.delete(k);
+  }
+
+  const existing = licenseRecoveryOtps.get(cleanPhone);
+  if (existing && existing.cooldownUntil > now) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((existing.cooldownUntil - now) / 1000));
+    return res.status(429).json({
+      ok: false,
+      retryAfterSeconds,
+      error: `Please wait ${retryAfterSeconds}s before requesting another OTP (තත්පර ${retryAfterSeconds}කින් නැවත උත්සාහ කරන්න).`
+    });
+  }
+
+  const matches = db.findLicensesByPhone(cleanPhone);
+  if (!matches || matches.length === 0) {
+    return res.status(404).json({
+      ok: false,
+      error: 'මෙම දුරකථන අංකයට සම්බන්ධ සක්‍රීය License Key එකක් හමු නොවීය. ලියාපදිංචි වූ අංකය පරීක්ෂා කරන්න හෝ Support අමතන්න.'
+    });
+  }
+
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const otpText =
+    `🔐 *OmniSix AI — License Recovery OTP*\n\n` +
+    `ඔබේ රහස් කේතය (OTP): *${otp}*\n` +
+    `මෙය විනාඩි 5ක් සඳහා පමණක් වලංගු වේ.\n\n` +
+    `_ඔබ මෙය ඉල්ලුම් නොකළේ නම් මෙම පණිවිඩය නොසලකා හරින්න._`;
+
+  let sendRes = null;
+  try {
+    sendRes = await waEngine.sendTextMessage(cleanPhone, otpText);
+  } catch (_) {
+    sendRes = { ok: false };
+  }
+
+  if (!sendRes || !sendRes.ok) {
+    return res.status(503).json({
+      ok: false,
+      whatsappOffline: true,
+      error: 'WhatsApp OTP සේවාව තාවකාලිකව ක්‍රියා විරහිතයි. කරුණාකර පහත WhatsApp Support හරහා ඔබේ License Key එක ලබාගන්න.'
+    });
+  }
+
+  licenseRecoveryOtps.set(cleanPhone, {
+    otpHash: hashRecoveryOtp(cleanPhone, otp),
+    expiresAt: now + 5 * 60 * 1000,
+    cooldownUntil: now + 60 * 1000,
+    attempts: 0,
+    keys: matches.map(m => m.key)
+  });
+
+  db.logAuditEvent({
+    type: 'LICENSE_RECOVERY_OTP_SENT',
+    actor: maskPhoneForDisplay(cleanPhone),
+    ip: req.ip || '',
+    status: 'SUCCESS',
+    details: { keyCount: matches.length }
+  });
+
+  res.json({
+    ok: true,
+    maskedPhone: maskPhoneForDisplay(cleanPhone),
+    expiresInSeconds: 300,
+    cooldownSeconds: 60,
+    message: '✅ රහස් කේතය (OTP) ඔබේ WhatsApp අංකයට යවන ලදී!'
+  });
+});
+
+app.post('/api/auth/forgot-license/verify', licenseRecoveryVerifyLimiter, async (req, res) => {
+  const { phone, otp } = req.body || {};
+  const cleanPhone = normalizeTrialPhone(phone);
+  const cleanOtp = String(otp || '').replace(/\D/g, '');
+
+  if (!cleanPhone || cleanPhone.length < 9 || cleanOtp.length !== 6) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Valid Mobile number and 6-digit OTP are required (වලංගු අංකය සහ ඉලක්කම් 6ක OTP එක ඇතුළත් කරන්න).'
+    });
+  }
+
+  const now = Date.now();
+  const entry = licenseRecoveryOtps.get(cleanPhone);
+  if (!entry || entry.expiresAt <= now) {
+    if (entry) licenseRecoveryOtps.delete(cleanPhone);
+    return res.status(400).json({
+      ok: false,
+      error: 'OTP කල් ඉකුත් වී ඇත. කරුණාකර නව OTP එකක් ලබාගන්න.'
+    });
+  }
+
+  if (entry.attempts >= 5) {
+    licenseRecoveryOtps.delete(cleanPhone);
+    return res.status(429).json({
+      ok: false,
+      error: 'වැරදි උත්සාහයන් වැඩි බැවින් OTP අවලංගු කරන ලදී. නව OTP එකක් ලබාගන්න.'
+    });
+  }
+
+  const candidateHash = hashRecoveryOtp(cleanPhone, cleanOtp);
+  const isValid =
+    candidateHash.length === entry.otpHash.length &&
+    crypto.timingSafeEqual(candidateHash, entry.otpHash);
+
+  if (!isValid) {
+    entry.attempts += 1;
+    if (entry.attempts >= 5) {
+      licenseRecoveryOtps.delete(cleanPhone);
+      return res.status(429).json({
+        ok: false,
+        error: 'වැරදි උත්සාහයන් වැඩි බැවින් OTP අවලංගු කරන ලදී. නව OTP එකක් ලබාගන්න.'
+      });
+    }
+    const remainingAttempts = 5 - entry.attempts;
+    return res.status(401).json({
+      ok: false,
+      remainingAttempts,
+      error: `වැරදි OTP කේතයකි. තව උත්සාහයන් ${remainingAttempts}ක් ඉතිරිය.`
+    });
+  }
+
+  // Single-use OTP: invalidate immediately before releasing recovered keys
+  licenseRecoveryOtps.delete(cleanPhone);
+
+  const recoveredList = [];
+  for (const k of (entry.keys || [])) {
+    const fresh = db.getLicenseByKey(k);
+    if (!fresh || fresh.status === 'Revoked') continue;
+    const biz = fresh.businessId ? db.getBusiness(fresh.businessId) : null;
+    const ownerAcc = fresh.businessId ? db.getPortalOwnerAccount(fresh.businessId) : null;
+    recoveredList.push({
+      key: fresh.key,
+      plan: fresh.plan,
+      planLabel: fresh.planLabel || fresh.plan,
+      status: fresh.status,
+      expiresAt: fresh.expiresAt,
+      daysLeft: fresh.daysLeft,
+      storeName: (biz && biz.name) || fresh.clientName || 'Store',
+      hasPortalAccount: !!ownerAcc,
+      portalUsername: ownerAcc ? ownerAcc.username : null
+    });
+  }
+
+  const lines = recoveredList.map(item =>
+    `🏪 *${item.storeName}* (${item.status})\n🔑 Key: \`${item.key}\`\n📅 Expires: ${new Date(item.expiresAt).toLocaleDateString()}`
+  );
+  if (lines.length > 0) {
+    const backupMsg =
+      `✅ *OmniSix AI — Recovered License Key(s)*\n\n` +
+      lines.join('\n\n') +
+      `\n\nSign In / Sign Up සඳහා මෙම License Key එක ආරක්ෂිතව භාවිතා කරන්න.`;
+    waEngine.sendTextMessage(cleanPhone, backupMsg).catch(() => {});
+  }
+
+  db.logAuditEvent({
+    type: 'LICENSE_KEY_RECOVERED_VIA_OTP',
+    actor: maskPhoneForDisplay(cleanPhone),
+    ip: req.ip || '',
+    status: 'SUCCESS',
+    details: { keyCount: recoveredList.length }
+  });
+
+  res.json({
+    ok: true,
+    licenses: recoveredList
+  });
+});
 
 app.post('/api/auth/free-trial', freeTrialLimiter, (req, res) => {
   const { clientName, clientPhone } = req.body || {};

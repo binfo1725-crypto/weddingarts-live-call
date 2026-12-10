@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OmniSix AI • Forgot License Key</title>
+  <link rel="icon" type="image/png" href="/app-icon.png">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/app-icon-round.png">
+  <meta name="theme-color" content="#10b981">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="OmniSix AI">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <script>
+    try {
+      if (localStorage.getItem('omnisix_pro_theme') === 'light') {
+        document.documentElement.setAttribute('data-pro-theme', 'light');
+      }
+    } catch (_) {}
+  </script>
+  <style>
+    :root {
+      --pl-bg: #09090b;
+      --pl-card: #111115;
+      --pl-surface: #141418;
+      --pl-border: rgba(255, 255, 255, 0.09);
+      --pl-text: #fafafa;
+      --pl-muted: #a1a1aa;
+      --pl-accent: #10b981;
+      --pl-accent-hover: #059669;
+      --pl-danger: #f43f5e;
+    }
+    html[data-pro-theme="light"] {
+      --pl-bg: #f8fafc;
+      --pl-card: #ffffff;
+      --pl-surface: #f1f5f9;
+      --pl-border: #e2e8f0;
+      --pl-text: #0f172a;
+      --pl-muted: #64748b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: var(--pl-bg);
+      color: var(--pl-text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      min-height: 100vh;
+      max-width: 100vw;
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 14px;
+    }
+
+    .pl-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--pl-card);
+      border: 1px solid var(--pl-border);
+      border-radius: 18px;
+      padding: 28px 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    html[data-pro-theme="light"] .pl-card {
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    }
+
+    .pl-header {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    .pl-logo-row {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .pl-logo-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+      color: #ffffff;
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 800;
+      font-size: 1.3rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pl-title {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.32rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    .pl-sub {
+      font-size: 0.82rem;
+      color: var(--pl-muted);
+      margin-top: 4px;
+      line-height: 1.45;
+    }
+
+    .pl-alert {
+      display: none;
+      padding: 11px 12px;
+      border-radius: 10px;
+      font-size: 0.81rem;
+      font-weight: 600;
+      margin-bottom: 16px;
+      line-height: 1.45;
+    }
+    .pl-alert.error {
+      background: rgba(244, 63, 94, 0.12);
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      color: #fda4af;
+    }
+    html[data-pro-theme="light"] .pl-alert.error {
+      color: #be123c;
+    }
+    .pl-alert.success {
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #34d399;
+    }
+    html[data-pro-theme="light"] .pl-alert.success {
+      color: #047857;
+    }
+
+    .pl-setup-banner {
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+      border-radius: 11px;
+      padding: 11px 13px;
+      margin-bottom: 14px;
+      font-size: 0.81rem;
+      line-height: 1.45;
+      color: #34d399;
+    }
+    html[data-pro-theme="light"] .pl-setup-banner {
+      color: #047857;
+    }
+
+    .pl-support-box {
+      background: rgba(245, 158, 11, 0.1);
+      border: 1px solid rgba(245, 158, 11, 0.32);
+      border-radius: 12px;
+      padding: 12px 13px;
+      margin-top: 14px;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      color: #fcd34d;
+    }
+    html[data-pro-theme="light"] .pl-support-box {
+      color: #b45309;
+    }
+
+    .pl-field {
+      margin-bottom: 14px;
+    }
+    .pl-label {
+      display: block;
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--pl-muted);
+      margin-bottom: 6px;
+    }
+    .pl-input {
+      width: 100%;
+      height: 44px;
+      padding: 0 13px;
+      background: var(--pl-surface);
+      border: 1px solid var(--pl-border);
+      border-radius: 10px;
+      color: var(--pl-text);
+      font-size: 14.5px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.14s ease;
+    }
+    .pl-input:focus {
+      border-color: var(--pl-accent);
+    }
+    .pl-input.otp {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      text-align: center;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: 0.28em;
+    }
+
+    .pl-btn-primary {
+      width: 100%;
+      height: 44px;
+      border: none;
+      border-radius: 10px;
+      background: var(--pl-accent);
+      color: #042f1e;
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      transition: background-color 0.14s ease;
+    }
+    .pl-btn-primary:hover:not(:disabled) {
+      background: var(--pl-accent-hover);
+      color: #ffffff;
+    }
+    .pl-btn-primary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    html[data-pro-theme="light"] .pl-btn-primary {
+      color: #ffffff;
+    }
+
+    .pl-btn-secondary {
+      width: 100%;
+      height: 40px;
+      margin-top: 10px;
+      border: 1px solid var(--pl-border);
+      border-radius: 10px;
+      background: var(--pl-surface);
+      color: var(--pl-text);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      text-decoration: none;
+    }
+    .pl-btn-secondary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .rec-card {
+      background: var(--pl-surface);
+      border: 1px solid var(--pl-border);
+      border-radius: 13px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .rec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+    .rec-store {
+      font-weight: 700;
+      font-size: 0.94rem;
+      color: var(--pl-text);
+    }
+    .rec-badge {
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399;
+    }
+    .rec-badge.expired {
+      background: rgba(244, 63, 94, 0.16);
+      color: #fda4af;
+    }
+    html[data-pro-theme="light"] .rec-badge {
+      color: #047857;
+    }
+    html[data-pro-theme="light"] .rec-badge.expired {
+      color: #be123c;
+    }
+    .rec-meta {
+      font-size: 0.76rem;
+      color: var(--pl-muted);
+      margin-bottom: 10px;
+    }
+    .rec-key-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--pl-card);
+      border: 1px solid var(--pl-border);
+      border-radius: 9px;
+      padding: 9px 10px;
+      margin-bottom: 10px;
+    }
+    .rec-key-val {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--pl-accent);
+      word-break: break-all;
+    }
+    .rec-copy-btn {
+      flex-shrink: 0;
+      border: 1px solid var(--pl-border);
+      background: var(--pl-surface);
+      color: var(--pl-text);
+      border-radius: 7px;
+      padding: 5px 9px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .rec-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .rec-actions button {
+      min-height: 38px;
+      height: auto;
+      padding: 8px 10px;
+      font-size: 0.8rem;
+      margin-top: 0;
+    }
+
+    .pl-footer {
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid var(--pl-border);
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--pl-muted);
+      line-height: 1.55;
+    }
+    .pl-footer a {
+      color: var(--pl-accent);
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .pl-footer a:hover {
+      text-decoration: underline;
+    }
+
+    .hidden { display: none !important; }
+    @media (max-width: 480px) {
+      .pl-card { padding: 22px 16px; }
+      input, button { font-size: 16px !important; }
+      .pl-input.otp { font-size: 1.2rem !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="pl-card">
+    <div class="pl-header">
+      <div class="pl-logo-row">
+        <div class="pl-logo-badge">6</div>
+        <div class="pl-title">OMNISIX AI</div>
+      </div>
+      <p class="pl-sub">Recover Forgotten License Key (දුරකථන අංකයෙන් Key එක ලබාගන්න)</p>
+    </div>
+
+    <div id="fl-alert-error" class="pl-alert error"></div>
+    <div id="fl-alert-success" class="pl-alert success"></div>
+
+    <!-- Step 1: Enter Mobile / WhatsApp Number -->
+    <form id="forgot-phone-form" onsubmit="handleRequestOtp(event)">
+      <div class="pl-field">
+        <label class="pl-label" for="recovery-phone">Registered Mobile / WhatsApp Number (ලියාපදිංචි අංකය)</label>
+        <input
+          type="tel"
+          id="recovery-phone"
+          class="pl-input"
+          placeholder="077 123 4567"
+          required
+          autocomplete="tel"
+        >
+      </div>
+      <button type="submit" id="btn-send-otp" class="pl-btn-primary">
+        <span>Send WhatsApp OTP</span>
+      </button>
+
+      <div id="recovery-support-fallback" class="pl-support-box hidden">
+        <div style="margin-bottom:8px;">
+          WhatsApp OTP සේවාව මේ මොහොතේ ක්‍රියා විරහිතයි. පහත button එක click කර Support කණ්ඩායමෙන් ඔබේ License Key එක ඉල්ලුම් කරන්න:
+        </div>
+        <a id="recovery-support-wa-link" href="https://wa.me/94762107801" target="_blank" rel="noopener noreferrer" class="pl-btn-primary" style="height:38px;font-size:0.82rem;">
+          <span>💬 Request Key via WhatsApp Support</span>
+        </a>
+      </div>
+    </form>
+
+    <!-- Step 2: Verify 6-Digit WhatsApp OTP -->
+    <form id="forgot-otp-form" class="hidden" onsubmit="handleVerifyOtp(event)">
+      <div class="pl-setup-banner">
+        <span>📲 OTP කේතය </span>
+        <strong id="otp-masked-phone">+94 77 ••• 4567</strong>
+        <span> WhatsApp අංකයට යවන ලදී (විනාඩි 5ක් වලංගුයි).</span>
+      </div>
+
+      <div class="pl-field">
+        <label class="pl-label" for="recovery-otp">6-Digit OTP Code (ඉලක්කම් 6ක රහස් කේතය)</label>
+        <input
+          type="text"
+          id="recovery-otp"
+          class="pl-input otp"
+          inputmode="numeric"
+          maxlength="6"
+          placeholder="••••••"
+          required
+          autocomplete="one-time-code"
+        >
+      </div>
+
+      <button type="submit" id="btn-verify-otp" class="pl-btn-primary">
+        <span>Verify OTP &amp; Recover Key</span>
+      </button>
+
+      <button type="button" id="btn-resend-otp" class="pl-btn-secondary" onclick="resendRecoveryOtp()">
+        Resend OTP
+      </button>
+      <button type="button" class="pl-btn-secondary" onclick="resetToPhoneStep()">
+        Change Mobile Number
+      </button>
+    </form>
+
+    <!-- Step 3: Recovered License Keys -->
+    <div id="forgot-result-panel" class="hidden">
+      <div class="pl-setup-banner">
+        🎉 ඔබේ License Key එක සාර්ථකව තහවුරු විය! (WhatsApp වෙතද පිටපතක් යවන ලදී)
+      </div>
+      <div id="recovered-keys-container"></div>
+      <button type="button" class="pl-btn-secondary" onclick="resetToPhoneStep()">
+        Recover Another Number
+      </button>
+    </div>
+
+    <div class="pl-footer">
+      <div><a href="/portal-login">Back to Sign In (/portal-login)</a> &bull; <a href="/portal-signup">Create Account (/portal-signup)</a></div>
+      <div style="margin-top:6px;">
+        License උදව් සඳහා <a href="https://wa.me/94762107801" target="_blank" rel="noopener noreferrer">WhatsApp Support (+94 76 210 7801)</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let activeRecoveryPhone = '';
+    let resendTimerHandle = null;
+
+    function showRecoveryAlert(kind, msg) {
+      const err = document.getElementById('fl-alert-error');
+      const ok = document.getElementById('fl-alert-success');
+      err.style.display = 'none';
+      ok.style.display = 'none';
+      if (!msg) return;
+      const box = kind === 'error' ? err : ok;
+      box.textContent = msg;
+      box.style.display = 'block';
+    }
+
+    function stopResendCooldown() {
+      if (resendTimerHandle) {
+        clearInterval(resendTimerHandle);
+        resendTimerHandle = null;
+      }
+    }
+
+    function startResendCooldown(seconds) {
+      stopResendCooldown();
+      const btn = document.getElementById('btn-resend-otp');
+      if (!btn) return;
+      let rem = Math.max(0, parseInt(seconds, 10) || 60);
+      const paint = () => {
+        if (rem <= 0) {
+          stopResendCooldown();
+          btn.disabled = false;
+          btn.textContent = 'Resend OTP';
+        } else {
+          btn.disabled = true;
+          btn.textContent = `Resend OTP (${rem}s)`;
+        }
+      };
+      paint();
+      resendTimerHandle = setInterval(() => {
+        rem -= 1;
+        paint();
+      }, 1000);
+    }
+
+    function resetToPhoneStep() {
+      stopResendCooldown();
+      showRecoveryAlert(null, '');
+      document.getElementById('forgot-otp-form').classList.add('hidden');
+      document.getElementById('forgot-result-panel').classList.add('hidden');
+      document.getElementById('forgot-phone-form').classList.remove('hidden');
+      document.getElementById('recovery-support-fallback').classList.add('hidden');
+      document.getElementById('recovery-otp').value = '';
+    }
+
+    async function sendOtpRequest(phoneValue) {
+      const res = await fetch('/api/auth/forgot-license/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: phoneValue })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        const err = new Error(data.error || 'Could not send WhatsApp OTP.');
+        err.whatsappOffline = !!data.whatsappOffline;
+        err.retryAfterSeconds = data.retryAfterSeconds || 0;
+        throw err;
+      }
+      return data;
+    }
+
+    async function handleRequestOtp(e) {
+      e.preventDefault();
+      const phoneInput = document.getElementById('recovery-phone');
+      const phone = phoneInput.value.trim();
+      const btn = document.getElementById('btn-send-otp');
+      const fallbackBox = document.getElementById('recovery-support-fallback');
+      fallbackBox.classList.add('hidden');
+      showRecoveryAlert(null, '');
+      btn.disabled = true;
+      btn.innerHTML = '<span>Sending OTP...</span>';
+
+      try {
+        const data = await sendOtpRequest(phone);
+        activeRecoveryPhone = phone;
+        document.getElementById('otp-masked-phone').textContent = data.maskedPhone || phone;
+        document.getElementById('forgot-phone-form').classList.add('hidden');
+        document.getElementById('forgot-result-panel').classList.add('hidden');
+        document.getElementById('forgot-otp-form').classList.remove('hidden');
+        startResendCooldown(data.cooldownSeconds || 60);
+        showRecoveryAlert('success', data.message || 'WhatsApp OTP sent!');
+        document.getElementById('recovery-otp').focus();
+      } catch (err) {
+        showRecoveryAlert('error', err.message);
+        if (err.whatsappOffline) {
+          const waLink = document.getElementById('recovery-support-wa-link');
+          if (waLink) {
+            const msg = `Hello OmniSix AI Support, I forgot my License Key for mobile number: ${phone}`;
+            waLink.href = `https://wa.me/94762107801?text=${encodeURIComponent(msg)}`;
+          }
+          fallbackBox.classList.remove('hidden');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Send WhatsApp OTP</span>';
+      }
+    }
+
+    async function resendRecoveryOtp() {
+      if (!activeRecoveryPhone) return;
+      const btn = document.getElementById('btn-resend-otp');
+      showRecoveryAlert(null, '');
+      btn.disabled = true;
+      btn.textContent = 'Sending...';
+      try {
+        const data = await sendOtpRequest(activeRecoveryPhone);
+        startResendCooldown(data.cooldownSeconds || 60);
+        showRecoveryAlert('success', data.message || 'New WhatsApp OTP sent!');
+      } catch (err) {
+        showRecoveryAlert('error', err.message);
+        if (err.retryAfterSeconds > 0) {
+          startResendCooldown(err.retryAfterSeconds);
+        } else {
+          btn.disabled = false;
+          btn.textContent = 'Resend OTP';
+        }
+      }
+    }
+
+    function renderRecoveredLicenses(licenses) {
+      const container = document.getElementById('recovered-keys-container');
+      container.innerHTML = '';
+
+      for (const lic of (licenses || [])) {
+        const card = document.createElement('div');
+        card.className = 'rec-card';
+
+        const head = document.createElement('div');
+        head.className = 'rec-head';
+
+        const storeEl = document.createElement('div');
+        storeEl.className = 'rec-store';
+        storeEl.textContent = lic.storeName || 'Store';
+
+        const badgeEl = document.createElement('span');
+        badgeEl.className = lic.status === 'Expired' ? 'rec-badge expired' : 'rec-badge';
+        badgeEl.textContent = `${String(lic.plan || 'PLAN').toUpperCase()} • ${lic.status || 'Active'}`;
+
+        head.appendChild(storeEl);
+        head.appendChild(badgeEl);
+        card.appendChild(head);
+
+        const metaEl = document.createElement('div');
+        metaEl.className = 'rec-meta';
+        const expText = lic.expiresAt ? new Date(lic.expiresAt).toLocaleDateString() : '-';
+        metaEl.textContent = `Expires: ${expText}${lic.portalUsername ? ` • Username: ${lic.portalUsername}` : ''}`;
+        card.appendChild(metaEl);
+
+        const keyRow = document.createElement('div');
+        keyRow.className = 'rec-key-row';
+
+        const keyVal = document.createElement('div');
+        keyVal.className = 'rec-key-val';
+        keyVal.textContent = lic.key || '';
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'rec-copy-btn';
+        copyBtn.textContent = '📋 Copy Key';
+        copyBtn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(lic.key || '');
+            copyBtn.textContent = '✅ Copied';
+            setTimeout(() => { copyBtn.textContent = '📋 Copy Key'; }, 1800);
+          } catch (_) {
+            copyBtn.textContent = 'Copy Failed';
+          }
+        });
+
+        keyRow.appendChild(keyVal);
+        keyRow.appendChild(copyBtn);
+        card.appendChild(keyRow);
+
+        if (lic.status === 'Active') {
+          const actions = document.createElement('div');
+          actions.className = 'rec-actions';
+
+          const signupBtn = document.createElement('button');
+          signupBtn.type = 'button';
+          signupBtn.className = 'pl-btn-primary';
+          signupBtn.textContent = '✨ Sign Up';
+          signupBtn.addEventListener('click', () => {
+            try {
+              sessionStorage.setItem('omnisix_verified_license_key', lic.key || '');
+              sessionStorage.setItem('omnisix_verified_store_name', lic.storeName || 'Your Store');
+              sessionStorage.setItem('omnisix_verified_has_account', lic.hasPortalAccount ? '1' : '0');
+              sessionStorage.setItem('omnisix_verified_portal_username', lic.portalUsername || '');
+            } catch (_) {}
+            window.location.href = '/portal-signup';
+          });
+
+          const signinBtn = document.createElement('button');
+          signinBtn.type = 'button';
+          signinBtn.className = 'pl-btn-secondary';
+          signinBtn.textContent = '🔐 Sign In';
+          signinBtn.addEventListener('click', () => {
+            try {
+              if (lic.portalUsername) {
+                localStorage.setItem('omnisix_portal_saved_user', lic.portalUsername);
+              }
+            } catch (_) {}
+            window.location.href = '/portal-login';
+          });
+
+          actions.appendChild(signupBtn);
+          actions.appendChild(signinBtn);
+          card.appendChild(actions);
+        }
+
+        container.appendChild(card);
+      }
+    }
+
+    async function handleVerifyOtp(e) {
+      e.preventDefault();
+      const otpVal = document.getElementById('recovery-otp').value.replace(/\D/g, '');
+      const btn = document.getElementById('btn-verify-otp');
+      showRecoveryAlert(null, '');
+      btn.disabled = true;
+      btn.innerHTML = '<span>Verifying OTP...</span>';
+
+      try {
+        const res = await fetch('/api/auth/forgot-license/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: activeRecoveryPhone, otp: otpVal })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'OTP verification failed.');
+        }
+
+        stopResendCooldown();
+        renderRecoveredLicenses(data.licenses || []);
+        document.getElementById('forgot-otp-form').classList.add('hidden');
+        document.getElementById('forgot-result-panel').classList.remove('hidden');
+      } catch (err) {
+        showRecoveryAlert('error', err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Verify OTP &amp; Recover Key</span>';
+      }
+    }
+  </script>
+  <script src="/pwa-install.js?v=2"></script>
+</body>
+</html>

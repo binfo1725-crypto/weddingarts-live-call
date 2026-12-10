@@ -367,3 +367,214 @@ test('Portal Auth #3: End-to-end license activation -> credential setup -> usern
     db.save = origSave;
   }
 });
+
+test('Portal Auth #4: Forgot License Key via Mobile Number + WhatsApp OTP verification, single-use, cooldown & lockout', async () => {
+  const forgotHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'forgot-license.html'), 'utf8');
+  assert.ok(forgotHtml.includes('id="forgot-phone-form"'));
+  assert.ok(forgotHtml.includes('id="forgot-otp-form"'));
+  assert.ok(forgotHtml.includes('id="forgot-result-panel"'));
+  assert.ok(forgotHtml.includes('/api/auth/forgot-license/request'));
+  assert.ok(forgotHtml.includes('/api/auth/forgot-license/verify'));
+  new vm.Script(extractHtmlInlineScripts(forgotHtml), { filename: 'public/forgot-license.html' });
+
+  for (const fname of ['portal-login.html', 'portal-signup.html', 'login.html']) {
+    const content = fs.readFileSync(path.join(SERVER_DIR, 'public', fname), 'utf8');
+    assert.ok(content.includes('/forgot-license'), `${fname} must link to /forgot-license`);
+  }
+
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const waEngine = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const origSave = db.save.bind(db);
+  const origSendText = waEngine.sendTextMessage;
+  db.save = () => {};
+  const prevState = snapshotDbState(db);
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  let srv;
+  try {
+    const activeKey = 'LIC-REC-ACTIVE-1122';
+    const revokedKey = 'LIC-REC-REVOKED-3344';
+    const secondPhoneKey = 'LIC-REC-SECOND-5566';
+    const futureExpiry = new Date(Date.now() + 30 * 86400000).toISOString();
+
+    db.data.businesses.push(
+      { id: 'biz_rec_1', name: 'Galle Hardware', phone: '94771234567', whatsappPhone: '94771234567' },
+      { id: 'biz_rec_2', name: 'Matara Fashion', phone: '94715556666', whatsappPhone: '94715556666' }
+    );
+    db.data.licenses.push(
+      {
+        id: 'lic_rec_1',
+        key: activeKey,
+        clientName: 'Galle Hardware',
+        clientPhone: '94771234567',
+        plan: '1M_PRO',
+        businessId: 'biz_rec_1',
+        isActive: true,
+        expiresAt: futureExpiry,
+        createdAt: new Date().toISOString()
+      },
+      {
+        id: 'lic_rec_2',
+        key: revokedKey,
+        clientName: 'Galle Hardware Old',
+        clientPhone: '94771234567',
+        plan: '1M_STARTER',
+        businessId: 'biz_rec_1',
+        isActive: false,
+        expiresAt: futureExpiry,
+        createdAt: new Date(Date.now() - 86400000).toISOString()
+      },
+      {
+        id: 'lic_rec_3',
+        key: secondPhoneKey,
+        clientName: 'Matara Fashion',
+        clientPhone: '94715556666',
+        plan: '1M_ENTERPRISE',
+        businessId: 'biz_rec_2',
+        isActive: true,
+        expiresAt: futureExpiry,
+        createdAt: new Date().toISOString()
+      }
+    );
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // Route aliases return 200
+    for (const p of ['/forgot-license', '/forgot-key', '/portal-forgot-key', '/forgot-license.html']) {
+      const r = await fetch(`${base}${p}`);
+      assert.equal(r.status, 200, `Expected 200 on GET ${p}`);
+      const txt = await r.text();
+      assert.ok(txt.includes('id="forgot-phone-form"'));
+    }
+
+    const sentMessages = [];
+    let sendShouldSucceed = false;
+    waEngine.sendTextMessage = async (toPhone, text) => {
+      sentMessages.push({ toPhone, text });
+      if (!sendShouldSucceed) return { ok: false, error: 'WhatsApp offline' };
+      return { ok: true };
+    };
+
+    // Unregistered phone -> 404 (no leak)
+    const unregRes = await fetch(`${base}/api/auth/forgot-license/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0779998888' })
+    });
+    assert.equal(unregRes.status, 404);
+
+    // Invalid short phone -> 400
+    const badPhoneRes = await fetch(`${base}/api/auth/forgot-license/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '123' })
+    });
+    assert.equal(badPhoneRes.status, 400);
+
+    // WhatsApp offline -> 503 with whatsappOffline: true and NO key/OTP leaked
+    const offlineRes = await fetch(`${base}/api/auth/forgot-license/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0771234567' })
+    });
+    assert.equal(offlineRes.status, 503);
+    const offlineBody = await offlineRes.text();
+    const offlineJson = JSON.parse(offlineBody);
+    assert.equal(offlineJson.whatsappOffline, true);
+    assert.equal(offlineBody.includes(activeKey), false);
+
+    // Enable WhatsApp stub -> OTP sent to 94771234567 using 0771234567 local input
+    sendShouldSucceed = true;
+    sentMessages.length = 0;
+    const reqRes = await fetch(`${base}/api/auth/forgot-license/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0771234567' })
+    });
+    assert.equal(reqRes.status, 200);
+    const reqBody = await reqRes.text();
+    const reqJson = JSON.parse(reqBody);
+    assert.equal(reqJson.ok, true);
+    assert.equal(reqBody.includes(activeKey), false, 'Request endpoint must NEVER leak license key');
+    assert.equal(sentMessages.length, 1);
+    assert.equal(sentMessages[0].toPhone, '94771234567');
+    const otpMatch = sentMessages[0].text.match(/\*(\d{6})\*/);
+    assert.ok(otpMatch, 'OTP message must contain 6-digit code');
+    const validOtp = otpMatch[1];
+
+    // Immediate resend blocked by 60s cooldown -> 429
+    const cooldownRes = await fetch(`${base}/api/auth/forgot-license/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0771234567' })
+    });
+    assert.equal(cooldownRes.status, 429);
+    const cooldownJson = await cooldownRes.json();
+    assert.ok(cooldownJson.retryAfterSeconds >= 1);
+
+    // Wrong OTP -> 401
+    const wrongOtp = validOtp === '000000' ? '111111' : '000000';
+    const badOtpRes = await fetch(`${base}/api/auth/forgot-license/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0771234567', otp: wrongOtp })
+    });
+    assert.equal(badOtpRes.status, 401);
+
+    // Valid OTP -> 200 with active key (never revoked key) + sends backup message
+    sentMessages.length = 0;
+    const verifyRes = await fetch(`${base}/api/auth/forgot-license/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0771234567', otp: validOtp })
+    });
+    assert.equal(verifyRes.status, 200);
+    const verifyJson = await verifyRes.json();
+    assert.equal(verifyJson.ok, true);
+    assert.equal(verifyJson.licenses.length, 1, 'Revoked key must be excluded');
+    assert.equal(verifyJson.licenses[0].key, activeKey);
+    assert.equal(verifyJson.licenses[0].storeName, 'Galle Hardware');
+    assert.ok(sentMessages.some(m => m.toPhone === '94771234567' && m.text.includes(activeKey)));
+
+    // Single-use enforcement: replay same OTP -> 400
+    const replayRes = await fetch(`${base}/api/auth/forgot-license/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0771234567', otp: validOtp })
+    });
+    assert.equal(replayRes.status, 400);
+
+    // 5 consecutive wrong OTP attempts invalidate OTP with 429
+    sentMessages.length = 0;
+    const reqRes2 = await fetch(`${base}/api/auth/forgot-license/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0715556666' })
+    });
+    assert.equal(reqRes2.status, 200);
+    const otp2 = sentMessages[0].text.match(/\*(\d{6})\*/)[1];
+    const wrongOtp2 = otp2 === '999999' ? '888888' : '999999';
+
+    for (let i = 1; i <= 4; i++) {
+      const r = await fetch(`${base}/api/auth/forgot-license/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '0715556666', otp: wrongOtp2 })
+      });
+      assert.equal(r.status, 401, `Expected 401 on wrong attempt ${i}`);
+    }
+    const fifthBadRes = await fetch(`${base}/api/auth/forgot-license/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0715556666', otp: wrongOtp2 })
+    });
+    assert.equal(fifthBadRes.status, 429, '5th wrong attempt must invalidate OTP with 429');
+  } finally {
+    waEngine.sendTextMessage = origSendText;
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    restoreDbState(db, prevState);
+    db.save = origSave;
+  }
+});
