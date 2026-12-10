@@ -8672,10 +8672,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     initInboxWebSocket();
     setInterval(() => {
       if (!document.hidden && currentTab === 'overview') fetchOverview();
-    }, 10000);
+    }, 20000);
     setInterval(() => {
-      if (!document.hidden && currentTab === 'inbox') fetchInbox(true);
-    }, 4500);
+      if (document.hidden || currentTab !== 'inbox') return;
+      const wsOpen = inboxWsClient && inboxWsClient.readyState === WebSocket.OPEN;
+      if (wsOpen && (Date.now() - _lastInboxSyncAt) < 20000) return;
+      fetchInbox(true);
+    }, 6500);
   }
 });
 
@@ -9059,6 +9062,8 @@ function filterStoresTable() {
 
 // ─── Overview & Real Analytics ────────────────────────────────────────────────
 async function fetchOverview() {
+  if (_overviewFetching) return;
+  _overviewFetching = true;
   try {
     const res = await fetch('/api/analytics');
     const data = await res.json();
@@ -9159,6 +9164,7 @@ async function fetchOverview() {
     }
     applyFullPageLanguage();
   } catch (e) { console.error('fetchOverview error:', e); }
+  finally { _overviewFetching = false; }
 }
 
 function openSubscriptionModal() {
@@ -9912,15 +9918,37 @@ function openChatImageLightbox(src) {
   }
 }
 
+let _inboxFetching = false;
+let _lastInboxListFingerprint = '';
+let _lastAccountTabsFingerprint = '';
+let _lastInboxSyncAt = 0;
+let _overviewFetching = false;
+
 async function fetchInbox(isBackgroundPoll = false) {
+  if (isBackgroundPoll && _inboxFetching) return;
+  _inboxFetching = true;
+  _lastInboxSyncAt = Date.now();
   try {
     const res = await fetch('/api/chats');
     const data = await res.json();
     if (data.ok) {
       allChats = data.chats || [];
       allAccounts = data.accounts || [];
-      renderAccountTabs(allAccounts, allChats);
-      applyChatFilter();
+
+      const accFp = (allAccounts || []).map(a => `${a.id}:${a.connected !== false ? 1 : 0}`).join(',')
+        + '|' + allChats.length + '|' + activeAccountFilter;
+      if (!isBackgroundPoll || accFp !== _lastAccountTabsFingerprint) {
+        _lastAccountTabsFingerprint = accFp;
+        renderAccountTabs(allAccounts, allChats);
+      }
+
+      const listFp = [activeAccountFilter, chatContactSearchQuery, activeChatId || ''].join('~')
+        + '||' + allChats.map(c => `${c.id}|${c.lastTime || ''}|${c.unread || 0}|${c.aiMuted ? 1 : 0}|${c.accountId || ''}|${String(c.lastMessage || '').slice(0, 32)}`).join(';');
+      if (!isBackgroundPoll || listFp !== _lastInboxListFingerprint) {
+        _lastInboxListFingerprint = listFp;
+        applyChatFilter();
+      }
+
       if (window.innerWidth <= 768 && !activeChatId) {
         document.querySelector('.chat-sidebar')?.classList.remove('mobile-hidden');
         document.querySelector('.chat-list')?.classList.remove('mobile-hidden');
@@ -9950,6 +9978,8 @@ async function fetchInbox(isBackgroundPoll = false) {
     if (box && !isBackgroundPoll) {
       box.innerHTML = `<div style="padding:24px 14px;text-align:center;color:#f87171;font-size:0.82rem;">⚠️ Error loading chats: ${escapeHtml(e.message)}</div>`;
     }
+  } finally {
+    _inboxFetching = false;
   }
 }
 
@@ -10022,12 +10052,15 @@ function renderAccountTabs(accounts, chats) {
 
 function switchAccountFilter(accId) {
   activeAccountFilter = accId;
+  _lastAccountTabsFingerprint = '';
+  _lastInboxListFingerprint = '';
   renderAccountTabs(allAccounts, allChats);
   applyChatFilter();
 }
 
 function filterChatListByContact(query) {
   chatContactSearchQuery = (query || '').toLowerCase().trim();
+  _lastInboxListFingerprint = '';
   applyChatFilter();
 }
 
@@ -10103,6 +10136,7 @@ function renderChatList(chats) {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   chats.forEach(c => {
     const div = document.createElement('div');
     div.className = `chat-item ${c.id === activeChatId ? 'active' : ''}`;
@@ -10143,12 +10177,14 @@ function renderChatList(chats) {
         </div>
       </div>
     `;
-    container.appendChild(div);
+    frag.appendChild(div);
   });
+  container.appendChild(frag);
 }
 
 function selectChat(chatId, fromPoll = false) {
   activeChatId = chatId;
+  if (!fromPoll) _lastInboxListFingerprint = '';
   const chat = allChats.find(c => c.id === chatId);
   if (!chat) return;
   window.activeChatPhone = chat.customerPhone || chat.id;

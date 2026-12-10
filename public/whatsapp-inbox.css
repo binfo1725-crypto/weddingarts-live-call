@@ -1028,6 +1028,21 @@
     display: none !important;
   }
 
+  #tab-inbox .chat-account-tabs {
+    scroll-behavior: auto !important;
+  }
+
+  #tab-inbox .chat-list,
+  #tab-inbox .chat-messages {
+    -webkit-overflow-scrolling: touch !important;
+    overscroll-behavior-y: contain !important;
+  }
+
+  #tab-inbox .chat-item {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 74px;
+  }
+
   #tab-inbox .chat-messages {
     padding: 12px 10px !important;
   }
@@ -1035,6 +1050,8 @@
   #tab-inbox .msg-bubble {
     max-width: 84% !important;
     font-size: 13.8px !important;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 58px;
   }
 
   /* Collapse canned snippets on mobile unless toggled via zap button */

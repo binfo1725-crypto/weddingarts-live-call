@@ -203,11 +203,11 @@
           sheetSel.value = sel.value;
           sheetSel.dataset.optionCount = String(sel.options.length);
         }
-        sheetSel.style.display = 'block';
-        if (sheetPortalBadge) sheetPortalBadge.style.display = 'none';
+        if (sheetSel.style.display !== 'block') sheetSel.style.display = 'block';
+        if (sheetPortalBadge && sheetPortalBadge.style.display !== 'none') sheetPortalBadge.style.display = 'none';
       }
       if (sheetAddBtn && document.querySelector('.btn-add-store')) {
-        sheetAddBtn.style.display = 'inline-block';
+        if (sheetAddBtn.style.display !== 'inline-block') sheetAddBtn.style.display = 'inline-block';
       }
     } else {
       if (portalBadge && portalBadge.textContent && !portalBadge.textContent.includes('Loading')) {
@@ -215,15 +215,16 @@
       } else if (metricStore && metricStore.textContent.trim()) {
         storeName = metricStore.textContent.trim();
       }
-      if (sheetSel) sheetSel.style.display = 'none';
-      if (sheetAddBtn) sheetAddBtn.style.display = 'none';
+      if (sheetSel && sheetSel.style.display !== 'none') sheetSel.style.display = 'none';
+      if (sheetAddBtn && sheetAddBtn.style.display !== 'none') sheetAddBtn.style.display = 'none';
       if (sheetPortalBadge) {
-        sheetPortalBadge.style.display = 'block';
-        sheetPortalBadge.textContent = storeName;
+        if (sheetPortalBadge.style.display !== 'block') sheetPortalBadge.style.display = 'block';
+        if (sheetPortalBadge.textContent !== storeName) sheetPortalBadge.textContent = storeName;
       }
     }
 
-    if (subLabel) subLabel.textContent = storeName.replace(/\s*\(\s*\)$/, '');
+    const nextSub = storeName.replace(/\s*\(\s*\)$/, '');
+    if (subLabel && subLabel.textContent !== nextSub) subLabel.textContent = nextSub;
   }
 
   function syncActiveTabUI(tabName) {
@@ -555,7 +556,6 @@
     if (typeof window.showTab === 'function' && !window.__omniSixMobWrappedShowTab) {
       const origShowTab = window.showTab;
       window.showTab = function (tabName) {
-        syncActiveTabUI(tabName);
         const res = origShowTab.apply(this, arguments);
         syncActiveTabUI(tabName);
         return res;

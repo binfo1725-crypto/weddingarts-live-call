@@ -342,17 +342,37 @@
   }
 
   function initObservers() {
+    let chatListRafPending = false;
+    function scheduleDecorateChatList() {
+      if (chatListRafPending) return;
+      chatListRafPending = true;
+      requestAnimationFrame(() => {
+        chatListRafPending = false;
+        decorateChatList();
+      });
+    }
+
+    let msgBoxRafPending = false;
+    function scheduleDecorateMessages() {
+      if (msgBoxRafPending) return;
+      msgBoxRafPending = true;
+      requestAnimationFrame(() => {
+        msgBoxRafPending = false;
+        decorateMessages();
+      });
+    }
+
     const list = document.getElementById('inbox-chat-list');
     if (list && !list.dataset.waObserved) {
       list.dataset.waObserved = '1';
-      new MutationObserver(decorateChatList).observe(list, { childList: true });
+      new MutationObserver(scheduleDecorateChatList).observe(list, { childList: true });
       decorateChatList();
     }
 
     const box = document.getElementById('chat-messages-box');
     if (box && !box.dataset.waObserved) {
       box.dataset.waObserved = '1';
-      new MutationObserver(decorateMessages).observe(box, { childList: true });
+      new MutationObserver(scheduleDecorateMessages).observe(box, { childList: true });
       decorateMessages();
     }
   }

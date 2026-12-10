@@ -31,24 +31,54 @@
     direction: ltr !important;
   }
 
-  /* 60fps Mobile Performance: zero expensive blurs, zero idle animations */
-  .float-3d,
-  .metric-card .float-3d {
-    animation: none !important;
-  }
-  .glass-card,
-  .metric-card,
-  .modal-overlay {
+  /* 60fps Mobile Performance: zero expensive blurs, zero idle animations, zero transition:all jank */
+  *,
+  *::before,
+  *::after {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+  }
+  .float-3d,
+  .metric-card .float-3d,
+  .pulse-dot,
+  .status-dot,
+  .tab-dot,
+  [style*="pulseGlow"],
+  [style*="agentPulseGlow"],
+  .glass-card,
+  .metric-card {
+    animation-name: none !important;
   }
   .glass-card,
   .metric-card {
     contain: layout style;
   }
+  .glass-card,
+  .metric-card,
+  .tab-btn,
+  .btn-primary,
+  .btn-secondary,
+  .chat-item,
+  button,
+  input,
+  select {
+    transition-property: opacity, transform, background-color, border-color, color !important;
+  }
   .metric-card:hover,
   .glass-card:hover {
     transform: none !important;
+  }
+  #mob-sheet-body,
+  .table-responsive,
+  #tab-inbox .chat-list,
+  #tab-inbox .chat-messages {
+    overscroll-behavior-y: contain !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  #omnisix-mob-pillbar,
+  #tab-inbox .chat-account-tabs {
+    touch-action: pan-x !important;
+    scroll-behavior: auto !important;
   }
   .mob-nav-item,
   .mob-quick-pill,
@@ -59,12 +89,16 @@
     touch-action: manipulation;
   }
 
-  /* Hide legacy desktop navbar & old bottom dock */
+  /* Hide legacy desktop navbar, old backdrop & old bottom dock */
   header.navbar,
   #admin-header,
+  #mobile-drawer-backdrop,
+  .mobile-drawer-backdrop,
   #mobile-bottom-dock,
   .mobile-bottom-nav {
     display: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 
   /* Hide mobile chrome automatically while PIN/Auth lock overlay is visible */
@@ -292,6 +326,8 @@
     overflow-y: hidden !important;
     -webkit-overflow-scrolling: touch !important;
     scrollbar-width: none !important;
+    touch-action: pan-x !important;
+    scroll-behavior: auto !important;
     box-sizing: border-box !important;
     transform: translateZ(0);
     contain: layout style;

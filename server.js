@@ -3712,8 +3712,9 @@ app.get('/api/chats', requireSessionAuth, (req, res) => {
     const accounts = db.getWhatsAppAccounts(isTenant ? bId : null) || [];
     const chats = db.getChats(targetBizId) || [];
 
-    // Match and enrich chats with WhatsApp account details
-    chats.forEach(c => {
+    // Match and enrich chats with WhatsApp account details into lean response clones
+    const leanChats = chats.map(rawChat => {
+      const c = { ...rawChat };
       let matchedAcc = null;
       if (c.accountId) {
         matchedAcc = accounts.find(a => a.id === c.accountId);
@@ -3733,11 +3734,20 @@ app.get('/api/chats', requireSessionAuth, (req, res) => {
       c.smartTag = scoring.smartTag;
       c.smartTagColor = scoring.smartTagColor;
       c.customerMemory = mem;
+
+      if (Array.isArray(rawChat.messages)) {
+        c.messages = rawChat.messages.map(m => {
+          if (!m || !m.mediaUrl || (!m.audioBase64 && !m.imageBase64)) return m;
+          const { audioBase64: _a, imageBase64: _i, ...leanMsg } = m;
+          return leanMsg;
+        });
+      }
+      return c;
     });
 
     res.json({
       ok: true,
-      chats,
+      chats: leanChats,
       accounts
     });
   } catch (err) {
