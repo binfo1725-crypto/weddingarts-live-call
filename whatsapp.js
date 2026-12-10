@@ -1101,26 +1101,70 @@ class WhatsAppAccountSession {
   }
 
   async sendWithJidFallback(toPhoneOrJid, payloadBuilder, explicitAltJid = '') {
-    const jid = this.resolveJid(toPhoneOrJid);
-    if (!jid) return { ok: false, error: 'Invalid recipient phone/JID' };
-    try {
-      const payload = await payloadBuilder(jid);
-      await this.sock.sendMessage(jid, payload);
-      return { ok: true, jid };
-    } catch (e) {
-      // Try explicit remoteJidAlt or saved chat.remoteJidAlt (never convert a 15-digit LID directly into @s.whatsapp.net)
-      const digitsOnly = String(toPhoneOrJid || '').split('@')[0].replace(/\D/g, '');
-      const savedChat = db.getChat(digitsOnly) || (db.data.chats || []).find(c => c.remoteJid === jid);
-      const fallbackJid = explicitAltJid || savedChat?.remoteJidAlt || (savedChat?.customerPhone && savedChat.customerPhone.length <= 13 ? `${savedChat.customerPhone.replace(/\D/g, '')}@s.whatsapp.net` : '');
-      if (fallbackJid && fallbackJid !== jid) {
-        try {
-          const altPayload = await payloadBuilder(fallbackJid);
-          await this.sock.sendMessage(fallbackJid, altPayload);
-          return { ok: true, jid: fallbackJid };
-        } catch (_) {}
+    const primaryJid = this.resolveJid(toPhoneOrJid);
+    if (!primaryJid) return { ok: false, error: 'Invalid recipient phone/JID' };
+
+    const rawStr = String(toPhoneOrJid || '').trim();
+    let cleanDigits = rawStr.split('@')[0].replace(/\D/g, '');
+    if (!rawStr.includes('@')) {
+      if (cleanDigits.startsWith('00')) cleanDigits = cleanDigits.slice(2);
+      if (cleanDigits.startsWith('0') && cleanDigits.length === 10) {
+        cleanDigits = '94' + cleanDigits.slice(1);
+      } else if (cleanDigits.length === 9 && cleanDigits.startsWith('7')) {
+        cleanDigits = '94' + cleanDigits;
       }
-      return { ok: false, error: e.message, jid };
     }
+    const directPhoneJid = (!rawStr.includes('@') && cleanDigits.length >= 9 && cleanDigits.length <= 13)
+      ? `${cleanDigits}@s.whatsapp.net`
+      : '';
+    const selfDigits = String(this.phoneNumber || '').replace(/\D/g, '');
+    const savedChat = db.getChat(cleanDigits) || (db.data.chats || []).find(c => c.remoteJid === primaryJid);
+
+    const candidates = [];
+    const pushCand = (val) => {
+      if (val && typeof val === 'string' && !candidates.includes(val)) candidates.push(val);
+    };
+
+    if (cleanDigits && selfDigits && cleanDigits === selfDigits && directPhoneJid) {
+      pushCand(directPhoneJid);
+    }
+    pushCand(primaryJid);
+    pushCand(directPhoneJid);
+    pushCand(explicitAltJid);
+    pushCand(savedChat?.remoteJidAlt);
+    if (savedChat?.customerPhone) {
+      const altCustDigits = String(savedChat.customerPhone).replace(/\D/g, '');
+      if (altCustDigits.length >= 9 && altCustDigits.length <= 13) {
+        pushCand(`${altCustDigits}@s.whatsapp.net`);
+      }
+    }
+
+    let lastErr = null;
+    for (const candidateJid of candidates) {
+      try {
+        const payload = await payloadBuilder(candidateJid);
+        await this.sock.sendMessage(candidateJid, payload);
+        return { ok: true, jid: candidateJid };
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+
+    if (cleanDigits.length >= 9 && cleanDigits.length <= 13 && this.sock && typeof this.sock.onWhatsApp === 'function') {
+      try {
+        const lookup = await this.sock.onWhatsApp(cleanDigits);
+        const resolved = Array.isArray(lookup) && lookup[0] && lookup[0].exists !== false ? lookup[0].jid : '';
+        if (resolved && !candidates.includes(resolved)) {
+          const payload = await payloadBuilder(resolved);
+          await this.sock.sendMessage(resolved, payload);
+          return { ok: true, jid: resolved };
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+
+    return { ok: false, error: (lastErr && lastErr.message) ? lastErr.message : 'WhatsApp send failed', jid: primaryJid };
   }
 
   async sendTextMessage(toPhone, text) {
@@ -1505,40 +1549,76 @@ class MultiAccountWhatsAppManager {
     return await session.requestPhonePairingCode(phoneNumber);
   }
 
-  // Send text message (with optional accountId target, Baileys socket, or Meta Cloud API Fallback)
+  // Send text message (with optional accountId target, multi-session system failover, or Meta Cloud API Fallback)
   async sendTextMessage(toPhone, text, accountId) {
-    let session = accountId ? this.sessions.get(accountId) : null;
-    if (!accountId && !session) {
-      for (const [, s] of this.sessions.entries()) {
-        if (s.connected) {
-          session = s;
-          break;
+    if (accountId) {
+      const session = this.sessions.get(accountId);
+      if (!session || !session.connected) {
+        return { ok: false, error: `Requested WhatsApp line (${accountId}) is not connected.` };
+      }
+      const res = await session.sendTextMessage(toPhone, text);
+      if (res && res.ok) return res;
+      console.warn(`[whatsapp-manager] Line ${accountId} send failed (${res?.error || 'unknown'}). Triggering Meta Cloud API fallback...`);
+      try {
+        const metaCfg = this._resolveMetaCfg(accountId);
+        if (metaCfg && metaCfg.enabled && metaCfg.phoneNumberId && metaCfg.token) {
+          return await this.sendMetaCloudMessage(toPhone, text, metaCfg);
         }
+      } catch (e) {
+        console.error('[whatsapp-manager] Meta Cloud fallback error:', e.message);
+      }
+      return res && res.error ? res : { ok: false, error: 'Failed to send on requested WhatsApp line' };
+    }
+
+    // System-level message (no explicit accountId): try 'default' first, then any other connected Baileys line
+    const connectedSessions = [];
+    const defaultSess = this.sessions.get('default');
+    if (defaultSess && defaultSess.connected && defaultSess.sock) {
+      connectedSessions.push(defaultSess);
+    }
+    for (const [, s] of this.sessions.entries()) {
+      if (s && s !== defaultSess && s.connected && s.sock) {
+        connectedSessions.push(s);
       }
     }
-    if (accountId && (!session || !session.connected)) {
-      return { ok: false, error: `Requested WhatsApp line (${accountId}) is not connected.` };
+
+    let lastRes = { ok: false };
+    for (const sess of connectedSessions) {
+      const attempt = await sess.sendTextMessage(toPhone, text);
+      if (attempt && attempt.ok) return attempt;
+      lastRes = attempt || { ok: false };
+      console.warn(`[whatsapp-manager] Session ${sess.id} sendTextMessage failed (${lastRes.error || 'unknown'}), trying next fallback...`);
     }
 
-    let sendRes = { ok: false };
-    if (session && session.connected) {
-      sendRes = await session.sendTextMessage(toPhone, text);
-      if (sendRes.ok) return sendRes;
-      console.warn(`[whatsapp-manager] Baileys send failed (${sendRes.error}). Triggering Meta Cloud API fallback...`);
-    }
-
-    // Zero-Downtime Fallback: Check if Meta Official Cloud API is configured
+    // Zero-Downtime Meta Cloud API Fallback: global settings -> tenant settings -> env vars
     try {
-      const settings = db.getSettings();
-      if (settings.metaCloudApi && settings.metaCloudApi.enabled && settings.metaCloudApi.phoneNumberId && settings.metaCloudApi.token) {
-        console.log('[whatsapp-manager] Triggering Zero-Downtime Meta Cloud API Fallback for ' + toPhone);
-        return await this.sendMetaCloudMessage(toPhone, text, settings.metaCloudApi);
+      const candidateConfigs = [];
+      const globalMeta = db.getSettings()?.metaCloudApi;
+      if (globalMeta && globalMeta.enabled && globalMeta.phoneNumberId && globalMeta.token) {
+        candidateConfigs.push(globalMeta);
+      }
+      for (const biz of (db.getAllBusinesses() || [])) {
+        const tMeta = db.getTenantSettings(biz.id)?.metaCloudApi;
+        if (tMeta && tMeta.enabled && tMeta.phoneNumberId && tMeta.token) {
+          candidateConfigs.push(tMeta);
+        }
+      }
+      if (process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_TOKEN) {
+        candidateConfigs.push({
+          phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID,
+          token: process.env.WHATSAPP_TOKEN
+        });
+      }
+      for (const cfg of candidateConfigs) {
+        const metaRes = await this.sendMetaCloudMessage(toPhone, text, cfg);
+        if (metaRes && metaRes.ok) return metaRes;
+        lastRes = metaRes || lastRes;
       }
     } catch (e) {
       console.error('[whatsapp-manager] Meta Cloud fallback error:', e.message);
     }
 
-    return sendRes.error ? sendRes : { ok: false, error: 'No connected WhatsApp account or Meta Cloud API available' };
+    return lastRes.error ? lastRes : { ok: false, error: 'No connected WhatsApp account or Meta Cloud API available' };
   }
 
   matchProductsForMessage({ businessId, customerText = '', aiReply = '', isImage = false, rawCaption = '' }) {
@@ -2268,4 +2348,5 @@ class MultiAccountWhatsAppManager {
 }
 
 const waManager = new MultiAccountWhatsAppManager();
+waManager.WhatsAppAccountSession = WhatsAppAccountSession;
 module.exports = waManager;

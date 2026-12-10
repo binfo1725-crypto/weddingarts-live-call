@@ -452,6 +452,11 @@ const licenseRecoveryVerifyLimiter = createRateLimiter({
   maxRequests: 15,
   message: 'Too many OTP verification attempts. Please wait 15 minutes.'
 });
+const licenseRecoveryCredsLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 8,
+  message: 'Too many credential recovery attempts. Please wait 15 minutes before trying again.'
+});
 const licenseRecoveryOtps = new Map(); // normalizedPhone -> { otpHash, expiresAt, cooldownUntil, attempts, keys }
 
 const datasetUploadLimiter = createRateLimiter({
@@ -906,15 +911,27 @@ app.post('/api/auth/forgot-license/request', licenseRecoveryRequestLimiter, asyn
   let sendRes = null;
   try {
     sendRes = await waEngine.sendTextMessage(cleanPhone, otpText);
-  } catch (_) {
-    sendRes = { ok: false };
+  } catch (err) {
+    sendRes = { ok: false, error: (err && err.message) ? err.message : 'send exception' };
   }
 
   if (!sendRes || !sendRes.ok) {
+    const connectedCount = waEngine && waEngine.sessions
+      ? Array.from(waEngine.sessions.values()).filter(s => s && s.connected).length
+      : 0;
+    const reason = (sendRes && sendRes.error) ? sendRes.error : 'WhatsApp offline';
+    console.warn('[forgot-license] OTP WhatsApp send failed:', reason, '| connectedAccounts:', connectedCount);
+    db.logAuditEvent({
+      type: 'LICENSE_RECOVERY_OTP_FAILED',
+      actor: maskPhoneForDisplay(cleanPhone),
+      ip: req.ip || '',
+      status: 'FAILED',
+      details: { reason, connectedAccounts: connectedCount }
+    });
     return res.status(503).json({
       ok: false,
       whatsappOffline: true,
-      error: 'WhatsApp OTP සේවාව තාවකාලිකව ක්‍රියා විරහිතයි. කරුණාකර පහත WhatsApp Support හරහා ඔබේ License Key එක ලබාගන්න.'
+      error: 'WhatsApp OTP සේවාව තාවකාලිකව ක්‍රියා විරහිතයි. කරුණාකර පහත WhatsApp Support හරහා හෝ Username & Password යොදා ඔබේ License Key එක ලබාගන්න.'
     });
   }
 
@@ -1031,6 +1048,93 @@ app.post('/api/auth/forgot-license/verify', licenseRecoveryVerifyLimiter, async 
   db.logAuditEvent({
     type: 'LICENSE_KEY_RECOVERED_VIA_OTP',
     actor: maskPhoneForDisplay(cleanPhone),
+    ip: req.ip || '',
+    status: 'SUCCESS',
+    details: { keyCount: recoveredList.length }
+  });
+
+  res.json({
+    ok: true,
+    licenses: recoveredList
+  });
+});
+
+app.post('/api/auth/forgot-license/by-credentials', licenseRecoveryCredsLimiter, (req, res) => {
+  const { username, password } = req.body || {};
+  const cleanUser = String(username || '').trim().toLowerCase();
+  if (!cleanUser || !password) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Username and password are required (Username සහ Password ඇතුළත් කරන්න).'
+    });
+  }
+
+  const failInfo = staffFailureTracker.get(cleanUser);
+  if (failInfo && failInfo.lockedUntil > Date.now()) {
+    const mins = Math.ceil((failInfo.lockedUntil - Date.now()) / 60000);
+    return res.status(429).json({
+      ok: false,
+      error: `Account temporarily locked due to failed attempts. Retry in ${mins}m.`
+    });
+  }
+
+  const member = db.authenticateStaff(cleanUser, password);
+  if (!member) {
+    const isExpiredLock = failInfo && failInfo.lockedUntil > 0 && failInfo.lockedUntil <= Date.now();
+    const nextCount = (isExpiredLock ? 0 : (failInfo?.count || 0)) + 1;
+    const lockedUntil = nextCount >= 5 ? Date.now() + 10 * 60 * 1000 : 0;
+    staffFailureTracker.set(cleanUser, { count: nextCount, lockedUntil });
+    return res.status(401).json({
+      ok: false,
+      error: 'Invalid Username or Password (වැරදි Username හෝ Password එකකි).'
+    });
+  }
+
+  if (!member.businessId || member.businessId === 'all') {
+    return res.status(403).json({
+      ok: false,
+      error: 'Store-linked portal account required to recover a business license.'
+    });
+  }
+
+  const matchedRaw = (db.data.licenses || []).filter(l =>
+    l && l.key && (l.businessId === member.businessId || (member.licenseKey && l.key === member.licenseKey))
+  );
+  const seen = new Set();
+  const recoveredList = [];
+  for (const raw of matchedRaw) {
+    const uKey = String(raw.key).trim().toUpperCase();
+    if (seen.has(uKey)) continue;
+    const fresh = db.getLicenseByKey(raw.key);
+    if (!fresh || fresh.status === 'Revoked') continue;
+    seen.add(uKey);
+    const biz = fresh.businessId ? db.getBusiness(fresh.businessId) : null;
+    const ownerAcc = fresh.businessId ? db.getPortalOwnerAccount(fresh.businessId) : null;
+    recoveredList.push({
+      key: fresh.key,
+      plan: fresh.plan,
+      planLabel: fresh.planLabel || fresh.plan,
+      status: fresh.status,
+      expiresAt: fresh.expiresAt,
+      daysLeft: fresh.daysLeft,
+      storeName: (biz && biz.name) || fresh.clientName || 'Store',
+      hasPortalAccount: !!ownerAcc,
+      portalUsername: ownerAcc ? ownerAcc.username : null
+    });
+  }
+
+  if (recoveredList.length === 0) {
+    return res.status(404).json({
+      ok: false,
+      error: 'No active or recoverable License Key found for this store.'
+    });
+  }
+
+  staffFailureTracker.delete(cleanUser);
+  db.logAuditEvent({
+    type: 'LICENSE_KEY_RECOVERED_BY_CREDENTIALS',
+    businessId: member.businessId,
+    actor: cleanUser,
     ip: req.ip || '',
     status: 'SUCCESS',
     details: { keyCount: recoveredList.length }

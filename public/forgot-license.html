@@ -189,6 +189,56 @@
     .pl-input:focus {
       border-color: var(--pl-accent);
     }
+    .pl-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+      padding: 4px;
+      background: var(--pl-surface);
+      border: 1px solid var(--pl-border);
+      border-radius: 11px;
+      margin-bottom: 18px;
+    }
+    .pl-tab-btn {
+      height: 38px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--pl-muted);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+    .pl-tab-btn.active {
+      background: var(--pl-card);
+      color: var(--pl-accent);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+    }
+
+    .pl-input-wrap {
+      position: relative;
+    }
+    .pl-eye-btn {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      color: var(--pl-muted);
+      cursor: pointer;
+      padding: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
     .pl-input.otp {
       font-family: 'JetBrains Mono', ui-monospace, monospace;
       text-align: center;
@@ -351,10 +401,64 @@
       text-decoration: underline;
     }
 
+    .pl-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+      padding: 4px;
+      background: var(--pl-surface);
+      border: 1px solid var(--pl-border);
+      border-radius: 11px;
+      margin-bottom: 18px;
+    }
+    .pl-tab-btn {
+      min-height: 38px;
+      height: auto;
+      padding: 6px 8px;
+      line-height: 1.25;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--pl-muted);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+    .pl-tab-btn.active {
+      background: var(--pl-card);
+      color: var(--pl-accent);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+    }
+
+    .pl-input-wrap {
+      position: relative;
+    }
+    .pl-eye-btn {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      color: var(--pl-muted);
+      cursor: pointer;
+      padding: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
     .hidden { display: none !important; }
     @media (max-width: 480px) {
       .pl-card { padding: 22px 16px; }
-      input, button { font-size: 16px !important; }
+      input { font-size: 16px !important; }
+      .pl-tab-btn { font-size: 0.75rem; }
       .pl-input.otp { font-size: 1.2rem !important; }
     }
   </style>
@@ -371,6 +475,15 @@
 
     <div id="fl-alert-error" class="pl-alert error"></div>
     <div id="fl-alert-success" class="pl-alert success"></div>
+
+    <div class="pl-tabs" id="recovery-mode-tabs">
+      <button type="button" id="tab-rec-whatsapp" class="pl-tab-btn active" onclick="switchRecoveryMode('whatsapp')">
+        <span>📲 WhatsApp OTP</span>
+      </button>
+      <button type="button" id="tab-rec-creds" class="pl-tab-btn" onclick="switchRecoveryMode('creds')">
+        <span>🔐 Username &amp; Password</span>
+      </button>
+    </div>
 
     <!-- Step 1: Enter Mobile / WhatsApp Number -->
     <form id="forgot-phone-form" onsubmit="handleRequestOtp(event)">
@@ -391,12 +504,50 @@
 
       <div id="recovery-support-fallback" class="pl-support-box hidden">
         <div style="margin-bottom:8px;">
-          WhatsApp OTP සේවාව මේ මොහොතේ ක්‍රියා විරහිතයි. පහත button එක click කර Support කණ්ඩායමෙන් ඔබේ License Key එක ඉල්ලුම් කරන්න:
+          WhatsApp OTP සේවාව මේ මොහොතේ ක්‍රියා විරහිතයි. ඔබේ Username &amp; Password මඟින් හෝ Support කණ්ඩායම හරහා License Key එක ලබාගන්න:
         </div>
+        <button type="button" class="pl-btn-secondary" style="margin-top:0;margin-bottom:8px;height:38px;" onclick="switchRecoveryMode('creds')">
+          <span>🔐 Have Username &amp; Password? Recover Now</span>
+        </button>
         <a id="recovery-support-wa-link" href="https://wa.me/94762107801" target="_blank" rel="noopener noreferrer" class="pl-btn-primary" style="height:38px;font-size:0.82rem;">
           <span>💬 Request Key via WhatsApp Support</span>
         </a>
       </div>
+    </form>
+
+    <!-- Alternative Mode: Recover Key with Store Username & Password -->
+    <form id="forgot-creds-form" class="hidden" onsubmit="handleRecoverByCredentials(event)">
+      <div class="pl-field">
+        <label class="pl-label" for="rec-username">Portal Username (පරිශීලක නාමය)</label>
+        <input
+          type="text"
+          id="rec-username"
+          class="pl-input"
+          placeholder="e.g. myshop_owner"
+          required
+          autocomplete="username"
+        >
+      </div>
+      <div class="pl-field">
+        <label class="pl-label" for="rec-password">Portal Password (මුරපදය)</label>
+        <div class="pl-input-wrap">
+          <input
+            type="password"
+            id="rec-password"
+            class="pl-input"
+            style="padding-right:42px;"
+            placeholder="Enter your password"
+            required
+            autocomplete="current-password"
+          >
+          <button type="button" class="pl-eye-btn" onclick="toggleRecEye('rec-password')" aria-label="Show password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:17px;height:17px;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </div>
+      <button type="submit" id="btn-creds-recover" class="pl-btn-primary">
+        <span>Verify &amp; Show License Key</span>
+      </button>
     </form>
 
     <!-- Step 2: Verify 6-Digit WhatsApp OTP -->
@@ -435,12 +586,12 @@
 
     <!-- Step 3: Recovered License Keys -->
     <div id="forgot-result-panel" class="hidden">
-      <div class="pl-setup-banner">
+      <div class="pl-setup-banner" id="forgot-result-banner">
         🎉 ඔබේ License Key එක සාර්ථකව තහවුරු විය! (WhatsApp වෙතද පිටපතක් යවන ලදී)
       </div>
       <div id="recovered-keys-container"></div>
       <button type="button" class="pl-btn-secondary" onclick="resetToPhoneStep()">
-        Recover Another Number
+        Recover Another Store / Number
       </button>
     </div>
 
@@ -465,6 +616,39 @@
       const box = kind === 'error' ? err : ok;
       box.textContent = msg;
       box.style.display = 'block';
+    }
+
+    function toggleRecEye(inputId) {
+      const el = document.getElementById(inputId);
+      if (el) el.type = el.type === 'password' ? 'text' : 'password';
+    }
+
+    function switchRecoveryMode(mode) {
+      stopResendCooldown();
+      showRecoveryAlert(null, '');
+      const phoneForm = document.getElementById('forgot-phone-form');
+      const otpForm = document.getElementById('forgot-otp-form');
+      const credsForm = document.getElementById('forgot-creds-form');
+      const resultPanel = document.getElementById('forgot-result-panel');
+      const tabWa = document.getElementById('tab-rec-whatsapp');
+      const tabCr = document.getElementById('tab-rec-creds');
+
+      otpForm.classList.add('hidden');
+      resultPanel.classList.add('hidden');
+
+      if (mode === 'creds') {
+        phoneForm.classList.add('hidden');
+        credsForm.classList.remove('hidden');
+        tabCr.classList.add('active');
+        tabWa.classList.remove('active');
+        const uEl = document.getElementById('rec-username');
+        if (uEl) uEl.focus();
+      } else {
+        credsForm.classList.add('hidden');
+        phoneForm.classList.remove('hidden');
+        tabWa.classList.add('active');
+        tabCr.classList.remove('active');
+      }
     }
 
     function stopResendCooldown() {
@@ -501,9 +685,12 @@
       showRecoveryAlert(null, '');
       document.getElementById('forgot-otp-form').classList.add('hidden');
       document.getElementById('forgot-result-panel').classList.add('hidden');
+      document.getElementById('forgot-creds-form').classList.add('hidden');
       document.getElementById('forgot-phone-form').classList.remove('hidden');
       document.getElementById('recovery-support-fallback').classList.add('hidden');
       document.getElementById('recovery-otp').value = '';
+      document.getElementById('tab-rec-whatsapp').classList.add('active');
+      document.getElementById('tab-rec-creds').classList.remove('active');
     }
 
     async function sendOtpRequest(phoneValue) {
@@ -694,6 +881,8 @@
         }
 
         stopResendCooldown();
+        const banner = document.getElementById('forgot-result-banner');
+        if (banner) banner.textContent = '🎉 ඔබේ License Key එක සාර්ථකව තහවුරු විය! (WhatsApp වෙතද පිටපතක් යවන ලදී)';
         renderRecoveredLicenses(data.licenses || []);
         document.getElementById('forgot-otp-form').classList.add('hidden');
         document.getElementById('forgot-result-panel').classList.remove('hidden');
@@ -702,6 +891,39 @@
       } finally {
         btn.disabled = false;
         btn.innerHTML = '<span>Verify OTP &amp; Recover Key</span>';
+      }
+    }
+
+    async function handleRecoverByCredentials(e) {
+      e.preventDefault();
+      const username = document.getElementById('rec-username').value.trim();
+      const password = document.getElementById('rec-password').value;
+      const btn = document.getElementById('btn-creds-recover');
+      showRecoveryAlert(null, '');
+      btn.disabled = true;
+      btn.innerHTML = '<span>Verifying Account...</span>';
+
+      try {
+        const res = await fetch('/api/auth/forgot-license/by-credentials', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Account verification failed.');
+        }
+
+        const banner = document.getElementById('forgot-result-banner');
+        if (banner) banner.textContent = '🎉 ඔබේ Account එක තහවුරු විය! පහත License Key එක ලබාගත හැක:';
+        renderRecoveredLicenses(data.licenses || []);
+        document.getElementById('forgot-creds-form').classList.add('hidden');
+        document.getElementById('forgot-result-panel').classList.remove('hidden');
+      } catch (err) {
+        showRecoveryAlert('error', err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Verify &amp; Show License Key</span>';
       }
     }
   </script>

@@ -578,3 +578,139 @@ test('Portal Auth #4: Forgot License Key via Mobile Number + WhatsApp OTP verifi
     db.save = origSave;
   }
 });
+
+test('Portal Auth #5: WhatsApp multi-session failover, @lid -> @s.whatsapp.net fallback, and Username/Password Key Recovery', async () => {
+  const forgotHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'forgot-license.html'), 'utf8');
+  assert.ok(forgotHtml.includes('id="forgot-creds-form"'));
+  assert.ok(forgotHtml.includes('/api/auth/forgot-license/by-credentials'));
+  new vm.Script(extractHtmlInlineScripts(forgotHtml), { filename: 'public/forgot-license.html' });
+
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const waEngine = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const origSave = db.save.bind(db);
+  const origSessions = waEngine.sessions;
+  db.save = () => {};
+  const prevState = snapshotDbState(db);
+  const prevChats = JSON.parse(JSON.stringify(db.data.chats || []));
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  let srv;
+  try {
+    // 1. Unit test multi-session failover & @lid -> direct @s.whatsapp.net fallback
+    const SessClass = waEngine.WhatsAppAccountSession;
+    assert.ok(SessClass, 'WhatsAppAccountSession must be exposed on waEngine');
+
+    // Seed stale @lid chat record for 94781530242 so resolveJid picks @lid first
+    if (!db.data.chats) db.data.chats = [];
+    db.data.chats.push({
+      id: '94781530242',
+      customerPhone: '94781530242',
+      remoteJid: '123456789012345@lid',
+      messages: []
+    });
+
+    const attemptsLog = [];
+    const sessDefault = new SessClass('default', 'Primary', '', waEngine, 'biz_primary');
+    sessDefault.connected = true;
+    sessDefault.sock = {
+      sendMessage: async (jid, payload) => {
+        attemptsLog.push({ acc: 'default', jid, text: payload.text });
+        throw new Error('Default line down');
+      }
+    };
+
+    const sessTenant = new SessClass('wa_store_2', 'Store Two Line', '', waEngine, 'biz_store_2');
+    sessTenant.connected = true;
+    sessTenant.sock = {
+      sendMessage: async (jid, payload) => {
+        attemptsLog.push({ acc: 'wa_store_2', jid, text: payload.text });
+        if (jid.endsWith('@lid')) throw new Error('Cross-line LID rejected');
+        return { key: { id: 'msg_ok' } };
+      }
+    };
+
+    waEngine.sessions = new Map([
+      ['default', sessDefault],
+      ['wa_store_2', sessTenant]
+    ]);
+
+    const resFailover = await waEngine.sendTextMessage('94781530242', 'OTP Test 123456');
+    assert.equal(resFailover.ok, true);
+    assert.equal(resFailover.jid, '94781530242@s.whatsapp.net');
+    assert.equal(attemptsLog[0].acc, 'default', 'Must try default session first');
+    assert.ok(attemptsLog.some(a => a.acc === 'wa_store_2' && a.jid === '123456789012345@lid'));
+    assert.ok(attemptsLog.some(a => a.acc === 'wa_store_2' && a.jid === '94781530242@s.whatsapp.net'));
+
+    // Tenant-scoped send with explicit accountId MUST NOT cross into another line
+    const strictTenantRes = await waEngine.sendTextMessage('94781530242', 'Scoped', 'wa_nonexistent');
+    assert.equal(strictTenantRes.ok, false);
+
+    // 2. HTTP test POST /api/auth/forgot-license/by-credentials
+    const activeKey = 'LIC-CREDS-REC-2026';
+    const revokedKey = 'LIC-CREDS-REV-2025';
+    const futureExpiry = new Date(Date.now() + 30 * 86400000).toISOString();
+
+    db.data.businesses.push({ id: 'biz_creds_rec', name: 'Kandy Spices', phone: '94781530242', whatsappPhone: '94781530242' });
+    db.data.licenses.push(
+      {
+        id: 'lic_cr_1',
+        key: activeKey,
+        clientName: 'Kandy Spices',
+        clientPhone: '94781530242',
+        plan: '1M_PRO',
+        businessId: 'biz_creds_rec',
+        isActive: true,
+        expiresAt: futureExpiry
+      },
+      {
+        id: 'lic_cr_2',
+        key: revokedKey,
+        clientName: 'Kandy Spices Old',
+        clientPhone: '94781530242',
+        plan: '1M_STARTER',
+        businessId: 'biz_creds_rec',
+        isActive: false,
+        expiresAt: futureExpiry
+      }
+    );
+    db.setPortalOwnerAccount({
+      businessId: 'biz_creds_rec',
+      licenseKey: activeKey,
+      username: 'kandy_spices_owner',
+      password: 'SpicePassword!77',
+      ownerName: 'Kandy Spices'
+    });
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // Wrong password -> 401
+    const badCreds = await fetch(`${base}/api/auth/forgot-license/by-credentials`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'kandy_spices_owner', password: 'WrongPassword!' })
+    });
+    assert.equal(badCreds.status, 401);
+
+    // Valid username + password -> 200 with active key only (no revoked key)
+    const okCreds = await fetch(`${base}/api/auth/forgot-license/by-credentials`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'kandy_spices_owner', password: 'SpicePassword!77' })
+    });
+    assert.equal(okCreds.status, 200);
+    const okData = await okCreds.json();
+    assert.equal(okData.ok, true);
+    assert.equal(okData.licenses.length, 1);
+    assert.equal(okData.licenses[0].key, activeKey);
+    assert.equal(okData.licenses[0].storeName, 'Kandy Spices');
+    assert.equal(okData.licenses[0].portalUsername, 'kandy_spices_owner');
+  } finally {
+    waEngine.sessions = origSessions;
+    db.data.chats = prevChats;
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    restoreDbState(db, prevState);
+    db.save = origSave;
+  }
+});
