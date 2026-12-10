@@ -706,6 +706,25 @@ test('Portal Auth #5: WhatsApp multi-session failover, @lid -> @s.whatsapp.net f
     assert.equal(okData.licenses[0].key, activeKey);
     assert.equal(okData.licenses[0].storeName, 'Kandy Spices');
     assert.equal(okData.licenses[0].portalUsername, 'kandy_spices_owner');
+
+    // 3. Startup & graceful shutdown helpers
+    assert.equal(typeof db.waitForMongoReady, 'function');
+    const readyRes = await db.waitForMongoReady(500);
+    assert.equal(typeof readyRes, 'boolean');
+
+    assert.equal(typeof waEngine.shutdownGracefully, 'function');
+    let cleanedSocket = false;
+    let clearedAuthCalled = false;
+    const mockShutdownSess = new SessClass('default', 'Primary', '', waEngine, 'biz_primary');
+    mockShutdownSess.connected = true;
+    mockShutdownSess.cleanupSocket = () => { cleanedSocket = true; };
+    mockShutdownSess.clearAuth = () => { clearedAuthCalled = true; };
+    waEngine.sessions = new Map([['default', mockShutdownSess]]);
+    waEngine.shutdownGracefully();
+    assert.equal(mockShutdownSess.isDestroyed, true);
+    assert.equal(mockShutdownSess.connected, false);
+    assert.equal(cleanedSocket, true);
+    assert.equal(clearedAuthCalled, false, 'Graceful shutdown must NEVER clear stored auth credentials');
   } finally {
     waEngine.sessions = origSessions;
     db.data.chats = prevChats;

@@ -215,7 +215,28 @@ class Database {
     };
     this._chatListeners = [];
     this.load();
-    this.initMongo().catch(err => console.warn('[db] MongoDB init error:', err.message));
+    this.mongoReadyPromise = this.initMongo().catch(err => {
+      console.warn('[db] MongoDB init error:', err.message);
+      return false;
+    });
+  }
+
+  async waitForMongoReady(timeoutMs = 12000) {
+    if (!MONGODB_URI || !MongoClient || this.isMongoConnected) {
+      return Boolean(this.isMongoConnected);
+    }
+    if (this.mongoReadyPromise) {
+      let timer;
+      await Promise.race([
+        this.mongoReadyPromise,
+        new Promise(res => {
+          timer = setTimeout(() => res(false), timeoutMs);
+          if (timer && timer.unref) timer.unref();
+        })
+      ]);
+      if (timer) clearTimeout(timer);
+    }
+    return Boolean(this.isMongoConnected);
   }
 
   load() {

@@ -908,6 +908,16 @@ app.post('/api/auth/forgot-license/request', licenseRecoveryRequestLimiter, asyn
     `මෙය විනාඩි 5ක් සඳහා පමණක් වලංගු වේ.\n\n` +
     `_ඔබ මෙය ඉල්ලුම් නොකළේ නම් මෙම පණිවිඩය නොසලකා හරින්න._`;
 
+  if (waEngine && waEngine.sessions && waEngine.sessions.size > 0) {
+    const hasConnected = () => Array.from(waEngine.sessions.values()).some(s => s && s.connected);
+    if (!hasConnected()) {
+      const waitDeadline = Date.now() + 4000;
+      while (!hasConnected() && Date.now() < waitDeadline) {
+        await new Promise(r => setTimeout(r, 500));
+      }
+    }
+  }
+
   let sendRes = null;
   try {
     sendRes = await waEngine.sendTextMessage(cleanPhone, otpText);
@@ -6823,8 +6833,10 @@ if (require.main === module) {
     console.log(`📡  Call URL: ${CALL_SERVER_URL}/call?s=SESSION_ID`);
     console.log(`💚  Health:  ${CALL_SERVER_URL}/health\n`);
 
-    // Start WhatsApp Multi-Device Web Engine
-    waEngine.start();
+    // Start WhatsApp Multi-Device Web Engine after MongoDB Atlas readiness check
+    db.waitForMongoReady(12000)
+      .catch(() => false)
+      .then(() => waEngine.start());
 
     // ─── 24/7 Cloud Container Keep-Alive & Anti-Idle Heartbeat Daemon ─────────────
     // Render Free Tier services sleep after 15 minutes of inactivity.
@@ -6884,6 +6896,24 @@ if (require.main === module) {
       console.log(`⏱️ [24/7 Keep-Alive] Autonomous Heartbeat Daemon active for: ${keepAliveUrl}/health (~4 min cycle)`);
     }
   });
+
+  const handleGracefulShutdown = (sig) => {
+    console.log(`[shutdown] Received ${sig} — releasing WhatsApp sockets cleanly...`);
+    try {
+      if (typeof waEngine.shutdownGracefully === 'function') {
+        waEngine.shutdownGracefully();
+      }
+    } catch (_) {}
+    const failsafe = setTimeout(() => process.exit(0), 3000);
+    if (failsafe && failsafe.unref) failsafe.unref();
+    try {
+      server.close(() => process.exit(0));
+    } catch (_) {
+      process.exit(0);
+    }
+  };
+  process.once('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => handleGracefulShutdown('SIGINT'));
 }
 
 // Global Express Error Handler (prevents stack trace leaks in production)

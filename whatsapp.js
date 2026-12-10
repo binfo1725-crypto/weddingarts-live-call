@@ -96,6 +96,7 @@ class WhatsAppAccountSession {
     this.botActive = true;
     this.statusText = 'Initializing account session...';
     this.reconnectAttempts = 0;
+    this.replacedRetries = 0;
     this.isStarting = false;
   }
 
@@ -195,6 +196,18 @@ class WhatsAppAccountSession {
           console.warn(`[whatsapp-acc:${this.id}] Connection closed (${statusCode}). Reconnecting: ${shouldReconnect}`);
 
           if (isReplaced) {
+            if (process.uptime() < 180 && this.replacedRetries < 3) {
+              this.replacedRetries += 1;
+              this.statusText = 'Rolling deploy overlap detected — reconnecting automatically in 12s...';
+              this.syncDb();
+              const t = setTimeout(() => {
+                if (this.isDestroyed) return;
+                this.isStarting = false;
+                this.start();
+              }, 12000);
+              if (t && t.unref) t.unref();
+              return;
+            }
             this.statusText = 'Session replaced by another device. Click Refresh Barcode to reconnect.';
             this.syncDb();
             return;
@@ -259,6 +272,7 @@ class WhatsAppAccountSession {
 
           this.connected = true;
           this.reconnectAttempts = 0;
+          this.replacedRetries = 0;
           this.qrDataUrl = null;
           this.rawQr = null;
 
@@ -2321,6 +2335,17 @@ class MultiAccountWhatsAppManager {
       return await primary.sendMetaCloudInteractiveMessage(toPhone, text, buttons, metaCfg);
     }
     return { ok: false, error: 'No WhatsApp session initialized' };
+  }
+
+  shutdownGracefully() {
+    for (const session of this.sessions.values()) {
+      if (!session) continue;
+      session.isDestroyed = true;
+      session.connected = false;
+      try {
+        session.cleanupSocket();
+      } catch (_) {}
+    }
   }
 
   // Backwards compatibility properties
