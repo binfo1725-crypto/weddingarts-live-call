@@ -86,6 +86,56 @@
   border-radius: 999px !important;
 }
 
+#tab-inbox .wa-tabs-scroll-shell {
+  display: flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+#tab-inbox .wa-tabs-scroll-shell .chat-account-tabs {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+}
+
+#tab-inbox .wa-tabs-scroll-btn {
+  width: 24px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  border-radius: 8px !important;
+  background: #111b21 !important;
+  border: 1px solid rgba(134, 150, 160, 0.22) !important;
+  color: #aebac1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  margin-bottom: 4px !important;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease !important;
+}
+
+#tab-inbox .wa-tabs-scroll-btn:hover:not(:disabled) {
+  border-color: #00a884 !important;
+  color: #00a884 !important;
+}
+
+#tab-inbox .wa-tabs-scroll-btn:disabled {
+  opacity: 0.3 !important;
+  cursor: default !important;
+}
+
+#tab-inbox .wa-tabs-scroll-btn.wa-hidden {
+  display: none !important;
+}
+
+#tab-inbox .wa-tabs-scroll-btn svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+
 #tab-inbox .chat-account-tabs {
   display: flex !important;
   flex-direction: row !important;
@@ -93,11 +143,25 @@
   align-items: center !important;
   gap: 6px !important;
   overflow-x: auto !important;
-  scrollbar-width: none !important;
-  padding-bottom: 1px !important;
+  overflow-y: hidden !important;
+  scrollbar-width: thin !important;
+  scrollbar-color: rgba(134, 150, 160, 0.38) transparent !important;
+  padding-bottom: 5px !important;
+  scroll-behavior: smooth !important;
 }
 #tab-inbox .chat-account-tabs::-webkit-scrollbar {
-  display: none !important;
+  display: block !important;
+  height: 4px !important;
+}
+#tab-inbox .chat-account-tabs::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+#tab-inbox .chat-account-tabs::-webkit-scrollbar-thumb {
+  background: rgba(134, 150, 160, 0.38) !important;
+  border-radius: 999px !important;
+}
+#tab-inbox .chat-account-tabs::-webkit-scrollbar-thumb:hover {
+  background: #00a884 !important;
 }
 
 #tab-inbox .chat-account-tab,
@@ -105,19 +169,19 @@
 #tab-inbox .chat-account-tabs .account-tab-btn {
   height: 28px !important;
   min-height: 28px !important;
-  padding: 0 11px !important;
+  padding: 0 9px !important;
   border-radius: 999px !important;
   background: #111b21 !important;
   border: 1px solid rgba(134, 150, 160, 0.18) !important;
   color: #aebac1 !important;
-  font-size: 0.74rem !important;
+  font-size: 0.72rem !important;
   font-weight: 600 !important;
   white-space: nowrap !important;
   cursor: pointer !important;
   flex-shrink: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
-  gap: 7px !important;
+  gap: 5px !important;
   width: auto !important;
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease !important;
 }
@@ -1037,6 +1101,17 @@ html[data-pro-theme="light"] #tab-inbox .chat-account-tabs .account-tab-btn.acti
 html[data-pro-theme="light"] #tab-inbox .chat-account-tabs .account-tab-btn.active .tab-badge {
   background: #25d366 !important;
   color: #ffffff !important;
+}
+
+html[data-pro-theme="light"] #tab-inbox .wa-tabs-scroll-btn {
+  background: #ffffff !important;
+  border-color: #d1d7db !important;
+  color: #54656f !important;
+}
+
+html[data-pro-theme="light"] #tab-inbox .wa-tabs-scroll-btn:hover:not(:disabled) {
+  border-color: #008069 !important;
+  color: #008069 !important;
 }
 
 html[data-pro-theme="light"] #tab-inbox .chat-item-time,

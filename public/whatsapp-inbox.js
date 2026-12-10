@@ -15,6 +15,8 @@
     product: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>',
     zap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
     more: '<svg viewBox="0 0 24 24" fill="currentColor" style="width:19px;height:19px;"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>',
+    chevLeft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
+    chevRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
     doubleTick: '<svg class="wa-double-tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>'
   };
 
@@ -28,6 +30,59 @@
     if (accountsTop) {
       accountsTop.className = 'wa-sidebar-title';
       accountsTop.textContent = 'Chats';
+    }
+
+    // Wrap WhatsApp line tabs in horizontal scroll shell with < > arrows + mouse wheel support
+    const accountTabs = document.getElementById('chat-account-tabs');
+    if (accountTabs && !accountTabs.parentElement.classList.contains('wa-tabs-scroll-shell')) {
+      const shell = document.createElement('div');
+      shell.className = 'wa-tabs-scroll-shell';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.id = 'wa-tabs-prev-btn';
+      prevBtn.className = 'wa-tabs-scroll-btn wa-hidden';
+      prevBtn.title = 'Scroll numbers left';
+      prevBtn.setAttribute('aria-label', 'Scroll WhatsApp numbers left');
+      prevBtn.innerHTML = WA_SVGS.chevLeft;
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.id = 'wa-tabs-next-btn';
+      nextBtn.className = 'wa-tabs-scroll-btn wa-hidden';
+      nextBtn.title = 'Scroll numbers right';
+      nextBtn.setAttribute('aria-label', 'Scroll WhatsApp numbers right');
+      nextBtn.innerHTML = WA_SVGS.chevRight;
+
+      accountTabs.parentNode.insertBefore(shell, accountTabs);
+      shell.appendChild(prevBtn);
+      shell.appendChild(accountTabs);
+      shell.appendChild(nextBtn);
+
+      function syncTabsScrollButtons() {
+        const overflow = accountTabs.scrollWidth > accountTabs.clientWidth + 2;
+        prevBtn.classList.toggle('wa-hidden', !overflow);
+        nextBtn.classList.toggle('wa-hidden', !overflow);
+        if (overflow) {
+          prevBtn.disabled = accountTabs.scrollLeft <= 2;
+          nextBtn.disabled = accountTabs.scrollLeft + accountTabs.clientWidth >= accountTabs.scrollWidth - 2;
+        }
+      }
+      window.__omniSixSyncWaTabsScroll = syncTabsScrollButtons;
+
+      prevBtn.onclick = () => accountTabs.scrollBy({ left: -180, behavior: 'smooth' });
+      nextBtn.onclick = () => accountTabs.scrollBy({ left: 180, behavior: 'smooth' });
+      accountTabs.addEventListener('scroll', syncTabsScrollButtons, { passive: true });
+      accountTabs.addEventListener('wheel', (e) => {
+        if (accountTabs.scrollWidth > accountTabs.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          accountTabs.scrollLeft += e.deltaY;
+          syncTabsScrollButtons();
+        }
+      }, { passive: false });
+      window.addEventListener('resize', syncTabsScrollButtons);
+      new MutationObserver(() => requestAnimationFrame(syncTabsScrollButtons)).observe(accountTabs, { childList: true });
+      requestAnimationFrame(syncTabsScrollButtons);
     }
 
     // Back arrow SVG button
@@ -232,7 +287,11 @@
         if (tabName !== 'inbox') {
           document.body.classList.remove('wa-mobile-chat-open');
         }
-        return origShowTab.apply(this, arguments);
+        const res = origShowTab.apply(this, arguments);
+        if (tabName === 'inbox' && typeof window.__omniSixSyncWaTabsScroll === 'function') {
+          requestAnimationFrame(window.__omniSixSyncWaTabsScroll);
+        }
+        return res;
       };
       window.__omniSixWaWrappedShowTab = true;
     }
