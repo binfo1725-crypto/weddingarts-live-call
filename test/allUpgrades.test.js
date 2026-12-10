@@ -369,20 +369,26 @@ test('SaaS Monthly AI Quota Metering, White-Label Branding PDF & Public Endpoint
       logoUrl: '/api/media/med_brand_logo'
     });
 
-    // 1. Monthly AI Quota Metering
+    // 1. Unlimited Monthly AI Replies + Accurate Metering
     const qInitial = db.checkAiQuota(biz.id);
-    assert.equal(qInitial.limit, 1500);
+    assert.equal(qInitial.limit, null);
+    assert.equal(qInitial.unlimited, true);
+    assert.equal(qInitial.remaining, null);
     assert.equal(qInitial.allowed, true);
 
     db.recordAiReplyUsage(biz.id, 1500);
-    const qMax = db.checkAiQuota(biz.id);
-    assert.equal(qMax.used, 1500);
-    assert.equal(qMax.remaining, 0);
-    assert.equal(qMax.allowed, false);
+    db.recordAiReplyUsage(biz.id, 100000);
+    const qUnlimited = db.checkAiQuota(biz.id);
+    assert.equal(qUnlimited.used, 101500);
+    assert.equal(qUnlimited.limit, null);
+    assert.equal(qUnlimited.unlimited, true);
+    assert.equal(qUnlimited.remaining, null);
+    assert.equal(qUnlimited.allowed, true);
 
     const roi = db.getRoiAnalytics(biz.id);
-    assert.equal(roi.monthlyAiReplies, 1500);
-    assert.equal(roi.monthlyAiLimit, 1500);
+    assert.equal(roi.monthlyAiReplies, 101500);
+    assert.equal(roi.monthlyAiLimit, null);
+    assert.equal(roi.monthlyAiUnlimited, true);
 
     // 2. White-Label PDF Invoice generation with custom brandColor
     const pdfBuf = await generateInvoicePdf(

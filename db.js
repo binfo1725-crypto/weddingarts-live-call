@@ -1605,17 +1605,20 @@ class Database {
     const biz = businessId ? (this.getBusiness(businessId) || this.getActiveBusiness()) : this.getActiveBusiness();
     const planId = (biz && biz.subscriptionPlan) || 'enterprise';
     const plan = SUBSCRIPTION_PLANS[planId] || SUBSCRIPTION_PLANS.enterprise;
-    const limit = (plan.limits && plan.limits.aiReplies) || 25000;
+    const rawLimit = plan && plan.limits ? plan.limits.aiReplies : null;
+    const unlimited = rawLimit === null || rawLimit === undefined || rawLimit === 0 || !Number.isFinite(Number(rawLimit));
+    const limit = unlimited ? null : Number(rawLimit);
     const month = this._currentUsageMonth();
     const usage = (biz && biz.usageStats && biz.usageStats.month === month)
       ? biz.usageStats
       : { month, aiReplies: 0 };
     const used = Number(usage.aiReplies) || 0;
     return {
-      allowed: used < limit,
+      allowed: unlimited ? true : used < limit,
+      unlimited,
       used,
       limit,
-      remaining: Math.max(0, limit - used),
+      remaining: unlimited ? null : Math.max(0, limit - used),
       month,
       planName: plan.name,
       businessId: biz ? biz.id : null
@@ -2293,6 +2296,7 @@ class Database {
       weeklyConversations: weeklyChats,
       monthlyAiReplies: quota.used,
       monthlyAiLimit: quota.limit,
+      monthlyAiUnlimited: quota.unlimited === true,
       confirmedOrders: confirmedCount,
       conversionRate: `${conversionRate}%`,
       revenueLKR: revLKR,
@@ -3430,13 +3434,13 @@ const SUBSCRIPTION_PLANS = {
     badge: 'Standard',
     features: [
       '1 WhatsApp Number',
-      'AI Text Replies 1,500',
+      'Unlimited AI Text Replies',
       'Products Catalog 20',
       'Standard AI Auto-Reply'
     ],
     limits: {
       whatsAppNumbers: 1,
-      aiReplies: 1500,
+      aiReplies: null,
       products: 20,
       voiceNotes: false,
       liveCalls: false,
@@ -3461,7 +3465,7 @@ const SUBSCRIPTION_PLANS = {
     ],
     limits: {
       whatsAppNumbers: 1,
-      aiReplies: 5000,
+      aiReplies: null,
       products: 100,
       voiceNotes: true,
       liveCalls: false,
@@ -3485,7 +3489,7 @@ const SUBSCRIPTION_PLANS = {
     ],
     limits: {
       whatsAppNumbers: 5,
-      aiReplies: 25000,
+      aiReplies: null,
       products: 1000,
       voiceNotes: true,
       liveCalls: true,

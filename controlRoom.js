@@ -36,9 +36,11 @@ class ControlRoomEngine {
 
     // #3 Energy & Token Telemetry
     const todayKey = new Date().toISOString().slice(0, 10);
+    const envDailyLimit = Number(process.env.DAILY_AI_QUOTA_LIMIT);
+    const dailyQuotaLimit = (Number.isFinite(envDailyLimit) && envDailyLimit > 0) ? envDailyLimit : null;
     this.energy = {
       date: todayKey,
-      dailyQuotaLimit: 1500, // default daily free-tier request budget
+      dailyQuotaLimit, // null = unlimited AI replies unless explicitly configured
       totalCalls: 0,
       totalErrors: 0,
       totalPromptTokens: 0,
@@ -101,9 +103,11 @@ class ControlRoomEngine {
   _ensureTodayBucket() {
     const today = new Date().toISOString().slice(0, 10);
     if (this.energy.date !== today) {
+      const envDailyLimit = Number(process.env.DAILY_AI_QUOTA_LIMIT);
+      const fallbackLimit = (Number.isFinite(envDailyLimit) && envDailyLimit > 0) ? envDailyLimit : null;
       this.energy = {
         date: today,
-        dailyQuotaLimit: this.energy.dailyQuotaLimit || 1500,
+        dailyQuotaLimit: this.energy.dailyQuotaLimit || fallbackLimit,
         totalCalls: 0,
         totalErrors: 0,
         totalPromptTokens: 0,
@@ -148,11 +152,15 @@ class ControlRoomEngine {
     m.lastUsedAt = new Date().toISOString();
     this.energy.totalCalls += 1;
 
-    const remainingPct = Math.max(0, Math.round(((this.energy.dailyQuotaLimit - this.energy.totalCalls) / this.energy.dailyQuotaLimit) * 100));
-    if (remainingPct <= 10) {
-      this.raiseIncident('low_energy', 'Daily AI Quota Below 10%', 'warn', `${remainingPct}% remaining (${this.energy.totalCalls}/${this.energy.dailyQuotaLimit} calls)`, 'Intelligence & Supervision');
-    } else {
+    if (!this.energy.dailyQuotaLimit) {
       this.resolveIncident('low_energy');
+    } else {
+      const remainingPct = Math.max(0, Math.round(((this.energy.dailyQuotaLimit - this.energy.totalCalls) / this.energy.dailyQuotaLimit) * 100));
+      if (remainingPct <= 10) {
+        this.raiseIncident('low_energy', 'Daily AI Quota Below 10%', 'warn', `${remainingPct}% remaining (${this.energy.totalCalls}/${this.energy.dailyQuotaLimit} calls)`, 'Intelligence & Supervision');
+      } else {
+        this.resolveIncident('low_energy');
+      }
     }
 
     this.events.emit('energy', this.getEnergyMetrics());
@@ -160,9 +168,18 @@ class ControlRoomEngine {
 
   getEnergyMetrics() {
     this._ensureTodayBucket();
+    if (!this.energy.dailyQuotaLimit) {
+      return {
+        ...this.energy,
+        unlimited: true,
+        remainingPct: 100,
+        totalTokens: this.energy.totalPromptTokens + this.energy.totalCompletionTokens
+      };
+    }
     const remainingPct = Math.max(0, Math.min(100, Math.round(((this.energy.dailyQuotaLimit - this.energy.totalCalls) / this.energy.dailyQuotaLimit) * 100)));
     return {
       ...this.energy,
+      unlimited: false,
       remainingPct,
       totalTokens: this.energy.totalPromptTokens + this.energy.totalCompletionTokens
     };

@@ -3697,7 +3697,7 @@ table tr:hover td {
             <div style="margin-bottom:14px;">
               <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:5px;">
                 <span style="font-weight:700;color: #cbd5e1;">AI Text & Voice Replies</span>
-                <span style="font-weight:800;color:#2563eb;" id="quota-ai-text">0 / 1,500</span>
+                <span style="font-weight:800;color:#10b981;" id="quota-ai-text">0 / Unlimited ∞</span>
               </div>
               <div style="background:#e2e8f0;height:8px;border-radius:10px;overflow:hidden;">
                 <div id="quota-ai-bar" style="background:linear-gradient(90deg, #3b82f6, #6366f1);height:100%;width:0%;border-radius:10px;transition:width 0.4s ease;"></div>
@@ -5517,7 +5517,7 @@ table tr:hover td {
 
           <!-- Dynamic Live Plan Feature Limits Indicator -->
           <div id="keygen-plan-preview" style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:0.78rem;color:#0369a1;display:flex;align-items:center;gap:8px;">
-            <span>🌱 <strong>Starter Plan Limits:</strong> 1 WhatsApp Line • 1,500 AI Text Replies • 20 Products Catalog • Standard Auto-Reply (❌ Voice Notes & Live Calls Disabled)</span>
+            <span>🌱 <strong>Starter Plan Limits:</strong> 1 WhatsApp Line • Unlimited AI Text Replies • 20 Products Catalog • Standard Auto-Reply (❌ Voice Notes & Live Calls Disabled)</span>
           </div>
 
           <div class="form-group">
@@ -6741,7 +6741,7 @@ table tr:hover td {
             <hr style="border:none;border-top:1px solid #f1f5f9;margin-bottom:14px;">
             <ul style="list-style:none;padding:0;margin:0;font-size:0.8rem;color: #cbd5e1;line-height:2;">
               <li>✅ <strong>1 WhatsApp Number</strong></li>
-              <li>✅ <strong>AI Text Replies 1,500</strong></li>
+              <li>✅ <strong>Unlimited AI Text Replies</strong></li>
               <li>✅ <strong>Products Catalog 20</strong></li>
               <li>✅ Standard AI Auto-Reply</li>
               <li style="color:#94a3b8;">❌ Voice Notes Disabled</li>
@@ -9116,11 +9116,21 @@ async function fetchOverview() {
         const qAiText = document.getElementById('quota-ai-text');
         const qAiBar = document.getElementById('quota-ai-bar');
         const monthlyReplies = Number(r.monthlyAiReplies !== undefined ? r.monthlyAiReplies : (r.weeklyConversations !== undefined ? r.weeklyConversations : 0));
-        const limitText = Number(r.monthlyAiLimit || r.activePlan.limits?.aiReplies || r.activePlan.limits?.monthlyReplies || 1500);
-        if (qAiText) qAiText.textContent = `${monthlyReplies.toLocaleString('en-US')} / ${limitText.toLocaleString('en-US')}`;
+        const rawLimit = r.monthlyAiLimit !== undefined ? r.monthlyAiLimit : (r.activePlan && (r.activePlan.limits?.aiReplies ?? r.activePlan.limits?.monthlyReplies));
+        const isUnlimitedAi = r.monthlyAiUnlimited === true || rawLimit === null || rawLimit === undefined || Number(rawLimit) === 0 || !Number.isFinite(Number(rawLimit));
+        if (qAiText) {
+          qAiText.textContent = isUnlimitedAi
+            ? `${monthlyReplies.toLocaleString('en-US')} / Unlimited ∞`
+            : `${monthlyReplies.toLocaleString('en-US')} / ${Number(rawLimit).toLocaleString('en-US')}`;
+        }
         if (qAiBar) {
-          const pct = Math.min(100, Math.round((monthlyReplies / Math.max(1, limitText)) * 100));
-          qAiBar.style.width = `${pct}%`;
+          if (isUnlimitedAi) {
+            qAiBar.style.width = '100%';
+            qAiBar.style.background = 'linear-gradient(90deg, #10b981, #3b82f6)';
+          } else {
+            const pct = Math.min(100, Math.round((monthlyReplies / Math.max(1, Number(rawLimit))) * 100));
+            qAiBar.style.width = `${pct}%`;
+          }
         }
         const qProdText = document.getElementById('quota-products-text');
         const qProdBar = document.getElementById('quota-products-bar');
@@ -12670,7 +12680,7 @@ function onKeygenPlanChange() {
     preview.style.background = '#f0f9ff';
     preview.style.borderColor = '#bae6fd';
     preview.style.color = '#0369a1';
-    preview.innerHTML = '<span>🌱 <strong>Starter Plan Limits:</strong> 1 WhatsApp Line • 1,500 AI Text Replies • 20 Products Catalog • Standard Auto-Reply (❌ Voice Notes & Live Calls Disabled)</span>';
+    preview.innerHTML = '<span>🌱 <strong>Starter Plan Limits:</strong> 1 WhatsApp Line • Unlimited AI Text Replies • 20 Products Catalog • Standard Auto-Reply (❌ Voice Notes & Live Calls Disabled)</span>';
   } else if (plan === '1M_PRO' || plan === '3M_PRO' || plan === '6M_PRO') {
     tag.textContent = plan === '1M_PRO' ? 'රු. 2,900 /මසකට' : (plan === '3M_PRO' ? 'රු. 7,900 (3 Mos)' : 'රු. 14,900 (6 Mos)');
     tag.style.color = '#2563eb';
@@ -12678,7 +12688,7 @@ function onKeygenPlanChange() {
     preview.style.background = '#eff6ff';
     preview.style.borderColor = '#bfdbfe';
     preview.style.color = '#1d4ed8';
-    preview.innerHTML = '<span>⚡ <strong>Pro Plan Limits:</strong> 1 WhatsApp Line • AI Voice Notes + Text (5,000) • 100 Products Catalog • 1-Click Digital Invoices & PDF • 2-Stage Follow-Up Engine</span>';
+    preview.innerHTML = '<span>⚡ <strong>Pro Plan Limits:</strong> 1 WhatsApp Line • Unlimited AI Voice Notes + Text • 100 Products Catalog • 1-Click Digital Invoices & PDF • 2-Stage Follow-Up Engine</span>';
   } else {
     tag.textContent = plan === '1M_ENTERPRISE' ? 'රු. 3,500 /මසකට' : (plan === '1Y_ENTERPRISE' ? 'රු. 35,000 /වසරකට' : 'VIP Lifetime');
     tag.style.color = '#059669';
@@ -12762,7 +12772,7 @@ async function handleGenerateKey(e) {
       keyText.textContent = lic.key;
       const loginUrl = `${window.location.origin}/login`;
       const tierTitle = lic.planTier === 'enterprise' ? 'Enterprise Plan (රු. 3,500/මසකට)' : (lic.planTier === 'pro' ? 'Pro Plan (රු. 2,900/මසකට)' : 'Starter Plan (රු. 1,900/මසකට)');
-      const tierFeatures = lic.planTier === 'enterprise' ? 'Multi-WhatsApp Numbers Hub, Live Voice Calls Active, Dedicated Gemini Key, 1000 Products, 17-Cat Dataset' : (lic.planTier === 'pro' ? '1 WhatsApp Number, AI Voice Notes + Text (5,000), 100 Products, Digital Invoices, Follow-Up Engine' : '1 WhatsApp Number, 1,500 AI Text Replies, 20 Products Catalog, Standard Auto-Reply');
+      const tierFeatures = lic.planTier === 'enterprise' ? 'Multi-WhatsApp Numbers Hub, Live Voice Calls Active, Dedicated Gemini Key, Unlimited AI Replies, 1000 Products, 17-Cat Dataset' : (lic.planTier === 'pro' ? '1 WhatsApp Number, Unlimited AI Voice Notes + Text, 100 Products, Digital Invoices, Follow-Up Engine' : '1 WhatsApp Number, Unlimited AI Text Replies, 20 Products Catalog, Standard Auto-Reply');
 
       inviteText.value = `🎉 *OmniSix AI WhatsApp Sales Robot - License Activated!*\n\n` +
         `🏪 *Store Name:* ${name}\n` +

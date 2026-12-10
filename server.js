@@ -464,10 +464,10 @@ const datasetUploadLimiter = createRateLimiter({
   message: 'Upload rate limit reached. Please wait a few minutes before uploading again.'
 });
 
-// Strict rate limiters for expensive endpoints
+// Web widget chat rate limiter (generous for rapid customer conversations & mobile NAT IPs)
 const chatApiLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  maxRequests: 10,
+  maxRequests: 120,
   message: 'AI Chat rate limit reached. Please wait a moment.'
 });
 
@@ -5642,9 +5642,10 @@ async function getGeminiReply(userMessage, sess, userLang) {
     return `🔒 *OmniSix AI — Subscription Notice*\nඔබගේ නොමිලේ අත්හදා බැලීමේ කාලසීමාව (Free 3-Day Trial) අවසන් වී ඇත. සේවාව අඛණ්ඩව පවත්වා ගැනීමට කරුණාකර Paid Plan එකක් (Starter රු. 1,900 / Pro රු. 2,900 / Enterprise රු. 3,500) සක්‍රීය කරගන්න.\n📞 විස්තර සහ සහය සඳහා WhatsApp අමතන්න: 076 210 7601`;
   }
   const quotaStatus = db.checkAiQuota(activeBiz.id);
-  if (!quotaStatus.allowed) {
+  if (quotaStatus && quotaStatus.unlimited !== true && !quotaStatus.allowed && quotaStatus.limit !== null) {
+    const formattedLimit = Number(quotaStatus.limit).toLocaleString();
     console.warn(`[QUOTA-GUARD] Monthly AI reply quota exhausted for ${activeBiz.name} (${quotaStatus.used}/${quotaStatus.limit})`);
-    return `⚡ *${activeBiz.name} — Plan Limit Reached*\nමෙම මස (${quotaStatus.month}) ඔබගේ ${quotaStatus.planName} AI පිළිතුරු සීමාව (${quotaStatus.limit.toLocaleString()}) අවසන් වී ඇත. අඛණ්ඩව සේවාව ලබා ගැනීමට Dashboard හරහා Plan එක Upgrade කරන්න. 🙏`;
+    return `⚡ *${activeBiz.name} — Plan Limit Reached*\nමෙම මස (${quotaStatus.month}) ඔබගේ ${quotaStatus.planName} AI පිළිතුරු සීමාව (${formattedLimit}) අවසන් වී ඇත. අඛණ්ඩව සේවාව ලබා ගැනීමට Dashboard හරහා Plan එක Upgrade කරන්න. 🙏`;
   }
   db.recordAiReplyUsage(activeBiz.id, 1);
   const settings = (sess && sess.businessId && db.getTenantSettings(sess.businessId)) || db.getSettings();
@@ -5930,8 +5931,11 @@ async function getGeminiReply(userMessage, sess, userLang) {
             console.warn(`[Gemini Text] Model ${model} returned ${data.error.code} (${data.error.status}) — caching unavailable for 2m`);
             break;
           }
-          if (data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED' || data.error.code === 401) {
-            markKeyCooldown(key, 20 * 60 * 1000);
+          if (data.error.code === 401 || data.error.code === 403) {
+            markKeyCooldown(key, 15 * 60 * 1000);
+          } else if (data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED') {
+            const isDailyExhausted = /per\s*day|daily|day/i.test(String(data.error.message || ''));
+            markKeyCooldown(key, isDailyExhausted ? 5 * 60 * 1000 : 60 * 1000);
           }
           continue; // Try next key
         }
