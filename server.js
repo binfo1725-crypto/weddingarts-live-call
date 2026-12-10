@@ -549,6 +549,11 @@ app.get('/login', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'login.html'));
 });
 
+app.get(['/portal-login', '/portal/login', '/portal-login.html'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+  res.sendFile(path.join(__dirname, 'public', 'portal-login.html'));
+});
+
 app.get('/portal', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
   res.sendFile(path.join(__dirname, 'public', 'portal.html'));
@@ -558,6 +563,47 @@ app.get(['/free', '/free.html'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
   res.sendFile(path.join(__dirname, 'public', 'free.html'));
 });
+
+function ensureLicenseBusiness(lic) {
+  if (!lic) return db.getActiveBusiness();
+  if (lic.businessId) {
+    const existing = db.getBusiness(lic.businessId);
+    if (existing) return existing;
+  }
+  const bizName = lic.clientName || 'Store';
+  const cleanSlug = bizName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 20) || 'store_' + Date.now();
+  const persistBizId = (bId) => {
+    lic.businessId = bId;
+    const rawLic = (db.data.licenses || []).find(l => l && lic.key && (l.key || '').toUpperCase() === String(lic.key).toUpperCase());
+    if (rawLic) rawLic.businessId = bId;
+  };
+  const existingSlug = db.getBusiness(cleanSlug);
+  if (existingSlug) {
+    persistBizId(existingSlug.id);
+    db.save();
+    return existingSlug;
+  }
+  const newBiz = {
+    id: cleanSlug,
+    name: bizName,
+    category: 'other',
+    subscriptionPlan: lic.planTier || 'starter',
+    ownerName: bizName,
+    phone: lic.clientPhone || '',
+    whatsappPhone: (lic.clientPhone || '').replace(/\D/g, ''),
+    bankDetails: '',
+    deliveryPolicy: 'Islandwide delivery available.',
+    currency: 'Rs.',
+    welcomeMessage: `ආයුබෝවන්! ${bizName} වෙත සාදරයෙන් පිළිගන්නවා. මම ඔබට අද කොහොමද උදව් කරන්න පුළුවන්?`,
+    dataset: `Store: ${bizName}\nContact: ${lic.clientPhone || '-'}\nServices: Inquiries & Orders\nDelivery: Islandwide Delivery`,
+    isActive: false
+  };
+  if (!db.data.businesses) db.data.businesses = [];
+  db.data.businesses.push(newBiz);
+  persistBizId(cleanSlug);
+  db.save();
+  return newBiz;
+}
 
 // ─── Multi-Tenant License Authentication APIs ────────────────────────────────
 app.post('/api/auth/license-login', licenseLoginLimiter, (req, res) => {
@@ -579,22 +625,197 @@ app.post('/api/auth/license-login', licenseLoginLimiter, (req, res) => {
     return res.status(403).json({ ok: false, error: `This License Key expired on ${new Date(lic.expiresAt).toLocaleDateString()}. Please contact support to renew (මෙම License පත කල් ඉකුත් වී ඇත).` });
   }
 
-  // Find linked business or assign first business
-  let biz = db.getAllBusinesses().find(b => b.id === lic.businessId);
-  if (!biz) {
-    biz = db.getActiveBusiness();
-  }
+  // Find linked business or auto-provision store for newly issued license
+  const biz = ensureLicenseBusiness(lic);
 
   // Ensure store subscription plan strictly adheres to license tier
   if (biz && lic.planTier && biz.subscriptionPlan !== lic.planTier) {
     db.updateBusinessPlan(biz.id, lic.planTier);
   }
 
+  const ownerAcc = biz ? db.getPortalOwnerAccount(biz.id) : null;
+
   res.json({
     ok: true,
     license: lic,
-    business: biz
+    business: biz,
+    hasPortalAccount: !!ownerAcc,
+    needsCredentialsSetup: !ownerAcc,
+    portalUsername: ownerAcc ? ownerAcc.username : null
   });
+});
+
+// Setup or Reset Portal Owner Username & Password using an active License Key
+app.post('/api/portal/setup-credentials', licenseLoginLimiter, (req, res) => {
+  const { licenseKey, username, password } = req.body || {};
+  if (!licenseKey) {
+    return res.status(400).json({ ok: false, error: 'License Key is required (License Key ඇතුළත් කරන්න).' });
+  }
+
+  const lic = db.getLicenseByKey(licenseKey);
+  if (!lic) {
+    return res.status(401).json({ ok: false, error: 'Invalid License Key (වලංගු නොවන License Key එකකි).' });
+  }
+  if (lic.status === 'Revoked') {
+    return res.status(403).json({ ok: false, error: 'This License Key has been revoked.' });
+  }
+  if (lic.status === 'Expired') {
+    return res.status(403).json({ ok: false, error: 'This License Key has expired.' });
+  }
+
+  const biz = ensureLicenseBusiness(lic);
+  if (!biz) {
+    return res.status(404).json({ ok: false, error: 'Store not found for this license.' });
+  }
+
+  try {
+    const owner = db.setPortalOwnerAccount({
+      businessId: biz.id,
+      licenseKey: lic.key,
+      username,
+      password,
+      ownerName: lic.clientName || biz.name
+    });
+    const staffMember = (db.data.staff || []).find(s => s.id === owner.id);
+    const token = db.createStaffSession(staffMember);
+    setAuthCookie(res, req, 'omnisix_staff_token', token, 7 * 24 * 60 * 60);
+    db.logAuditEvent({
+      type: 'PORTAL_CREDENTIALS_CONFIGURED',
+      businessId: biz.id,
+      actor: `${owner.username}`,
+      ip: req.ip || '',
+      status: 'SUCCESS',
+      details: { licenseKey: lic.key }
+    });
+    res.json({
+      ok: true,
+      token,
+      user: owner,
+      business: sanitizeBusinessData(biz),
+      license: lic
+    });
+  } catch (e) {
+    return res.status(e.statusCode || 400).json({ ok: false, error: e.message });
+  }
+});
+
+// Dedicated Portal Username & Password Login (Supports Store Owners & Staff)
+app.post('/api/portal/login', staffLoginLimiter, (req, res) => {
+  const { username, password } = req.body || {};
+  const cleanUser = String(username || '').trim().toLowerCase();
+  if (!cleanUser || !password) {
+    return res.status(400).json({ ok: false, error: 'Username and password are required (Username සහ Password ඇතුළත් කරන්න).' });
+  }
+
+  const failInfo = staffFailureTracker.get(cleanUser);
+  if (failInfo && failInfo.lockedUntil > Date.now()) {
+    const mins = Math.ceil((failInfo.lockedUntil - Date.now()) / 60000);
+    return res.status(429).json({ ok: false, error: `Account temporarily locked due to failed attempts. Retry in ${mins}m.` });
+  }
+
+  const member = db.authenticateStaff(cleanUser, password);
+  if (!member) {
+    const isExpiredLock = failInfo && failInfo.lockedUntil > 0 && failInfo.lockedUntil <= Date.now();
+    const nextCount = (isExpiredLock ? 0 : (failInfo?.count || 0)) + 1;
+    const lockedUntil = nextCount >= 5 ? Date.now() + 10 * 60 * 1000 : 0;
+    staffFailureTracker.set(cleanUser, { count: nextCount, lockedUntil });
+    db.logAuditEvent({
+      type: 'PORTAL_LOGIN_FAILED',
+      actor: cleanUser,
+      ip: req.ip || '',
+      status: 'FAILED',
+      details: { reason: 'Invalid username or password' }
+    });
+    return res.status(401).json({ ok: false, error: 'Invalid Username or Password (වැරදි Username හෝ Password එකකි).' });
+  }
+
+  if (member.businessId && member.businessId !== 'all') {
+    const rawLic = (db.data.licenses || []).find(l =>
+      l.businessId === member.businessId || (member.licenseKey && l.key === member.licenseKey)
+    );
+    const linkedLic = rawLic ? db.getLicenseByKey(rawLic.key) : null;
+    if (linkedLic && (linkedLic.status === 'Revoked' || linkedLic.status === 'Expired')) {
+      return res.status(403).json({
+        ok: false,
+        error: `Store license is ${linkedLic.status}. Please contact support (License පත ${linkedLic.status} වී ඇත).`
+      });
+    }
+  }
+
+  staffFailureTracker.delete(cleanUser);
+  const token = db.createStaffSession(member);
+  const biz = member.businessId && member.businessId !== 'all' ? db.getBusiness(member.businessId) : null;
+  setAuthCookie(res, req, 'omnisix_staff_token', token, 7 * 24 * 60 * 60);
+  db.logAuditEvent({
+    type: 'PORTAL_LOGIN_SUCCESS',
+    businessId: member.businessId || null,
+    actor: `${member.username} (${member.isPortalOwner ? 'Owner' : member.role})`,
+    ip: req.ip || '',
+    status: 'SUCCESS'
+  });
+
+  res.json({
+    ok: true,
+    token,
+    user: {
+      id: member.id,
+      name: member.name,
+      username: member.username,
+      role: member.role,
+      isPortalOwner: !!member.isPortalOwner,
+      businessId: member.businessId
+    },
+    business: biz ? sanitizeBusinessData(biz) : null
+  });
+});
+
+// Change or set Portal Owner Username & Password while already signed in to /portal
+app.post('/api/portal/update-credentials', requireSessionAuth, (req, res) => {
+  const { username, password } = req.body || {};
+  const bId = resolveReqBusinessId(req);
+  if (!bId) {
+    return res.status(403).json({ ok: false, error: 'Active store session required.' });
+  }
+  if (req.staffUser && req.staffUser.role !== 'admin' && !req.staffUser.isPortalOwner) {
+    return res.status(403).json({ ok: false, error: 'Only the Store Owner or Admin can update Portal login credentials.' });
+  }
+  const biz = db.getBusiness(bId);
+  if (!biz) {
+    return res.status(404).json({ ok: false, error: 'Business store not found.' });
+  }
+  const linkedLic = (db.data.licenses || []).find(l => l.businessId === bId && l.isActive !== false)
+    || (db.data.licenses || []).find(l => l.businessId === bId);
+
+  try {
+    const owner = db.setPortalOwnerAccount({
+      businessId: bId,
+      licenseKey: linkedLic ? linkedLic.key : '',
+      username,
+      password,
+      ownerName: biz.name
+    });
+    const staffMember = (db.data.staff || []).find(s => s.id === owner.id);
+    const token = db.createStaffSession(staffMember);
+    setAuthCookie(res, req, 'omnisix_staff_token', token, 7 * 24 * 60 * 60);
+    db.logAuditEvent({
+      type: 'PORTAL_CREDENTIALS_UPDATED',
+      businessId: bId,
+      actor: owner.username,
+      ip: req.ip || '',
+      status: 'SUCCESS'
+    });
+    res.json({ ok: true, token, user: owner });
+  } catch (e) {
+    return res.status(e.statusCode || 400).json({ ok: false, error: e.message });
+  }
+});
+
+// Clean Portal Session Logout (revokes session token & clears HttpOnly cookie)
+app.post('/api/portal/logout', (req, res) => {
+  const tok = req.headers['x-staff-token'] || parseCookies(req).omnisix_staff_token;
+  if (tok) db.revokeStaffSession(tok);
+  setAuthCookie(res, req, 'omnisix_staff_token', '', 0);
+  res.json({ ok: true });
 });
 
 function normalizeTrialPhone(raw) {
@@ -1213,14 +1434,19 @@ app.get('/api/portal/store', (req, res) => {
   const flows = db.getCustomFlows(biz.id);
   const chats = (db.data.chats || []).filter(c => c.businessId === biz.id);
 
+  const portalOwner = db.getPortalOwnerAccount(biz.id);
+
   res.json({
     ok: true,
     isStaff: !!staffSess,
+    hasPortalAccount: !!portalOwner,
+    portalUsername: portalOwner ? portalOwner.username : null,
     staffUser: staffSess ? {
       id: staffSess.id,
       name: staffSess.name,
       username: staffSess.username,
       role: staffSess.role,
+      isPortalOwner: !!staffSess.isPortalOwner,
       businessId: staffSess.businessId
     } : null,
     license: lic || {

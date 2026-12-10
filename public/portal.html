@@ -4325,6 +4325,34 @@ table tr:hover td {
 
         <button type="submit" class="btn-primary" style="margin-top:16px;">💾 Save AI Settings</button>
       </form>
+
+      <!-- Portal Username & Password Credentials Card -->
+      <div style="background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.25);border-radius:14px;padding:18px;margin-top:20px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <h4 style="font-size:0.95rem;font-weight:700;color:var(--text-primary);margin:0;display:flex;align-items:center;gap:8px;">
+            <span>🔐</span> Portal Login Credentials (Username &amp; Password)
+          </h4>
+          <span id="portal-creds-status-badge" style="font-size:0.74rem;padding:3px 10px;border-radius:999px;background:rgba(16,185,129,0.16);color:#10b981;font-weight:700;">Not Set Yet</span>
+        </div>
+        <p style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:12px;">
+          License Key එක නැවත නොගහා ඉදිරියට <b>/portal-login</b> හරහා Username &amp; Password මඟින් log වීමට මෙහි ඔබේ account එක සකසන්න.
+        </p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:12px;">
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Portal Username</label>
+            <input type="text" id="setting-portal-username" class="form-input" placeholder="e.g. myshop_owner" minlength="3" maxlength="40">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">New Password (min 6 chars)</label>
+            <input type="password" id="setting-portal-password" class="form-input" placeholder="••••••••" minlength="6">
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+          <button type="button" class="btn-secondary" onclick="savePortalCredentials()" style="padding:8px 14px;font-weight:700;">
+            🔑 Save Portal Username &amp; Password
+          </button>
+        </div>
+      </div>
     </section>
 
     <!-- 9. WHATSAPP MULTI-DEVICE & STORE HUB -->
@@ -5468,9 +5496,9 @@ table tr:hover td {
   let licenseKey = sessionStorage.getItem('omnisix_license_key') || localStorage.getItem('omnisix_license_key');
   let staffToken = sessionStorage.getItem('omnisix_staff_token') || localStorage.getItem('omnisix_staff_token');
 
-  // Strict SaaS Security: Portal access requires a valid License Key or Scoped Staff Token
+  // Strict SaaS Security: Portal access requires a valid License Key or Scoped Staff/Owner Token
   if (!licenseKey && !staffToken) {
-    window.location.replace('/login');
+    window.location.replace('/portal-login');
   }
 
   // Wrap fetch to automatically include x-license-key / x-staff-token and x-business-id headers on all requests
@@ -5509,7 +5537,8 @@ table tr:hover td {
     return _portalOriginalFetch(url, init);
   };
 
-  function portalLogout() {
+  async function portalLogout() {
+    try { await fetch('/api/portal/logout', { method: 'POST' }); } catch (_) {}
     localStorage.removeItem('omnisix_license_key');
     localStorage.removeItem('omnisix_client_name');
     localStorage.removeItem('omnisix_staff_token');
@@ -5517,7 +5546,7 @@ table tr:hover td {
     sessionStorage.removeItem('omnisix_license_key');
     sessionStorage.removeItem('omnisix_staff_token');
     sessionStorage.removeItem('omnisix_portal_biz_id');
-    window.location.replace('/login');
+    window.location.replace('/portal-login');
   }
 
   async function downloadSecureFile(evt, url, filename) {
@@ -5719,10 +5748,22 @@ async function fetchBusinesses() {
       const planEl = document.getElementById('portal-plan-text');
       if (planEl) {
         if (data.isStaff && data.staffUser) {
-          planEl.textContent = `👤 Staff: ${data.staffUser.name} (${data.staffUser.role})`;
+          planEl.textContent = data.staffUser.isPortalOwner
+            ? `🔐 Owner: ${data.staffUser.username}`
+            : `👤 Staff: ${data.staffUser.name} (${data.staffUser.role})`;
         } else if (data.license) {
           const daysText = data.license.daysLeft !== undefined ? `${data.license.daysLeft}d left` : 'Active';
           planEl.textContent = `${data.license.plan} (● ${daysText})`;
+        }
+      }
+      const credsBadge = document.getElementById('portal-creds-status-badge');
+      const credsUserEl = document.getElementById('setting-portal-username');
+      if (credsBadge) {
+        if (data.hasPortalAccount && data.portalUsername) {
+          credsBadge.textContent = `Active (${data.portalUsername})`;
+          if (credsUserEl && !credsUserEl.value) credsUserEl.value = data.portalUsername;
+        } else {
+          credsBadge.textContent = 'Not Set Yet';
         }
       }
       loadBusinessForm();
@@ -7928,7 +7969,44 @@ async function toggleDeliveryDetails(isEnabled) {
   }
 }
 
-// ─── Settings Form ────────────────────────────────────────────────────────────
+  // Settings Form ────────────────────────────────────────────────────────────
+async function savePortalCredentials() {
+  const usernameEl = document.getElementById('setting-portal-username');
+  const pwEl = document.getElementById('setting-portal-password');
+  const username = (usernameEl && usernameEl.value || '').trim();
+  const password = (pwEl && pwEl.value) || '';
+  if (!username || password.length < 6) {
+    alert('කරුණාකර වලංගු Username එකක් සහ අවම අකුරු 6ක Password එකක් ඇතුළත් කරන්න.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/portal/update-credentials', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to update credentials');
+    if (data.token) {
+      staffToken = data.token;
+      localStorage.setItem('omnisix_staff_token', data.token);
+      sessionStorage.setItem('omnisix_staff_token', data.token);
+      localStorage.setItem('omnisix_portal_saved_user', data.user?.username || username);
+      localStorage.setItem('omnisix_staff_user', JSON.stringify(data.user || {}));
+    }
+    const badge = document.getElementById('portal-creds-status-badge');
+    if (badge) badge.textContent = `Active (${data.user?.username || username})`;
+    if (pwEl) pwEl.value = '';
+    if (typeof window.showToast === 'function') {
+      window.showToast(`Portal login updated (${data.user?.username || username})!`, 'success');
+    } else {
+      alert(`✅ Portal Username (${data.user?.username || username}) හා Password සුරැකිණි! මින් ඉදිරියට /portal-login වෙතින් පිවිසිය හැක.`);
+    }
+  } catch (e) {
+    alert('⚠️ ' + e.message);
+  }
+}
+
 async function loadSettingsForm() {
   try {
     const res = await fetch('/api/settings');

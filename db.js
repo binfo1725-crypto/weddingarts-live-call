@@ -3001,11 +3001,87 @@ class Database {
       name: staffMember.name,
       username: staffMember.username,
       role: staffMember.role || 'support',
+      isPortalOwner: !!staffMember.isPortalOwner,
+      licenseKey: staffMember.licenseKey || '',
       businessId: staffMember.businessId || 'weddingarts',
       exp: now + ttlMs
     };
     this.save();
     return token;
+  }
+
+  getPortalOwnerAccount(businessId) {
+    this.initDefaults();
+    if (!businessId) return null;
+    const found = (this.data.staff || []).find(
+      s => s.isPortalOwner === true && s.businessId === businessId && s.active !== false
+    );
+    if (!found) return null;
+    const { password: _pw, ...safe } = found;
+    return safe;
+  }
+
+  setPortalOwnerAccount({ businessId, licenseKey = '', username, password, ownerName = '' }) {
+    this.initDefaults();
+    if (!businessId) throw new Error('Business ID is required');
+    const cleanUser = String(username || '').toLowerCase().trim();
+    if (!/^[a-z0-9._@-]{3,40}$/.test(cleanUser)) {
+      const err = new Error('Username must be 3–40 characters (letters, numbers, ., _, @, - only).');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (['admin', 'support', 'dispatch', 'superadmin', 'root'].includes(cleanUser)) {
+      const err = new Error('This username is reserved. Please choose a unique username for your store.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (!password || String(password).length < 6) {
+      const err = new Error('Password must be at least 6 characters long.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (!this.data.staff) this.data.staff = [];
+    const conflict = this.data.staff.find(
+      s => s.username === cleanUser && !(s.isPortalOwner === true && s.businessId === businessId)
+    );
+    if (conflict) {
+      const err = new Error('That username is already in use. Please choose a different username.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const hashedPassword = this._hashPassword(password);
+    this.data.staff = this.data.staff.filter(
+      s => !(s.isPortalOwner === true && s.businessId === businessId) && s.username !== cleanUser
+    );
+    const entry = {
+      id: 'owner_' + businessId,
+      name: ownerName ? `${ownerName}` : 'Store Owner',
+      username: cleanUser,
+      password: hashedPassword,
+      role: 'admin',
+      isPortalOwner: true,
+      licenseKey: String(licenseKey || '').trim(),
+      businessId,
+      active: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    this.data.staff.push(entry);
+    this.save();
+    const { password: _pw, ...safeEntry } = entry;
+    return safeEntry;
+  }
+
+  revokeStaffSession(token) {
+    if (!token || typeof token !== 'string') return false;
+    const clean = token.trim();
+    if (this.data.staffSessions && this.data.staffSessions[clean]) {
+      delete this.data.staffSessions[clean];
+      this.save();
+      return true;
+    }
+    return false;
   }
 
   validateStaffSession(token) {
