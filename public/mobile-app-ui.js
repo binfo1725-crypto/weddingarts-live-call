@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   OmniSix AI — Dedicated Native Mobile App UI Controller (mobile-app-ui.js)
-   Builds Top App Bar, Quick-Nav Pill Strip, 5-Button SVG Bottom Nav Bar &
-   Slide-Up Categorized App Launcher Sheet dynamically for Admin & Portal.
+   OmniSix AI — Executive Mobile App UI Controller (mobile-app-ui.js)
+   Clean Top App Bar, Typographic Quick-Nav Strip, 5-Button SVG Bottom Nav &
+   Slide-Up App Launcher Sheet with Store Switcher, Quick Actions & Search.
    ═══════════════════════════════════════════════════════════════════════════ */
 (function () {
   if (window.__omniSixMobileUiLoaded) return;
@@ -24,37 +24,75 @@
 
   enforceLtr();
 
+  const MOBILE_TAB_TITLES = {
+    overview: 'Overview',
+    inbox: 'Inbox',
+    orders: 'Orders',
+    whatsapp: 'WhatsApp',
+    settings: 'Settings',
+    products: 'Catalog',
+    agents: 'AI Fleet',
+    kanban: 'Kanban',
+    broadcast: 'Broadcast',
+    calls: 'Voice Logs',
+    business: 'Dataset',
+    stores: 'Stores',
+    licenses: 'Licenses',
+    audit: 'Security',
+    flows: 'Flows',
+    contacts: 'Contacts',
+    forms: 'Forms',
+    warmer: 'Warmer',
+    team: 'Team',
+    developer: 'API Docs',
+    roi: 'ROI Calc',
+    walinks: 'WA Links',
+    logcat: 'Logcat',
+    agency: 'Agency',
+    nextgen: 'AI Lab'
+  };
+
   const QUICK_TAB_CATALOG = [
-    { tab: 'overview', label: 'Overview', icon: '📊' },
-    { tab: 'inbox', label: 'Inbox', icon: '💬' },
-    { tab: 'orders', label: 'Orders', icon: '📦' },
-    { tab: 'whatsapp', label: 'WhatsApp QR', icon: '📱' },
-    { tab: 'products', label: 'Catalog', icon: '🏷️' },
-    { tab: 'agents', label: 'AI Fleet', icon: '🤖' },
-    { tab: 'kanban', label: 'Kanban', icon: '📋' },
-    { tab: 'broadcast', label: 'Broadcast', icon: '📢' },
-    { tab: 'calls', label: 'Voice Logs', icon: '📞' },
-    { tab: 'business', label: 'Dataset', icon: '🗄️' },
-    { tab: 'stores', label: 'Stores', icon: '🏬' },
-    { tab: 'licenses', label: 'Licenses', icon: '🔑' },
-    { tab: 'settings', label: 'AI Settings', icon: '⚙️' }
+    { tab: 'overview', label: 'Overview' },
+    { tab: 'inbox', label: 'Inbox' },
+    { tab: 'orders', label: 'Orders' },
+    { tab: 'whatsapp', label: 'WhatsApp' },
+    { tab: 'settings', label: '7-Day Hours' },
+    { tab: 'products', label: 'Catalog' },
+    { tab: 'agents', label: 'AI Fleet' },
+    { tab: 'business', label: 'Dataset' },
+    { tab: 'kanban', label: 'Kanban' },
+    { tab: 'broadcast', label: 'Broadcast' },
+    { tab: 'calls', label: 'Voice Logs' },
+    { tab: 'stores', label: 'Stores' },
+    { tab: 'licenses', label: 'Licenses' }
   ];
 
   const NAV_SVGS = {
     overview:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>',
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>',
     inbox:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>',
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>',
     orders:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>',
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>',
     whatsapp:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M16 12h1"/><path d="M12 16v.01"/></svg>',
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M16 12h1"/><path d="M12 16v.01"/></svg>',
     menu:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/></svg>',
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/></svg>',
     phone:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:17px;height:17px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>',
-    hamburger:
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>'
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>',
+    settings:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
+    theme:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" fill-opacity="0.22"/></svg>',
+    globe:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+    logout:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
+    search:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+    download:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
   };
 
   function isElementVisible(el) {
@@ -137,7 +175,7 @@
     const topBtn = document.getElementById('mob-lang-cycle-btn');
     if (topBtn) topBtn.textContent = code;
     const qaLang = document.getElementById('mob-qa-lang-label');
-    if (qaLang) qaLang.textContent = code === 'EN' ? 'Lang: EN' : 'Lang: ' + code;
+    if (qaLang) qaLang.textContent = 'Lang: ' + code;
   }
 
   function syncStoreMetadata() {
@@ -191,13 +229,20 @@
   function syncActiveTabUI(tabName) {
     const current = tabName || window.currentTab || 'overview';
 
-    // Top bar title from live header breadcrumb (supports EN / SI / TA dynamically)
+    // Concise executive title (prevents clipped 30-char desktop headings)
     const bTitle = document.getElementById('whatzi-cur-page-title');
     const topTitle = document.getElementById('mob-page-title');
     if (topTitle) {
       topTitle.textContent =
+        MOBILE_TAB_TITLES[current] ||
         (bTitle && bTitle.textContent.trim()) ||
         current.charAt(0).toUpperCase() + current.slice(1);
+    }
+
+    // Highlight top Settings gear icon when on Settings tab
+    const settingsBtn = document.getElementById('mob-settings-btn');
+    if (settingsBtn) {
+      settingsBtn.classList.toggle('active', current === 'settings');
     }
 
     // Bottom navigation active highlight
@@ -205,7 +250,7 @@
       btn.classList.toggle('active', btn.getAttribute('data-tab') === current);
     });
 
-    // Horizontal quick-nav pill highlight + lightweight centered rAF scroll
+    // Horizontal quick-nav tab highlight + lightweight centered rAF scroll
     const pillbar = document.getElementById('omnisix-mob-pillbar');
     document.querySelectorAll('#omnisix-mob-pillbar .mob-quick-pill').forEach((pill) => {
       const isMatch = pill.getAttribute('data-tab') === current;
@@ -324,22 +369,22 @@
 
     const { sections, availableTabs } = collectSidebarData();
 
-    // 1. Top App Bar
+    // 1. Clean Top App Bar
     const topbar = document.createElement('header');
     topbar.id = 'omnisix-mob-topbar';
     topbar.innerHTML = `
       <div class="mob-top-left">
         <button type="button" class="mob-brand-sq" title="Overview" aria-label="Home">6</button>
         <div class="mob-title-stack">
-          <div id="mob-page-title">Executive Overview</div>
+          <div id="mob-page-title">Overview</div>
           <div id="mob-store-sub"><span class="mob-live-dot"></span><span id="mob-store-name-text">OmniSix AI Cloud</span></div>
         </div>
       </div>
       <div class="mob-top-right">
-        <button type="button" class="mob-icon-btn pwa-install-trigger mob-pwa-btn" title="Install Web App">📲 App</button>
+        <button type="button" class="mob-icon-btn pwa-install-trigger mob-pwa-btn" title="Install Web App">${NAV_SVGS.download}<span>App</span></button>
+        <button type="button" id="mob-settings-btn" class="mob-icon-btn" title="Settings & 7-Day Hours" aria-label="Settings">${NAV_SVGS.settings}</button>
         <a href="/call" target="_blank" class="mob-icon-btn mob-call-btn" title="Live AI Voice Call" aria-label="Live AI Call">${NAV_SVGS.phone}</a>
         <button type="button" id="mob-lang-cycle-btn" class="mob-icon-btn mob-lang-btn" title="Switch Language">EN</button>
-        <button type="button" id="mob-menu-trigger-btn" class="mob-icon-btn" title="All Menus" aria-label="Open App Menu">${NAV_SVGS.hamburger}</button>
       </div>
     `;
     document.body.appendChild(topbar);
@@ -352,10 +397,13 @@
         window.triggerOmniSixPWAInstall();
       }
     };
+    topbar.querySelector('#mob-settings-btn').onclick = () => {
+      closeSheet();
+      if (typeof window.showTab === 'function') window.showTab('settings');
+    };
     topbar.querySelector('#mob-lang-cycle-btn').onclick = cycleLanguage;
-    topbar.querySelector('#mob-menu-trigger-btn').onclick = toggleSheet;
 
-    // 2. Horizontal Scrollable Quick-Nav Pill Bar
+    // 2. Clean Typographic Quick-Nav Strip
     const pillbar = document.createElement('nav');
     pillbar.id = 'omnisix-mob-pillbar';
     pillbar.setAttribute('aria-label', 'Quick Navigation');
@@ -365,7 +413,7 @@
       pill.type = 'button';
       pill.className = 'mob-quick-pill';
       pill.setAttribute('data-tab', item.tab);
-      pill.textContent = `${item.icon} ${item.label}`;
+      pill.textContent = item.label;
       pill.onclick = () => {
         if (typeof window.showTab === 'function') window.showTab(item.tab);
       };
@@ -434,27 +482,30 @@
     sheet.innerHTML = `
       <div class="mob-sheet-handle-wrap"><div class="mob-sheet-handle"></div></div>
       <div class="mob-sheet-header">
-        <div class="mob-sheet-title">OmniSix AI Menu</div>
+        <div class="mob-sheet-title">Navigation</div>
         <button type="button" class="mob-sheet-close" aria-label="Close Menu">&times;</button>
       </div>
       <div class="mob-sheet-scroll">
         <div class="mob-sheet-store-card">
-          <div style="font-size:0.68rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#34d399;">Active Store</div>
+          <div style="font-size:0.65rem;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#10b981;">Active Workspace</div>
           <div class="mob-sheet-store-row">
             <select id="mob-sheet-store-select" style="display:none;"></select>
             <button type="button" id="mob-sheet-new-store" class="mob-sheet-new-store-btn" style="display:none;">+ New</button>
-            <div id="mob-sheet-portal-store" style="font-size:0.9rem;font-weight:800;color:#f8fafc;">OmniSix AI Cloud</div>
+            <div id="mob-sheet-portal-store" style="font-size:0.88rem;font-weight:700;color:#fafafa;">OmniSix AI Cloud</div>
           </div>
         </div>
 
         <div class="mob-quick-actions">
-          <button type="button" id="mob-qa-theme" class="mob-qa-btn"><span>🌓</span><span>Theme</span></button>
-          <button type="button" id="mob-qa-lang" class="mob-qa-btn"><span>🌐</span><span id="mob-qa-lang-label">Lang: EN</span></button>
-          <a href="/call" target="_blank" class="mob-qa-btn"><span>🎙️</span><span>Live Call</span></a>
-          <button type="button" id="mob-qa-logout" class="mob-qa-btn" style="color:#f87171;"><span>🚪</span><span>Logout</span></button>
+          <button type="button" id="mob-qa-theme" class="mob-qa-btn">${NAV_SVGS.theme}<span>Theme</span></button>
+          <button type="button" id="mob-qa-lang" class="mob-qa-btn">${NAV_SVGS.globe}<span id="mob-qa-lang-label">Lang: EN</span></button>
+          <a href="/call" target="_blank" class="mob-qa-btn">${NAV_SVGS.phone}<span>Live Call</span></a>
+          <button type="button" id="mob-qa-logout" class="mob-qa-btn mob-qa-danger">${NAV_SVGS.logout}<span>Logout</span></button>
         </div>
 
-        <input type="search" id="mob-sheet-search-input" class="mob-sheet-search" placeholder="Search feature or tab..." autocomplete="off">
+        <div class="mob-search-wrap">
+          <span class="mob-search-icon">${NAV_SVGS.search}</span>
+          <input type="search" id="mob-sheet-search-input" class="mob-sheet-search" placeholder="Search feature or tab..." autocomplete="off">
+        </div>
         <div id="mob-sheet-categories"></div>
       </div>
     `;
@@ -501,7 +552,6 @@
 
     renderSheetItems(sections, '');
 
-    // Wrap showTab to apply instant UI highlight before tab DOM switches
     if (typeof window.showTab === 'function' && !window.__omniSixMobWrappedShowTab) {
       const origShowTab = window.showTab;
       window.showTab = function (tabName) {
@@ -513,7 +563,6 @@
       window.__omniSixMobWrappedShowTab = true;
     }
 
-    // Wrap changeUILanguage so Top Bar & Quick Actions stay synced with any language change
     if (typeof window.changeUILanguage === 'function' && !window.__omniSixMobWrappedLang) {
       const origChangeLang = window.changeUILanguage;
       window.changeUILanguage = function () {
@@ -525,7 +574,6 @@
       window.__omniSixMobWrappedLang = true;
     }
 
-    // Override drawer functions on mobile to open our Slide-Up App Sheet
     const origToggleDrawer = window.toggleMobileDrawer;
     window.toggleMobileDrawer = function () {
       if (window.innerWidth <= 991) {
@@ -543,7 +591,6 @@
       }
     };
 
-    // Observe lock overlays & store badges cleanly (no heavy subtree:true, debounced via rAF)
     let syncQueued = false;
     function scheduleSync() {
       if (syncQueued) return;

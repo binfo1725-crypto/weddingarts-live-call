@@ -1,19 +1,19 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    OmniSix AI — 7-Day Working Hours Schedule & Live Date/Time UI (working-hours-ui.js)
-   Shared across Admin & Client Portal for live timezone sync and AI open/closed rules.
+   Clean executive layout for Admin & Client Portal with live timezone sync.
    ═══════════════════════════════════════════════════════════════════════════ */
 (function () {
   if (window.__omniSixWorkingHoursUiLoaded) return;
   window.__omniSixWorkingHoursUiLoaded = true;
 
   const DAYS = [
-    { key: 'mon', en: 'Monday', si: 'සඳුදා' },
-    { key: 'tue', en: 'Tuesday', si: 'අඟහරුවාදා' },
-    { key: 'wed', en: 'Wednesday', si: 'බදාදා' },
-    { key: 'thu', en: 'Thursday', si: 'බ්‍රහස්පතින්දා' },
-    { key: 'fri', en: 'Friday', si: 'සිකුරාදා' },
-    { key: 'sat', en: 'Saturday', si: 'සෙනසුරාදා' },
-    { key: 'sun', en: 'Sunday', si: 'ඉරිදා' }
+    { key: 'mon', short: 'Mon', en: 'Monday', si: 'සඳුදා' },
+    { key: 'tue', short: 'Tue', en: 'Tuesday', si: 'අඟහරුවාදා' },
+    { key: 'wed', short: 'Wed', en: 'Wednesday', si: 'බදාදා' },
+    { key: 'thu', short: 'Thu', en: 'Thursday', si: 'බ්‍රහස්පතින්දා' },
+    { key: 'fri', short: 'Fri', en: 'Friday', si: 'සිකුරාදා' },
+    { key: 'sat', short: 'Sat', en: 'Saturday', si: 'සෙනසුරාදා' },
+    { key: 'sun', short: 'Sun', en: 'Sunday', si: 'ඉරිදා' }
   ];
 
   const DEFAULT_SCHED = {
@@ -32,12 +32,11 @@
     style.id = 'omnisix-wh-styles';
     style.textContent = `
       .wh-card {
-        background: #07080c;
-        border: 1px solid rgba(16, 185, 129, 0.28);
+        background: #141418;
+        border: 1px solid rgba(255, 255, 255, 0.08);
         border-radius: 14px;
-        padding: 16px;
-        margin-top: 14px;
-        margin-bottom: 12px;
+        padding: 15px 14px;
+        margin: 0 0 14px 0;
         box-sizing: border-box;
       }
       .wh-head {
@@ -46,16 +45,72 @@
         align-items: center;
         flex-wrap: wrap;
         gap: 10px;
-        margin-bottom: 10px;
+        margin-bottom: 12px;
       }
       .wh-title {
-        font-size: 0.96rem;
-        font-weight: 700;
-        color: #f8fafc;
+        font-size: 0.94rem;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        color: #fafafa;
         margin: 0;
-        display: flex;
+        display: inline-flex;
         align-items: center;
         gap: 8px;
+      }
+      .wh-title svg {
+        width: 17px;
+        height: 17px;
+        color: #10b981;
+        flex-shrink: 0;
+      }
+      .wh-switch-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: #a1a1aa;
+        user-select: none;
+      }
+      .wh-switch {
+        position: relative;
+        width: 38px;
+        height: 22px;
+        display: inline-block;
+        flex-shrink: 0;
+      }
+      .wh-switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+        position: absolute;
+      }
+      .wh-switch-track {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        background: #27272a;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        transition: background-color 0.16s ease, border-color 0.16s ease;
+      }
+      .wh-switch-track::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fafafa;
+        transition: transform 0.16s ease;
+      }
+      .wh-switch input:checked + .wh-switch-track {
+        background: #10b981;
+        border-color: #10b981;
+      }
+      .wh-switch input:checked + .wh-switch-track::after {
+        transform: translateX(16px);
       }
       .wh-clock-bar {
         display: flex;
@@ -63,135 +118,275 @@
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 8px;
-        background: rgba(15, 23, 42, 0.72);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: #0c0c0f;
+        border: 1px solid rgba(255, 255, 255, 0.06);
         border-radius: 10px;
-        padding: 10px 12px;
+        padding: 9px 11px;
         margin-bottom: 12px;
-        font-size: 0.8rem;
+        font-size: 0.78rem;
+        font-variant-numeric: tabular-nums;
+      }
+      .wh-clock-text {
+        font-weight: 600;
+        color: #e4e4e7;
+        letter-spacing: -0.01em;
       }
       .wh-status-pill {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 4px 10px;
+        padding: 3px 9px;
         border-radius: 999px;
-        font-weight: 800;
-        font-size: 0.74rem;
-        letter-spacing: 0.02em;
+        font-weight: 600;
+        font-size: 0.72rem;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+      }
+      .wh-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        flex-shrink: 0;
       }
       .wh-status-pill.open {
-        background: rgba(16, 185, 129, 0.16);
-        border: 1px solid rgba(16, 185, 129, 0.45);
+        background: rgba(16, 185, 129, 0.14);
+        border: 1px solid rgba(16, 185, 129, 0.32);
         color: #34d399;
       }
-      .wh-status-pill.closed {
-        background: rgba(239, 68, 68, 0.16);
-        border: 1px solid rgba(239, 68, 68, 0.45);
-        color: #f87171;
+      .wh-status-pill.open .wh-dot {
+        background: #10b981;
       }
-      .wh-presets {
+      .wh-status-pill.closed {
+        background: rgba(244, 63, 94, 0.14);
+        border: 1px solid rgba(244, 63, 94, 0.34);
+        color: #fda4af;
+      }
+      .wh-status-pill.closed .wh-dot {
+        background: #f43f5e;
+      }
+      .wh-controls-row {
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
         align-items: center;
         margin-bottom: 12px;
       }
+      .wh-tz-select {
+        background: #0c0c0f;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        color: #fafafa;
+        border-radius: 9px;
+        padding: 6px 10px;
+        font-size: 13px !important;
+        font-weight: 600;
+        min-height: 34px;
+        flex: 1 1 180px;
+      }
+      .wh-presets {
+        display: inline-flex;
+        gap: 4px;
+        padding: 3px;
+        border-radius: 9px;
+        background: #0c0c0f;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
       .wh-preset-btn {
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        color: #cbd5e1;
-        border-radius: 8px;
+        background: transparent;
+        border: none;
+        color: #a1a1aa;
+        border-radius: 6px;
         padding: 5px 10px;
-        font-size: 0.75rem;
-        font-weight: 700;
+        font-size: 0.72rem;
+        font-weight: 600;
         cursor: pointer;
+        min-height: 28px;
+        white-space: nowrap;
       }
       .wh-preset-btn:hover {
-        border-color: rgba(16, 185, 129, 0.5);
-        color: #34d399;
+        background: rgba(255, 255, 255, 0.06);
+        color: #fafafa;
       }
       .wh-days-list {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 6px;
       }
       .wh-day-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        flex-wrap: wrap;
         gap: 8px;
-        padding: 9px 11px;
+        padding: 8px 10px;
         border-radius: 10px;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: #0c0c0f;
+        border: 1px solid rgba(255, 255, 255, 0.06);
       }
       .wh-day-row.is-today {
-        border-color: rgba(16, 185, 129, 0.45);
-        background: rgba(16, 185, 129, 0.06);
+        border-color: rgba(16, 185, 129, 0.42);
+        background: rgba(16, 185, 129, 0.07);
       }
       .wh-day-left {
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        min-width: 155px;
+        min-width: 112px;
         cursor: pointer;
-        font-size: 0.82rem;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #f4f4f5;
+      }
+      .wh-today-chip {
+        display: none;
+        font-size: 0.58rem;
         font-weight: 700;
-        color: #f1f5f9;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        padding: 1px 5px;
+        border-radius: 999px;
+        background: rgba(16, 185, 129, 0.16);
+        color: #34d399;
+      }
+      .wh-day-row.is-today .wh-today-chip {
+        display: inline-block;
       }
       .wh-day-times {
         display: flex;
         align-items: center;
-        gap: 6px;
-        flex-wrap: wrap;
+        gap: 5px;
+        flex-shrink: 0;
       }
       .wh-time-input {
-        background: #0f172a;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        color: #f8fafc;
+        background: #141418;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        color: #fafafa;
         border-radius: 8px;
-        padding: 5px 8px;
-        font-size: 13px !important;
-        font-family: 'JetBrains Mono', monospace;
-        min-height: 34px;
+        padding: 4px 6px;
+        font-size: 12.5px !important;
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        min-height: 32px;
+        max-width: 102px;
+        box-sizing: border-box;
       }
       .wh-day-row.is-closed .wh-time-input {
-        opacity: 0.4;
+        opacity: 0.35;
         pointer-events: none;
       }
       .wh-closed-tag {
         display: none;
-        font-size: 0.72rem;
-        font-weight: 800;
-        color: #f87171;
-        background: rgba(239, 68, 68, 0.14);
-        padding: 3px 8px;
+        font-size: 0.68rem;
+        font-weight: 700;
+        color: #fda4af;
+        background: rgba(244, 63, 94, 0.14);
+        border: 1px solid rgba(244, 63, 94, 0.25);
+        padding: 2px 7px;
         border-radius: 999px;
       }
       .wh-day-row.is-closed .wh-closed-tag {
         display: inline-block;
       }
+      .wh-helper-note {
+        font-size: 0.72rem;
+        color: #a1a1aa;
+        margin-top: 10px;
+        line-height: 1.45;
+      }
+      .wh-save-wrap {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 12px;
+      }
+      .wh-save-btn {
+        width: 100%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        padding: 9px 16px;
+        font-weight: 700;
+        font-size: 0.84rem;
+        border-radius: 10px;
+        cursor: pointer;
+        border: none;
+        background: #10b981;
+        color: #042f1e;
+        min-height: 40px;
+      }
+      .wh-save-btn svg {
+        width: 15px;
+        height: 15px;
+      }
+      @media (min-width: 640px) {
+        .wh-save-btn {
+          width: auto;
+        }
+      }
+      @media (max-width: 440px) {
+        .wh-card {
+          padding: 13px 11px;
+        }
+        .wh-day-row {
+          flex-wrap: wrap;
+          padding: 8px 9px;
+        }
+        .wh-day-times {
+          margin-left: auto;
+        }
+        .wh-time-input {
+          padding: 4px 5px;
+          font-size: 12px !important;
+          max-width: 96px;
+        }
+      }
+
+      /* Light Theme */
       html[data-pro-theme="light"] .wh-card {
-        background: #f8fafc;
-        border-color: #cbd5e1;
+        background: #ffffff;
+        border-color: #e2e8f0;
       }
       html[data-pro-theme="light"] .wh-title,
-      html[data-pro-theme="light"] .wh-day-left {
+      html[data-pro-theme="light"] .wh-day-left,
+      html[data-pro-theme="light"] .wh-clock-text {
+        color: #0f172a;
+      }
+      html[data-pro-theme="light"] .wh-switch-label,
+      html[data-pro-theme="light"] .wh-helper-note,
+      html[data-pro-theme="light"] .wh-preset-btn {
+        color: #64748b;
+      }
+      html[data-pro-theme="light"] .wh-preset-btn:hover {
+        background: #e2e8f0;
         color: #0f172a;
       }
       html[data-pro-theme="light"] .wh-clock-bar,
-      html[data-pro-theme="light"] .wh-day-row {
+      html[data-pro-theme="light"] .wh-day-row,
+      html[data-pro-theme="light"] .wh-presets,
+      html[data-pro-theme="light"] .wh-tz-select {
+        background: #f8fafc;
+        border-color: #e2e8f0;
+        color: #0f172a;
+      }
+      html[data-pro-theme="light"] .wh-day-row.is-today {
+        background: rgba(16, 185, 129, 0.07);
+        border-color: #10b981;
+      }
+      html[data-pro-theme="light"] .wh-time-input {
         background: #ffffff;
         border-color: #cbd5e1;
         color: #0f172a;
       }
-      html[data-pro-theme="light"] .wh-time-input,
-      html[data-pro-theme="light"] .wh-preset-btn {
-        background: #ffffff;
+      html[data-pro-theme="light"] .wh-switch-track {
+        background: #cbd5e1;
         border-color: #cbd5e1;
-        color: #0f172a;
+      }
+      html[data-pro-theme="light"] .wh-status-pill.open {
+        color: #047857;
+      }
+      html[data-pro-theme="light"] .wh-status-pill.closed {
+        color: #be123c;
+      }
+      html[data-pro-theme="light"] .wh-save-btn {
+        background: #059669;
+        color: #ffffff;
       }
     `;
     document.head.appendChild(style);
@@ -250,7 +445,7 @@
     const tz = (tzEl && tzEl.value) || 'Asia/Colombo';
     const snap = getNowInTz(tz);
     const dayMeta = DAYS.find((d) => d.key === snap.dayKey) || DAYS[0];
-    clockText.textContent = `📅 ${snap.dateStr} (${dayMeta.en} / ${dayMeta.si})  •  🕒 ${snap.time12} (${tz})`;
+    clockText.textContent = `${snap.dateStr} · ${dayMeta.short} (${dayMeta.si}) · ${snap.time12}`;
 
     DAYS.forEach((d) => {
       const rowEl = document.getElementById(`wh-row-${d.key}`);
@@ -264,7 +459,7 @@
     const enabled = enEl ? enEl.checked : false;
     if (!enabled) {
       pill.className = 'wh-status-pill open';
-      pill.textContent = '🟢 24/7 ALWAYS OPEN';
+      pill.innerHTML = '<span class="wh-dot"></span><span>24/7 Open</span>';
       return;
     }
 
@@ -279,7 +474,9 @@
     }
 
     pill.className = `wh-status-pill ${openNow ? 'open' : 'closed'}`;
-    pill.textContent = openNow ? '🟢 OPEN NOW (විවෘතයි)' : '🔴 CLOSED NOW (වසා ඇත)';
+    pill.innerHTML = openNow
+      ? '<span class="wh-dot"></span><span>Open Now · විවෘතයි</span>'
+      : '<span class="wh-dot"></span><span>Closed · වසා ඇත</span>';
   }
 
   function applyPreset(kind) {
@@ -314,21 +511,25 @@
   function renderEditor() {
     injectStyles();
     const root = document.getElementById('working-hours-editor-root');
-    if (!root || root.dataset.rendered === '1') return;
+    if (!root || (root.dataset.rendered === '1' && root.querySelector('.wh-card'))) return;
     root.dataset.rendered = '1';
+
+    const clockSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+    const saveSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>';
 
     const rowsHtml = DAYS.map((d) => {
       const def = DEFAULT_SCHED[d.key];
       return `
         <div class="wh-day-row" id="wh-row-${d.key}">
           <label class="wh-day-left">
-            <input type="checkbox" id="wh-open-${d.key}" ${def.open ? 'checked' : ''} style="accent-color:#10b981;width:16px;height:16px;">
-            <span>${d.en} <span style="opacity:0.75;font-weight:600;">(${d.si})</span></span>
+            <input type="checkbox" id="wh-open-${d.key}" ${def.open ? 'checked' : ''} style="accent-color:#10b981;width:15px;height:15px;margin:0;">
+            <span>${d.short} <span style="opacity:0.65;font-weight:500;">· ${d.si}</span></span>
+            <span class="wh-today-chip">Today</span>
           </label>
           <div class="wh-day-times">
-            <span class="wh-closed-tag">CLOSED</span>
+            <span class="wh-closed-tag">Closed</span>
             <input type="time" id="wh-start-${d.key}" class="wh-time-input" value="${def.start}">
-            <span style="font-size:0.76rem;color:#64748b;font-weight:700;">to</span>
+            <span style="font-size:0.74rem;color:#71717a;font-weight:600;">–</span>
             <input type="time" id="wh-end-${d.key}" class="wh-time-input" value="${def.end}">
           </div>
         </div>
@@ -338,35 +539,45 @@
     root.innerHTML = `
       <div class="wh-card">
         <div class="wh-head">
-          <h4 class="wh-title"><span>🕒</span> Live Date/Time Sync &amp; 7-Day Working Hours</h4>
-          <label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-size:0.8rem;color:#34d399;font-weight:700;">
-            <input type="checkbox" id="setting-working-hours-enabled" style="accent-color:#10b981;width:16px;height:16px;">
-            <span>Enforce 7-Day Schedule (OFF = 24/7 Open)</span>
+          <h4 class="wh-title">${clockSvg}<span>7-Day Working Hours &amp; Live Sync</span></h4>
+          <label class="wh-switch-label">
+            <span class="wh-switch">
+              <input type="checkbox" id="setting-working-hours-enabled">
+              <span class="wh-switch-track"></span>
+            </span>
+            <span>Enforce Schedule (OFF = 24/7)</span>
           </label>
         </div>
 
         <div class="wh-clock-bar">
-          <span id="wh-live-clock-text" style="font-weight:700;color:#cbd5e1;">Loading live Sri Lanka time...</span>
-          <span id="wh-live-status-pill" class="wh-status-pill open">🟢 24/7 ALWAYS OPEN</span>
+          <span id="wh-live-clock-text" class="wh-clock-text">Loading live timezone...</span>
+          <span id="wh-live-status-pill" class="wh-status-pill open"><span class="wh-dot"></span><span>24/7 Open</span></span>
         </div>
 
-        <div class="wh-presets">
-          <select id="setting-biz-timezone" class="wh-time-input" style="font-family:inherit;font-weight:700;padding:4px 8px;">
-            <option value="Asia/Colombo">🇱🇰 Sri Lanka (Asia/Colombo +05:30)</option>
-            <option value="Asia/Dubai">🇦🇪 UAE (Asia/Dubai +04:00)</option>
-            <option value="Asia/Kolkata">🇮🇳 India (Asia/Kolkata +05:30)</option>
-            <option value="Asia/Singapore">🇸🇬 Singapore (+08:00)</option>
-            <option value="Europe/London">🇬🇧 UK (London)</option>
-            <option value="America/New_York">🇺🇸 US Eastern</option>
+        <div class="wh-controls-row">
+          <select id="setting-biz-timezone" class="wh-tz-select">
+            <option value="Asia/Colombo">Sri Lanka (Asia/Colombo +05:30)</option>
+            <option value="Asia/Dubai">UAE (Asia/Dubai +04:00)</option>
+            <option value="Asia/Kolkata">India (Asia/Kolkata +05:30)</option>
+            <option value="Asia/Singapore">Singapore (+08:00)</option>
+            <option value="Europe/London">UK (London)</option>
+            <option value="America/New_York">US Eastern</option>
           </select>
-          <button type="button" class="wh-preset-btn" data-preset="mon_sat">Mon–Sat (8:30–9:00)</button>
-          <button type="button" class="wh-preset-btn" data-preset="mon_fri">Mon–Fri (9:00–5:00)</button>
-          <button type="button" class="wh-preset-btn" data-preset="24_7">All 7 Days (24/7)</button>
+          <div class="wh-presets">
+            <button type="button" class="wh-preset-btn" data-preset="mon_sat">Mon–Sat</button>
+            <button type="button" class="wh-preset-btn" data-preset="mon_fri">Mon–Fri</button>
+            <button type="button" class="wh-preset-btn" data-preset="24_7">24/7</button>
+          </div>
         </div>
 
         <div class="wh-days-list">${rowsHtml}</div>
-        <div style="font-size:0.74rem;color:#94a3b8;margin-top:9px;line-height:1.4;">
-          🤖 AI සැමවිටම සජීවී දිනය, වේලාව සහ මෙම සතියේ දින 7 පරීක්ෂා කර "Open ද?" ඇසූ විට නිවැරදිව <b>ඔව් / නැත</b> ලෙස පිළිතුරු දෙයි.
+        <div class="wh-helper-note">
+          AI සැමවිටම සජීවී දිනය, වේලාව සහ මෙම දින 7 පරීක්ෂා කර "Open ද?" ඇසූ විට නිවැරදිව <b>ඔව් / නැත</b> ලෙස පිළිතුරු දෙයි.
+        </div>
+        <div class="wh-save-wrap">
+          <button type="button" id="wh-quick-save-btn" class="wh-save-btn btn-primary">
+            ${saveSvg}<span>Save 7-Day Schedule</span>
+          </button>
         </div>
       </div>
     `;
@@ -374,6 +585,18 @@
     root.querySelectorAll('.wh-preset-btn').forEach((btn) => {
       btn.onclick = () => applyPreset(btn.getAttribute('data-preset'));
     });
+
+    const saveBtn = document.getElementById('wh-quick-save-btn');
+    if (saveBtn) {
+      saveBtn.onclick = () => {
+        const form = document.getElementById('settings-form');
+        if (form && typeof form.requestSubmit === 'function') {
+          form.requestSubmit();
+        } else if (typeof window.saveSettings === 'function') {
+          window.saveSettings({ preventDefault() {} });
+        }
+      };
+    }
 
     root.querySelectorAll('input, select').forEach((el) => {
       el.addEventListener('change', updateClockAndStatus);

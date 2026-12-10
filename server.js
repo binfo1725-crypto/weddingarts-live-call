@@ -516,7 +516,7 @@ app.get('/', (req, res) => {
 app.use(express.static(path.join(__dirname, 'public'), {
   index: false,
   setHeaders: (res, filePath) => {
-    if (filePath.endsWith('.html')) {
+    if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
@@ -540,18 +540,22 @@ app.get('/api/audit-logs', requireSessionAuth, (req, res) => {
 
 // ─── SaaS Multi-Tenant Routes & Omnichannel UI ─────────────────────────────
 app.get(['/admin', '/super-admin', '/dashboard'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
   res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
 
 app.get('/login', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
   res.sendFile(path.join(__dirname, 'public', 'login.html'));
 });
 
 app.get('/portal', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
   res.sendFile(path.join(__dirname, 'public', 'portal.html'));
 });
 
 app.get(['/free', '/free.html'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
   res.sendFile(path.join(__dirname, 'public', 'free.html'));
 });
 

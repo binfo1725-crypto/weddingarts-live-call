@@ -1,4 +1,4 @@
-const CACHE_NAME = 'omnisix-pwa-v6';
+const CACHE_NAME = 'omnisix-pwa-v9';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/app-icon.png',
@@ -8,6 +8,8 @@ const STATIC_ASSETS = [
   '/mobile-fix.css',
   '/mobile-app-ui.css',
   '/mobile-app-ui.js',
+  '/whatsapp-inbox.css',
+  '/whatsapp-inbox.js',
   '/working-hours-ui.js',
   '/pwa-install.js'
 ];
@@ -38,8 +40,13 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Network-first for HTML & JS; cache fallback for offline resilience
+  const isHtmlNav =
+    req.mode === 'navigate' ||
+    (req.headers.get('accept') || '').includes('text/html');
+  const fetchInput = isHtmlNav ? new Request(req, { cache: 'no-store' }) : req;
+
   event.respondWith(
-    fetch(req)
+    fetch(fetchInput)
       .then((res) => {
         if (res && res.ok && STATIC_ASSETS.includes(url.pathname)) {
           const clone = res.clone();
