@@ -1,5 +1,5 @@
 // ─── Production Observability & Health Probe Routes ──────────────────────────
-function registerHealthRoutes(app, { db, sessions, waEngine }) {
+function registerHealthRoutes(app, { db, sessions, waEngine, requireAdminAuth }) {
   app.all(['/ping', '/keepalive'], (req, res) => {
     res.status(200).type('text/plain').send('PONG');
   });
@@ -31,7 +31,11 @@ function registerHealthRoutes(app, { db, sessions, waEngine }) {
     res.status(200).json({ live: true, uptime: Math.floor(process.uptime()) });
   });
 
-  app.get('/api/metrics', (req, res) => {
+  const metricsAuth = typeof requireAdminAuth === 'function'
+    ? requireAdminAuth
+    : (_req, res) => res.status(401).json({ ok: false, error: 'Admin authentication required' });
+
+  app.get('/api/metrics', metricsAuth, (req, res) => {
     const mem = process.memoryUsage();
     res.json({
       ok: true,

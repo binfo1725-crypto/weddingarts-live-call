@@ -289,6 +289,7 @@ class Database {
     } catch (e) {
       console.warn('[db] Failed to load DB file, using in-memory defaults:', e.message);
     }
+    this.pruneInsecureDefaultStaff();
     // Asynchronously pull latest snapshot from cloud storage if configured
     this.syncFromCloud().catch(() => {});
   }
@@ -607,6 +608,7 @@ class Database {
         }
         if (cloudData.agencyBranding && !this.data.agencyBranding) this.data.agencyBranding = cloudData.agencyBranding;
         if (cloudData.warmer && !this.data.warmer) this.data.warmer = cloudData.warmer;
+        this.pruneInsecureDefaultStaff();
 
         this.saveToDiskSync();
         this.isMongoHydrated = true;
@@ -3151,6 +3153,66 @@ class Database {
     return false;
   }
 
+  revokeStaffSessionsForUser(staffId, businessId = null) {
+    if (!this.data.staffSessions || typeof this.data.staffSessions !== 'object') return 0;
+    let count = 0;
+    for (const [tok, sess] of Object.entries(this.data.staffSessions)) {
+      if (!sess) continue;
+      const matchesUser = staffId && sess.id === staffId;
+      const matchesOwner = businessId && sess.isPortalOwner === true && sess.businessId === businessId;
+      if (matchesUser || matchesOwner) {
+        delete this.data.staffSessions[tok];
+        count++;
+      }
+    }
+    if (count > 0) this.save();
+    return count;
+  }
+
+  pruneInsecureDefaultStaff() {
+    if (!this.data) return 0;
+    if (!Array.isArray(this.data.staff)) {
+      this.data.staff = [];
+      return 0;
+    }
+    const LEGACY_WEAK_DEFAULTS = [
+      { id: 'staff_admin', username: 'admin', weakPw: 'password123' },
+      { id: 'staff_supp', username: 'support', weakPw: 'support123' },
+      { id: 'staff_disp', username: 'dispatch', weakPw: 'dispatch123' }
+    ];
+    const prunedIds = new Set();
+    const filtered = [];
+    for (const member of this.data.staff) {
+      if (!member) continue;
+      const u = String(member.username || '').toLowerCase().trim();
+      const match = LEGACY_WEAK_DEFAULTS.find(
+        rule => member.id === rule.id || u === rule.username
+      );
+      if (match && this._verifyPassword(match.weakPw, member.password)) {
+        if (member.id) prunedIds.add(member.id);
+        continue;
+      }
+      filtered.push(member);
+    }
+
+    let sessionsRemoved = 0;
+    if (prunedIds.size > 0 && this.data.staffSessions && typeof this.data.staffSessions === 'object') {
+      for (const [tok, sess] of Object.entries(this.data.staffSessions)) {
+        if (sess && prunedIds.has(sess.id)) {
+          delete this.data.staffSessions[tok];
+          sessionsRemoved++;
+        }
+      }
+    }
+
+    const removedStaff = this.data.staff.length - filtered.length;
+    if (removedStaff > 0 || sessionsRemoved > 0) {
+      this.data.staff = filtered;
+      this.save();
+    }
+    return removedStaff;
+  }
+
   validateStaffSession(token) {
     if (!token || typeof token !== 'string') return null;
     const clean = token.trim();
@@ -3228,13 +3290,10 @@ class Database {
       lastAnalyzed: null
     };
 
-    if (!this.data.staff || this.data.staff.length === 0) {
-      this.data.staff = [
-        { id: 'staff_admin', name: 'Master Admin', username: 'admin', password: 'password123', role: 'admin', businessId: 'all', active: true, createdAt: new Date().toISOString() },
-        { id: 'staff_supp', name: 'Customer Care Support', username: 'support', password: 'support123', role: 'support', businessId: 'all', active: true, createdAt: new Date().toISOString() },
-        { id: 'staff_disp', name: 'Courier & Packing Dispatch', username: 'dispatch', password: 'dispatch123', role: 'dispatch', businessId: 'all', active: true, createdAt: new Date().toISOString() }
-      ];
+    if (!Array.isArray(this.data.staff)) {
+      this.data.staff = [];
     }
+    this.pruneInsecureDefaultStaff();
   }
 
 

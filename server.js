@@ -62,12 +62,17 @@ async function gracefulShutdown(signal) {
   try {
     console.log('💾 [SYSTEM] Flushing state to MongoDB Atlas...');
     await db.syncToMongo();
-    if (waEngine && waEngine.manager) {
-      for (const acc of waEngine.manager.sessions.values()) {
+    if (waEngine && waEngine.sessions) {
+      for (const acc of waEngine.sessions.values()) {
         try {
           await db.backupBaileysAuthToMongo(acc.id, acc.authDir);
         } catch (_) {}
       }
+      try {
+        if (typeof waEngine.shutdownGracefully === 'function') {
+          waEngine.shutdownGracefully();
+        }
+      } catch (_) {}
     }
     console.log('✅ [SYSTEM] All database state and credentials flushed.');
   } catch (err) {
@@ -374,14 +379,8 @@ function createRateLimiter({ windowMs, maxRequests, message }) {
   if (cleanupTimer.unref) cleanupTimer.unref();
 
   return (req, res, next) => {
-    // Trust the reverse proxy (Render/Nginx) for X-Forwarded-For header
-    // This prevents rate limit bypass via spoofed X-Forwarded-For headers
-    const rawIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
-    const ip = String(rawIp).split(',')[0].trim();
-
-    // If X-Forwarded-For is present, we trust it (reverse proxy should set this)
-    // Otherwise use the direct remoteAddress
-    const useForwardedFor = !!req.headers['x-forwarded-for'];
+    // Use Express proxy-aware req.ip (respecting app.set('trust proxy', 1)) so spoofed leftmost X-Forwarded-For headers cannot bypass rate limits
+    const ip = String(req.ip || req.socket?.remoteAddress || '127.0.0.1').trim();
     const now = Date.now();
     const history = ipHits.get(ip) || [];
     const recent = history.filter(t => now - t < windowMs);
@@ -545,7 +544,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 
 // ─── 📊 Production Observability & Health Probes (Modular routes/health.js) ──
-registerHealthRoutes(app, { db, sessions, waEngine });
+registerHealthRoutes(app, { db, sessions, waEngine, requireAdminAuth });
 
 // Enterprise Audit Trail Log Endpoint (Tenant-Isolated)
 app.get('/api/audit-logs', requireSessionAuth, (req, res) => {
@@ -665,12 +664,21 @@ app.post('/api/auth/license-login', licenseLoginLimiter, (req, res) => {
   res.json({
     ok: true,
     license: lic,
-    business: biz,
+    business: biz ? sanitizeBusinessData(biz) : null,
     hasPortalAccount: !!ownerAcc,
     needsCredentialsSetup: !ownerAcc,
     portalUsername: ownerAcc ? ownerAcc.username : null
   });
 });
+
+function maskLicenseKey(key) {
+  const s = String(key || '').trim();
+  if (!s) return '';
+  if (s.length <= 8) return '***';
+  const dashIdx = s.indexOf('-');
+  const prefix = dashIdx > 0 && dashIdx <= 6 ? s.slice(0, dashIdx + 1) : '';
+  return `${prefix}***-${s.slice(-4)}`;
+}
 
 // Setup or Reset Portal Owner Username & Password using an active License Key
 app.post('/api/portal/setup-credentials', licenseLoginLimiter, (req, res) => {
@@ -706,6 +714,7 @@ app.post('/api/portal/setup-credentials', licenseLoginLimiter, (req, res) => {
       ownerName: cleanOwnerName || lic.clientName || biz.name
     });
     const staffMember = (db.data.staff || []).find(s => s.id === owner.id);
+    db.revokeStaffSessionsForUser(owner.id, biz.id);
     const token = db.createStaffSession(staffMember);
     setAuthCookie(res, req, 'omnisix_staff_token', token, 7 * 24 * 60 * 60);
     db.logAuditEvent({
@@ -714,7 +723,7 @@ app.post('/api/portal/setup-credentials', licenseLoginLimiter, (req, res) => {
       actor: `${owner.username}`,
       ip: req.ip || '',
       status: 'SUCCESS',
-      details: { licenseKey: lic.key }
+      details: { licenseKey: maskLicenseKey(lic.key) }
     });
     res.json({
       ok: true,
@@ -824,6 +833,7 @@ app.post('/api/portal/update-credentials', requireSessionAuth, (req, res) => {
       ownerName: biz.name
     });
     const staffMember = (db.data.staff || []).find(s => s.id === owner.id);
+    db.revokeStaffSessionsForUser(owner.id, bId);
     const token = db.createStaffSession(staffMember);
     setAuthCookie(res, req, 'omnisix_staff_token', token, 7 * 24 * 60 * 60);
     db.logAuditEvent({
@@ -6896,24 +6906,6 @@ if (require.main === module) {
       console.log(`⏱️ [24/7 Keep-Alive] Autonomous Heartbeat Daemon active for: ${keepAliveUrl}/health (~4 min cycle)`);
     }
   });
-
-  const handleGracefulShutdown = (sig) => {
-    console.log(`[shutdown] Received ${sig} — releasing WhatsApp sockets cleanly...`);
-    try {
-      if (typeof waEngine.shutdownGracefully === 'function') {
-        waEngine.shutdownGracefully();
-      }
-    } catch (_) {}
-    const failsafe = setTimeout(() => process.exit(0), 3000);
-    if (failsafe && failsafe.unref) failsafe.unref();
-    try {
-      server.close(() => process.exit(0));
-    } catch (_) {
-      process.exit(0);
-    }
-  };
-  process.once('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
-  process.once('SIGINT', () => handleGracefulShutdown('SIGINT'));
 }
 
 // Global Express Error Handler (prevents stack trace leaks in production)

@@ -733,3 +733,176 @@ test('Portal Auth #5: WhatsApp multi-session failover, @lid -> @s.whatsapp.net f
     db.save = origSave;
   }
 });
+
+test('Portal Auth #6: Security Hardening (No default weak staff, /api/metrics auth, X-Forwarded-For bypass block, sanitize biz, session invalidation, audit masking)', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevState = snapshotDbState(db);
+  const prevAdminSessions = JSON.parse(JSON.stringify(db.data.adminSessions || {}));
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  let srv;
+  try {
+    // 1. No insecure default staff accounts seeded & legacy pruner works cleanly
+    db.initDefaults();
+    assert.equal(db.authenticateStaff('admin', 'password123'), null);
+    assert.equal(db.authenticateStaff('support', 'support123'), null);
+    assert.equal(db.authenticateStaff('dispatch', 'dispatch123'), null);
+
+    // Inject legacy weak staff + active session, verify pruneInsecureDefaultStaff removes both
+    const legacyEntry = {
+      id: 'staff_admin',
+      name: 'Legacy Admin',
+      username: 'admin',
+      password: 'password123',
+      role: 'admin',
+      businessId: 'all',
+      active: true
+    };
+    db.data.staff.push(legacyEntry);
+    const legacyTok = db.createStaffSession(legacyEntry);
+    assert.ok(db.validateStaffSession(legacyTok));
+    const prunedCount = db.pruneInsecureDefaultStaff();
+    assert.ok(prunedCount >= 1);
+    assert.equal(db.authenticateStaff('admin', 'password123'), null);
+    assert.equal(db.validateStaffSession(legacyTok), null, 'Pruned default staff session must be invalidated');
+
+    // Setup store with sensitive settings & active license for HTTP tests
+    const secKey = 'OMNI-SEC-AUDIT-9988';
+    const futureExpiry = new Date(Date.now() + 30 * 86400000).toISOString();
+    const secretGemini = 'AIzaSyFakeSecretGeminiKeyForAuditTest12345';
+    const secretMetaTok = 'EAAGFakeSecretMetaToken98765';
+    db.data.businesses.push({
+      id: 'biz_sec_6',
+      name: 'Secure Tea Shop',
+      phone: '94772223333',
+      isActive: false,
+      settings: {
+        geminiApiKey: secretGemini,
+        metaCloudApi: { enabled: true, phoneNumberId: '123456', token: secretMetaTok }
+      }
+    });
+    db.data.licenses.push({
+      id: 'lic_sec_6',
+      key: secKey,
+      clientName: 'Secure Tea Shop',
+      clientPhone: '94772223333',
+      plan: '1M_PRO',
+      businessId: 'biz_sec_6',
+      isActive: true,
+      expiresAt: futureExpiry
+    });
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // Weak admin/password123 rejected at HTTP login too
+    const weakHttpRes = await fetch(`${base}/api/portal/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.77' },
+      body: JSON.stringify({ username: 'admin', password: 'password123' })
+    });
+    assert.equal(weakHttpRes.status, 401);
+
+    // 2. /api/metrics requires Admin authentication
+    const metricsUnauth = await fetch(`${base}/api/metrics`);
+    assert.equal(metricsUnauth.status, 401);
+
+    const adminLoginOk = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.10' },
+      body: JSON.stringify({ password: process.env.ADMIN_PASSWORD })
+    });
+    assert.equal(adminLoginOk.status, 200);
+    const adminData = await adminLoginOk.json();
+    assert.ok(adminData.token);
+
+    const metricsAuth = await fetch(`${base}/api/metrics`, {
+      headers: { 'x-admin-token': adminData.token }
+    });
+    assert.equal(metricsAuth.status, 200);
+
+    // 3. Spoofed leftmost X-Forwarded-For headers CANNOT bypass adminLoginLimiter (rightmost IP 203.0.113.50 hits 429)
+    for (let i = 1; i <= 5; i++) {
+      const r = await fetch(`${base}/api/admin/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `198.51.100.${i}, 203.0.113.50`
+        },
+        body: JSON.stringify({ password: 'WrongAdminPin!' })
+      });
+      assert.equal(r.status, 401, `Attempt ${i} expected 401`);
+    }
+    const spoofedBypassAttempt = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.250, 203.0.113.50'
+      },
+      body: JSON.stringify({ password: 'WrongAdminPin!' })
+    });
+    assert.equal(spoofedBypassAttempt.status, 429, 'Spoofed leftmost X-Forwarded-For must NOT bypass rate limiter');
+
+    // 4. POST /api/auth/license-login sanitizes business settings (no raw API secrets leaked)
+    const licRes = await fetch(`${base}/api/auth/license-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.80' },
+      body: JSON.stringify({ licenseKey: secKey })
+    });
+    assert.equal(licRes.status, 200);
+    const licBody = await licRes.text();
+    assert.equal(licBody.includes(secretGemini), false, 'license-login must NOT leak raw geminiApiKey');
+    assert.equal(licBody.includes(secretMetaTok), false, 'license-login must NOT leak raw metaCloudApi.token');
+
+    // 5 & 6. Credential setup masks audit license key & password change revokes all old sessions
+    const setupRes = await fetch(`${base}/api/portal/setup-credentials`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.80' },
+      body: JSON.stringify({
+        licenseKey: secKey,
+        username: 'tea_owner_1',
+        password: 'InitialPassword!1'
+      })
+    });
+    assert.equal(setupRes.status, 200);
+    const setupJson = await setupRes.json();
+    const oldToken = setupJson.token;
+
+    const latestAudit = (db.data.auditLogs || []).find(a => a.type === 'PORTAL_CREDENTIALS_CONFIGURED');
+    assert.ok(latestAudit);
+    assert.ok(String(latestAudit.details?.licenseKey || '').includes('***'));
+    assert.equal(String(latestAudit.details?.licenseKey || '').includes(secKey), false, 'Audit log must mask full license key');
+
+    // Update credentials -> oldToken MUST return 401 immediately, newToken returns 200
+    const updRes = await fetch(`${base}/api/portal/update-credentials`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-staff-token': oldToken
+      },
+      body: JSON.stringify({ username: 'tea_owner_1', password: 'NewStrongPassword!2' })
+    });
+    assert.equal(updRes.status, 200);
+    const updJson = await updRes.json();
+    const newToken = updJson.token;
+    assert.notEqual(newToken, oldToken);
+
+    const oldTokCheck = await fetch(`${base}/api/portal/store`, {
+      headers: { 'x-staff-token': oldToken }
+    });
+    assert.equal(oldTokCheck.status, 401, 'Old session token MUST be revoked after credential update');
+
+    const newTokCheck = await fetch(`${base}/api/portal/store`, {
+      headers: { 'x-staff-token': newToken }
+    });
+    assert.equal(newTokCheck.status, 200);
+  } finally {
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    db.data.adminSessions = prevAdminSessions;
+    restoreDbState(db, prevState);
+    db.save = origSave;
+  }
+});
