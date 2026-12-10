@@ -100,8 +100,18 @@ const DEFAULT_SETTINGS = {
   deliveryFeeOutstation: 450,
   typingDelaySeconds: 1.5,
   isWorkingHoursEnabled: false,
+  businessTimezone: 'Asia/Colombo',
   openTime: '08:30',
   closeTime: '21:00',
+  weeklySchedule: {
+    mon: { open: true, start: '08:30', end: '21:00' },
+    tue: { open: true, start: '08:30', end: '21:00' },
+    wed: { open: true, start: '08:30', end: '21:00' },
+    thu: { open: true, start: '08:30', end: '21:00' },
+    fri: { open: true, start: '08:30', end: '21:00' },
+    sat: { open: true, start: '08:30', end: '21:00' },
+    sun: { open: false, start: '09:00', end: '17:00' }
+  },
   closedMessage: 'ආයුබෝවන්! දැනට අපගේ සේවාවන් වසා ඇත. අප නැවත විවෘත වූ වහාම ඔබට පිළිතුරු ලබා දෙන්නෙමු.',
   humanTakeoverDurationMinutes: 30,
   isAntiBanSpacedBroadcast: true,

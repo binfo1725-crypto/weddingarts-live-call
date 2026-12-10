@@ -4097,6 +4097,8 @@ table tr:hover td {
           </div>
         </div>
 
+        <div id="working-hours-editor-root"></div>
+
         <div class="form-group" style="margin-top:10px;">
           <label class="form-label">Closed Hours Auto-Reply Message (වැඩ කරන වේලාවෙන් පසු ලැබෙන පණිවිඩය)</label>
           <textarea id="setting-closed-msg" class="form-textarea" style="min-height:90px;"></textarea>
@@ -7938,6 +7940,7 @@ async function loadSettingsForm() {
       const voiceModeEl = document.getElementById('setting-voice-reply-mode');
       if (voiceModeEl) voiceModeEl.value = s.voiceReplyMode || 'auto';
       document.getElementById('setting-mute-duration').value = s.humanTakeoverDurationMinutes || 30;
+      if (typeof window.populateWorkingHoursUI === 'function') window.populateWorkingHoursUI(s);
       document.getElementById('setting-closed-msg').value = s.closedMessage || '';
 
       // Customer Gemini API Key
@@ -8027,6 +8030,7 @@ async function saveSettings(e) {
     voiceProfile: document.getElementById('setting-voice-profile').value,
     voiceReplyMode: document.getElementById('setting-voice-reply-mode')?.value || 'auto',
     humanTakeoverDurationMinutes: parseInt(document.getElementById('setting-mute-duration').value) || 30,
+    ...((typeof window.collectWorkingHoursPayload === 'function') ? window.collectWorkingHoursPayload() : {}),
     closedMessage: document.getElementById('setting-closed-msg').value,
     languageReplyMode: document.getElementById('setting-lang-mode')?.value || 'smart_match',
     isInteractiveButtonsEnabled: document.getElementById('setting-interactive-buttons')?.checked !== false,
@@ -9932,6 +9936,7 @@ if (typeof Notification !== 'undefined' && Notification.permission === 'default'
   }, { once: true });
 }
 </script>
+<script src="/working-hours-ui.js?v=1"></script>
 <script src="/pwa-install.js?v=2"></script>
 <script src="/mobile-app-ui.js?v=2"></script>
 </body>

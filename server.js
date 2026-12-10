@@ -111,6 +111,7 @@ const {
   verifyTotpCode
 } = require('./securityHardening.js');
 const commerce = require('./commerceIntegrations.js');
+const { evaluateBusinessOpenStatus, buildWorkingHoursPromptBlock } = require('./workingHoursEngine.js');
 const { AgentFleetManager } = require('./agentTeam.js');
 const agentFleet = new AgentFleetManager(db);
 const { ControlRoomEngine } = require('./controlRoom.js');
@@ -2934,6 +2935,13 @@ app.post('/api/settings', requireSessionAuth, (req, res) => {
     db.updateTenantSettings(activeBiz.id, cleanUpdates);
   }
   res.json({ ok: true, settings: maskSettingsForClient(settings) });
+});
+
+app.get('/api/working-hours/status', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req);
+  const settings = (bId && db.getTenantSettings(bId)) || db.getSettings();
+  const status = evaluateBusinessOpenStatus(settings);
+  res.json({ ok: true, ...status });
 });
 
 // ─── Live AI Logcat, API Health, TTS Cache & Voice Simulator Endpoints ───────
@@ -5847,6 +5855,8 @@ The customer just sent a photo (described inside [📷 Image Content: ...] or [I
     } catch (_) {}
   }
 
+  const workingHoursBlock = buildWorkingHoursPromptBlock(settings);
+
   return `You are "${settings.aiName || 'Nethmi'}", a ${personaInstruction} representing "${storeName}".
 Customer Name: "${customerName}".
 ${ongoingDirective}${imageUnderstandingDirective}
@@ -5856,7 +5866,7 @@ Customer Input Contextual Language: "${detectedLang}"
 Required Output Script: "${scriptRequirement}"
 
 ${languageDirective}
-
+${workingHoursBlock}
 --- OFFICIAL MASTER DATASET (PRODUCTS, SERVICES & EXACT PRICES) ---
 ${dataset}
 --- END OFFICIAL MASTER DATASET ---

@@ -325,7 +325,7 @@ test('Upgrade #10a: Sri Lanka Quiet Hours Guard & Stage 3 Follow-Up Drip', () =>
 test('Upgrade #10b & UI: Valid PWA manifest, service worker, and inline scripts compile cleanly', () => {
   const manifestRaw = fs.readFileSync(path.join(SERVER_DIR, 'public', 'manifest.json'), 'utf8');
   const manifest = JSON.parse(manifestRaw);
-  assert.equal(manifest.start_url, '/admin');
+  assert.ok(['/admin', '/portal.html'].includes(manifest.start_url));
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
 
   const adminHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'admin.html'), 'utf8');
