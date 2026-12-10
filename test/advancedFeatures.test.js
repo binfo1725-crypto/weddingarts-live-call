@@ -262,7 +262,7 @@ test('Messenger & Instagram attachment media offload & Admin/Portal advanced UI 
     const base = `http://127.0.0.1:${srv.address().port}`;
 
     global.fetch = async (url, opts) => {
-      if (String(url).includes('cdn.example.test/sample.jpg')) {
+      if (String(url).includes('scontent.cdninstagram.com/sample.jpg')) {
         return new Response(Buffer.from('fake-social-image-bytes'), {
           status: 200,
           headers: { 'content-type': 'image/jpeg' }
@@ -270,6 +270,28 @@ test('Messenger & Instagram attachment media offload & Admin/Portal advanced UI 
       }
       return origFetch(url, opts);
     };
+
+    // Non-Meta SSRF host must still be blocked cleanly
+    const blockedRes = await origFetch(`${base}/api/webhook/meta`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        object: 'instagram',
+        entry: [{
+          messaging: [{
+            sender: { id: 'ig_ssrf_user' },
+            recipient: { id: 'IG_MEDIA_ACC' },
+            message: {
+              text: 'ssrf check',
+              attachments: [{ type: 'image', payload: { url: 'https://evil.example.test/ssrf.jpg' } }]
+            }
+          }]
+        }]
+      })
+    });
+    assert.equal(blockedRes.status, 200);
+    const ssrfChat = db.getChat('instagram_ig_ssrf_user');
+    assert.ok(!ssrfChat || !ssrfChat.messages.some(m => m.mediaUrl), 'Non-Meta URL must not be downloaded');
 
     const res = await origFetch(`${base}/api/webhook/meta`, {
       method: 'POST',
@@ -282,7 +304,7 @@ test('Messenger & Instagram attachment media offload & Admin/Portal advanced UI 
             recipient: { id: 'IG_MEDIA_ACC' },
             message: {
               text: 'meka keeyada?',
-              attachments: [{ type: 'image', payload: { url: 'https://cdn.example.test/sample.jpg' } }]
+              attachments: [{ type: 'image', payload: { url: 'https://scontent.cdninstagram.com/sample.jpg' } }]
             }
           }]
         }]

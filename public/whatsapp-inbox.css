@@ -818,10 +818,19 @@
   cursor: pointer !important;
 }
 
+#tab-inbox .chat-footer #btn-chat-voice.recording,
 #tab-inbox #btn-chat-voice.recording,
+#tab-inbox #btn-chat-voice[style*="dc2626"],
 #tab-inbox #btn-chat-voice[style*="ef4444"] {
-  background: #ef4444 !important;
+  width: auto !important;
+  padding: 0 11px !important;
+  border-radius: 20px !important;
+  background: #dc2626 !important;
   color: #ffffff !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  gap: 4px !important;
+  white-space: nowrap !important;
 }
 
 #tab-inbox .chat-send-btn {

@@ -104,9 +104,35 @@
 
     const voiceBtn = document.getElementById('btn-chat-voice');
     if (voiceBtn) {
-      voiceBtn.className = 'wa-footer-icon-btn';
-      voiceBtn.innerHTML = WA_SVGS.mic;
+      let updatingVoiceBtn = false;
+      function syncVoiceButtonState() {
+        if (updatingVoiceBtn) return;
+        updatingVoiceBtn = true;
+        try {
+          const rawTxt = (voiceBtn.textContent || '').trim();
+          if (/^⏹\s*\d+s$/i.test(rawTxt) && voiceBtn.classList.contains('recording')) {
+            return;
+          }
+          const m = rawTxt.match(/stop\s*\((\d+s)\)/i);
+          if (m) {
+            voiceBtn.className = 'wa-footer-icon-btn recording';
+            voiceBtn.textContent = '⏹ ' + m[1];
+          } else if (!voiceBtn.querySelector('svg') || /voice/i.test(rawTxt)) {
+            voiceBtn.className = 'wa-footer-icon-btn';
+            voiceBtn.style.background = '';
+            voiceBtn.style.color = '';
+            voiceBtn.innerHTML = WA_SVGS.mic;
+          }
+        } finally {
+          updatingVoiceBtn = false;
+        }
+      }
       voiceBtn.setAttribute('aria-label', 'Record Voice Note');
+      syncVoiceButtonState();
+      if (!voiceBtn.dataset.waObserved) {
+        voiceBtn.dataset.waObserved = '1';
+        new MutationObserver(syncVoiceButtonState).observe(voiceBtn, { childList: true, characterData: true, subtree: true });
+      }
     }
 
     // Reorder & iconify left attachment controls cleanly inside .chat-footer

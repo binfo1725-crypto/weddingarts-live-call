@@ -3852,8 +3852,9 @@ app.post('/api/webhook/meta', async (req, res) => {
               const allowedDomains = [
                 'graph.facebook.com',
                 'fbcdn.net',
+                'fbsbx.com',
                 'cdninstagram.com',
-                'instagram.fcdn',
+                'instagram.com',
                 'whatsapp.net',
                 'whatsapp.com',
                 'mmg.whatsapp.net'
@@ -4716,6 +4717,7 @@ app.get('/call', (req, res) => {
       return res.status(403).send('Live Voice Calls are exclusive to Enterprise Plan. Please upgrade.');
     }
   }
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
