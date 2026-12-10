@@ -12,6 +12,9 @@
   border: 1px solid rgba(134, 150, 160, 0.16) !important;
   padding: 12px 14px !important;
   border-radius: 14px !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
 }
 
 #tab-inbox > div:first-child {
@@ -33,6 +36,10 @@
 #tab-inbox .chat-layout {
   display: grid !important;
   grid-template-columns: 360px minmax(0, 1fr) !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
   height: calc(100vh - 210px) !important;
   min-height: 500px !important;
   max-height: 920px !important;
@@ -375,6 +382,8 @@
   display: flex !important;
   flex-direction: column !important;
   background: #0b141a !important;
+  width: 100% !important;
+  min-width: 0 !important;
   height: 100% !important;
   min-height: 0 !important;
   max-height: 100% !important;
@@ -393,40 +402,53 @@
 
 #tab-inbox .chat-header-main-row {
   display: flex !important;
+  flex-wrap: nowrap !important;
   align-items: center !important;
   justify-content: space-between !important;
   gap: 10px !important;
+  width: 100% !important;
 }
 
 #tab-inbox .chat-header-left {
   display: flex !important;
   align-items: center !important;
-  gap: 11px !important;
+  gap: 10px !important;
   min-width: 0 !important;
+  width: auto !important;
   flex: 1 1 auto !important;
+  overflow: hidden !important;
 }
 
 #tab-inbox #chat-active-avatar {
   width: 40px !important;
   height: 40px !important;
   font-size: 1rem !important;
+  flex-shrink: 0 !important;
 }
 
 #tab-inbox #chat-active-name {
   font-size: 15px !important;
   font-weight: 600 !important;
   color: #e9edef !important;
+  max-width: none !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 
 #tab-inbox #chat-active-phone {
-  font-size: 12px !important;
+  font-size: 12.5px !important;
   color: #8696a0 !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
 }
 
 #tab-inbox #chat-active-status {
   color: #00a884 !important;
   font-size: 11.5px !important;
   font-weight: 600 !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
 }
 
 #tab-inbox .line-pill {
@@ -437,13 +459,98 @@
   color: #00a884 !important;
   border: 1px solid rgba(0, 168, 132, 0.3) !important;
   font-weight: 600 !important;
+  max-width: 130px !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  flex-shrink: 1 !important;
+}
+
+@media (max-width: 1240px) {
+  #tab-inbox #chat-active-account-badge {
+    display: none !important;
+  }
+}
+
+@media (min-width: 992px) and (max-width: 1380px) {
+  #tab-inbox .chat-layout {
+    grid-template-columns: 300px minmax(0, 1fr) !important;
+  }
 }
 
 #tab-inbox .chat-header-actions {
   display: flex !important;
   align-items: center !important;
-  gap: 6px !important;
+  flex-wrap: nowrap !important;
+  gap: 4px !important;
+  flex: 0 0 auto !important;
+  position: static !important;
+}
+
+#tab-inbox .wa-header-icon-btn,
+#tab-inbox #wa-mob-more-btn {
+  display: inline-flex !important;
+  width: 34px !important;
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  border: none !important;
+  color: #aebac1 !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
   flex-shrink: 0 !important;
+  transition: background-color 0.12s ease, color 0.12s ease !important;
+}
+
+#tab-inbox .wa-header-icon-btn:hover,
+#tab-inbox #wa-mob-more-btn:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #e9edef !important;
+}
+
+#tab-inbox .wa-header-icon-btn svg,
+#tab-inbox #wa-mob-more-btn svg {
+  width: 18px !important;
+  height: 18px !important;
+}
+
+#tab-inbox #wa-mob-tools-popover {
+  display: none !important;
+}
+
+#tab-inbox .chat-header-actions.wa-actions-open #wa-mob-tools-popover {
+  display: flex !important;
+  flex-direction: column !important;
+  position: absolute !important;
+  top: 56px !important;
+  right: 12px !important;
+  min-width: 176px !important;
+  background: #233138 !important;
+  border: 1px solid rgba(134, 150, 160, 0.22) !important;
+  border-radius: 10px !important;
+  padding: 6px !important;
+  gap: 3px !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55) !important;
+  z-index: 99998 !important;
+}
+
+#tab-inbox .chat-header-actions.wa-actions-open #wa-mob-tools-popover .btn-chat-tool {
+  display: flex !important;
+  width: 100% !important;
+  justify-content: flex-start !important;
+  align-items: center !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 7px !important;
+  height: 36px !important;
+  padding: 0 10px !important;
+}
+
+#tab-inbox .chat-header-actions.wa-actions-open #wa-mob-tools-popover .btn-chat-tool:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
 }
 
 #tab-inbox .btn-chat-tool {
@@ -465,20 +572,26 @@
 }
 
 #tab-inbox .btn-takeover {
-  height: 34px !important;
-  min-height: 34px !important;
-  padding: 0 12px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 11px !important;
   border-radius: 999px !important;
   background: rgba(0, 168, 132, 0.14) !important;
   border: 1px solid rgba(0, 168, 132, 0.4) !important;
   color: #00a884 !important;
-  font-size: 0.75rem !important;
+  font-size: 0.74rem !important;
   font-weight: 700 !important;
   display: inline-flex !important;
   align-items: center !important;
-  gap: 6px !important;
+  gap: 5px !important;
   cursor: pointer !important;
   white-space: nowrap !important;
+}
+
+#tab-inbox .btn-takeover svg {
+  width: 13px !important;
+  height: 13px !important;
+  flex-shrink: 0 !important;
 }
 
 #tab-inbox .btn-takeover.active-human {
@@ -487,38 +600,9 @@
   color: #fbbf24 !important;
 }
 
-@media (min-width: 1180px) {
-  #tab-inbox .chat-header-main-row {
-    flex-wrap: nowrap !important;
-  }
-  #tab-inbox .btn-chat-tool {
-    padding: 0 8px !important;
-    font-size: 0.72rem !important;
-  }
-  #tab-inbox .btn-takeover {
-    padding: 0 10px !important;
-    font-size: 0.72rem !important;
-  }
-}
-
-#tab-inbox #wa-mob-more-btn {
-  display: none !important;
-  width: 34px !important;
-  height: 34px !important;
-  min-height: 34px !important;
-  padding: 0 !important;
-  border-radius: 50% !important;
-  background: transparent !important;
-  border: none !important;
-  color: #aebac1 !important;
-  align-items: center !important;
-  justify-content: center !important;
-  cursor: pointer !important;
-  flex-shrink: 0 !important;
-}
-
-#tab-inbox #wa-mob-more-btn:active {
-  background: rgba(255, 255, 255, 0.08) !important;
+#tab-inbox #wa-mob-more-btn:active,
+#tab-inbox .wa-header-icon-btn:active {
+  background: rgba(255, 255, 255, 0.12) !important;
 }
 
 /* Authentic WhatsApp Dark Doodle Wallpaper */
@@ -883,12 +967,12 @@
   }
 
   #tab-inbox #chat-active-name {
-    max-width: 135px !important;
-    font-size: 14px !important;
+    max-width: none !important;
+    font-size: 14.5px !important;
   }
 
   #tab-inbox #chat-active-phone {
-    font-size: 11px !important;
+    font-size: 11.5px !important;
     white-space: nowrap !important;
   }
 
@@ -908,56 +992,18 @@
     flex-wrap: nowrap !important;
     justify-content: flex-end !important;
     overflow: visible !important;
-    gap: 4px !important;
+    gap: 2px !important;
     padding: 0 !important;
-    position: relative !important;
+    position: static !important;
   }
 
   #tab-inbox .chat-header-actions .btn-chat-tool {
     display: none !important;
   }
 
-  #tab-inbox .chat-header-actions.wa-actions-open .btn-chat-tool {
-    display: flex !important;
-  }
-
-  #tab-inbox .chat-header-actions .wa-mob-tools-menu {
-    display: none;
-  }
-
-  #tab-inbox .chat-header-actions.wa-actions-open {
-    position: static !important;
-  }
-
-  #tab-inbox #wa-mob-tools-popover {
-    display: none !important;
-  }
-
   #tab-inbox .chat-header-actions.wa-actions-open #wa-mob-tools-popover {
-    display: flex !important;
-    flex-direction: column !important;
-    position: absolute !important;
-    top: 54px !important;
+    top: 52px !important;
     right: 10px !important;
-    min-width: 168px !important;
-    background: #233138 !important;
-    border: 1px solid rgba(134, 150, 160, 0.22) !important;
-    border-radius: 10px !important;
-    padding: 6px !important;
-    gap: 4px !important;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55) !important;
-    z-index: 99998 !important;
-  }
-
-  #tab-inbox .chat-header-actions.wa-actions-open #wa-mob-tools-popover .btn-chat-tool {
-    display: flex !important;
-    width: 100% !important;
-    justify-content: flex-start !important;
-    background: transparent !important;
-    border: none !important;
-    border-radius: 7px !important;
-    height: 36px !important;
-    padding: 0 10px !important;
   }
 
   #tab-inbox .btn-takeover {
@@ -1118,9 +1164,16 @@ html[data-pro-theme="light"] #tab-inbox .chat-item-time,
 html[data-pro-theme="light"] #tab-inbox .chat-item-last,
 html[data-pro-theme="light"] #tab-inbox #chat-active-phone,
 html[data-pro-theme="light"] #tab-inbox .wa-footer-icon-btn,
+html[data-pro-theme="light"] #tab-inbox .wa-header-icon-btn,
 html[data-pro-theme="light"] #tab-inbox #wa-mob-more-btn,
 html[data-pro-theme="light"] #tab-inbox .mobile-back-to-chats {
   color: #54656f !important;
+}
+
+html[data-pro-theme="light"] #tab-inbox .wa-header-icon-btn:hover,
+html[data-pro-theme="light"] #tab-inbox #wa-mob-more-btn:hover {
+  background: rgba(0, 0, 0, 0.06) !important;
+  color: #111b21 !important;
 }
 
 html[data-pro-theme="light"] #tab-inbox .unread-pill {

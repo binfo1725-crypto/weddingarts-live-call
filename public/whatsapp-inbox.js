@@ -17,6 +17,7 @@
     more: '<svg viewBox="0 0 24 24" fill="currentColor" style="width:19px;height:19px;"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>',
     chevLeft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
     chevRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
     doubleTick: '<svg class="wa-double-tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>'
   };
 
@@ -142,14 +143,43 @@
       }
     }
 
-    // Build mobile ⋮ overflow popover around secondary header tools (Search, Blacklist, Notes, Delete)
+    // Clean contact header name styling so full name & phone have generous room
+    const activeNameEl = document.getElementById('chat-active-name');
+    if (activeNameEl) {
+      activeNameEl.style.maxWidth = 'none';
+    }
+
+    function compactTakeoverLabel() {
+      const takeoverBtn = document.getElementById('btn-takeover-toggle');
+      if (!takeoverBtn) return;
+      const isMuted = takeoverBtn.classList.contains('active-human') || /resume/i.test(takeoverBtn.textContent || '');
+      const span = takeoverBtn.querySelector('span');
+      const targetText = isMuted ? 'Resume AI' : 'Takeover';
+      if (span && span.textContent !== targetText) {
+        span.textContent = targetText;
+      }
+    }
+
+    // Build WhatsApp Web unified header actions across BOTH PC & Mobile:
+    // [Takeover pill] [Search icon] [⋮ Popover (Notes, Blacklist, Delete)]
     const actionsWrap = inbox.querySelector('.chat-header-actions');
     if (actionsWrap && !document.getElementById('wa-mob-more-btn')) {
       const popover = document.createElement('div');
       popover.id = 'wa-mob-tools-popover';
-      const tools = Array.from(actionsWrap.querySelectorAll('.btn-chat-tool'));
+
+      const searchBtn = document.getElementById('btn-toggle-msg-search');
+      if (searchBtn) {
+        searchBtn.className = 'wa-header-icon-btn';
+        searchBtn.innerHTML = WA_SVGS.search;
+        searchBtn.setAttribute('aria-label', 'Search messages');
+        searchBtn.title = 'Search in chat';
+      }
+
+      const tools = Array.from(actionsWrap.querySelectorAll('.btn-chat-tool')).filter((t) => t.id !== 'btn-toggle-msg-search');
       const takeoverBtn = document.getElementById('btn-takeover-toggle');
+
       tools.forEach((t) => {
+        if (t.parentElement !== popover) popover.appendChild(t);
         t.addEventListener('click', () => {
           actionsWrap.classList.remove('wa-actions-open');
         });
@@ -158,22 +188,22 @@
       const moreBtn = document.createElement('button');
       moreBtn.type = 'button';
       moreBtn.id = 'wa-mob-more-btn';
+      moreBtn.className = 'wa-header-icon-btn';
       moreBtn.title = 'Chat Options';
       moreBtn.setAttribute('aria-label', 'Chat Options');
       moreBtn.innerHTML = WA_SVGS.more;
       moreBtn.onclick = (e) => {
         e.stopPropagation();
-        const isMobile = window.innerWidth <= 991;
-        if (isMobile) {
-          tools.forEach((t) => {
-            if (t.parentElement !== popover) popover.appendChild(t);
-          });
-        }
         actionsWrap.classList.toggle('wa-actions-open');
       };
 
       if (takeoverBtn) {
         actionsWrap.appendChild(takeoverBtn);
+        compactTakeoverLabel();
+        new MutationObserver(compactTakeoverLabel).observe(takeoverBtn, { childList: true, attributes: true, attributeFilter: ['class'] });
+      }
+      if (searchBtn) {
+        actionsWrap.appendChild(searchBtn);
       }
       actionsWrap.appendChild(moreBtn);
       actionsWrap.appendChild(popover);
@@ -181,18 +211,6 @@
       document.addEventListener('click', (e) => {
         if (!actionsWrap.contains(e.target)) {
           actionsWrap.classList.remove('wa-actions-open');
-        }
-      });
-
-      // Keep desktop inline layout vs mobile popover synced on resize
-      window.addEventListener('resize', () => {
-        if (window.innerWidth > 991) {
-          actionsWrap.classList.remove('wa-actions-open');
-          tools.forEach((t) => {
-            if (t.parentElement !== actionsWrap && takeoverBtn) {
-              actionsWrap.insertBefore(t, takeoverBtn);
-            }
-          });
         }
       });
     }
@@ -257,10 +275,10 @@
           document.querySelector('#tab-inbox .chat-main')?.classList.remove('mobile-hidden');
           document.body.classList.add('wa-mobile-chat-open');
           document.querySelector('#tab-inbox .chat-header-actions')?.classList.remove('wa-actions-open');
-          const takeoverSpan = document.querySelector('#btn-takeover-toggle span');
-          if (takeoverSpan) {
-            takeoverSpan.textContent = takeoverSpan.textContent.includes('Resume') ? 'Resume AI' : 'Takeover';
-          }
+        }
+        const takeoverSpan = document.querySelector('#btn-takeover-toggle span');
+        if (takeoverSpan) {
+          takeoverSpan.textContent = takeoverSpan.textContent.includes('Resume') ? 'Resume AI' : 'Takeover';
         }
         decorateMessages();
         return res;
