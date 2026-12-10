@@ -378,11 +378,11 @@
         <span>Sign In to Portal</span>
       </button>
       <div id="reset-with-key-cta" class="hidden" style="margin-top:10px;text-align:center;">
-        <button type="button" class="pl-link-btn" onclick="openCredentialResetFromVerifiedKey()">Reset Password using verified License Key</button>
+        <a href="/portal-signup" class="pl-link-btn">Reset Password using verified License Key</a>
       </div>
     </form>
 
-    <!-- Mode 2: First-Time License Key Activation + Create Username & Password -->
+    <!-- Mode 2: License Key Activation -> Choice between Sign Up or Sign In -->
     <div id="portal-license-panel" class="hidden">
       <form id="license-verify-form" onsubmit="handleLicenseCheck(event)">
         <div class="pl-field">
@@ -394,36 +394,32 @@
         </button>
       </form>
 
-      <form id="setup-credentials-form" class="hidden" onsubmit="handleCredentialsSetup(event)">
-        <div class="pl-setup-banner" id="setup-store-banner">
-          License Verified! දැන් ඉදිරියට ලෙහෙසියෙන් log වීමට ඔබේම <b>Username</b> සහ <b>Password</b> එක සකසන්න.
-        </div>
-        <div class="pl-field">
-          <label class="pl-label" for="setup-username">Create Username (3–40 chars)</label>
-          <input type="text" id="setup-username" class="pl-input" placeholder="e.g. kavindi_store" minlength="3" maxlength="40" required autocomplete="username">
-        </div>
-        <div class="pl-field">
-          <label class="pl-label" for="setup-password">Create Password (min 6 chars)</label>
-          <div class="pl-input-wrap">
-            <input type="password" id="setup-password" class="pl-input" style="padding-right:42px;" placeholder="Minimum 6 characters" minlength="6" required autocomplete="new-password">
-            <button type="button" class="pl-eye-btn" onclick="toggleInputEye('setup-password')" aria-label="Show password">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:17px;height:17px;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-            </button>
+      <div id="portal-key-activated-choice" class="hidden">
+        <div class="pl-setup-banner">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+            <span>✅ <strong id="choice-store-name">Your Store</strong></span>
+            <span id="choice-plan-badge" style="font-size:0.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.2);">ACTIVE</span>
+          </div>
+          <div id="choice-status-sub" style="font-size:0.77rem;opacity:0.95;">
+            License Key සක්‍රීයයි! දැන් Sign Up (නව ගිණුමක් සාදන්න) හෝ Sign In තෝරන්න:
           </div>
         </div>
-        <div class="pl-field">
-          <label class="pl-label" for="setup-password-confirm">Confirm Password</label>
-          <input type="password" id="setup-password-confirm" class="pl-input" placeholder="Re-enter password" minlength="6" required autocomplete="new-password">
-        </div>
-        <button type="submit" id="btn-setup-save" class="pl-btn-primary">
-          <span>Save Login &amp; Open Portal</span>
+
+        <button type="button" id="btn-choice-signup" class="pl-btn-primary" onclick="window.location.href='/portal-signup'">
+          <span>✨ Sign Up — Create Account</span>
         </button>
-        <button type="button" class="pl-btn-secondary" onclick="resetLicenseVerifyStep()">Use Different License Key</button>
-      </form>
+        <button type="button" id="btn-choice-signin" class="pl-btn-secondary" onclick="proceedToSignInFromChoice()">
+          <span>🔐 Sign In — Existing Account</span>
+        </button>
+        <div style="margin-top:12px;text-align:center;">
+          <button type="button" class="pl-link-btn" onclick="resetLicenseVerifyStep()">Use Different License Key</button>
+        </div>
+      </div>
     </div>
 
     <div class="pl-footer">
-      <div>නව පාරිභෝගිකයෙක්ද? <a href="/free">Free 3-Day Trial</a> ලබාගන්න</div>
+      <div>New store? <a href="/portal-signup">Sign Up (Create Account)</a></div>
+      <div style="margin-top:6px;">නව පාරිභෝගිකයෙක්ද? <a href="/free">Free 3-Day Trial</a> ලබාගන්න</div>
       <div style="margin-top:4px;">
         License උදව් සඳහා <a href="https://wa.me/94762107801" target="_blank" rel="noopener noreferrer">WhatsApp Support (+94 76 210 7801)</a>
       </div>
@@ -433,6 +429,7 @@
   <script>
     let verifiedLicenseKey = '';
     let verifiedStoreName = '';
+    let verifiedPortalUsername = '';
 
     function showPortalAlert(kind, msg) {
       const err = document.getElementById('pl-alert-error');
@@ -471,21 +468,37 @@
 
     function resetLicenseVerifyStep() {
       verifiedLicenseKey = '';
+      verifiedStoreName = '';
+      verifiedPortalUsername = '';
+      try {
+        sessionStorage.removeItem('omnisix_verified_license_key');
+        sessionStorage.removeItem('omnisix_verified_store_name');
+        sessionStorage.removeItem('omnisix_verified_has_account');
+        sessionStorage.removeItem('omnisix_verified_portal_username');
+      } catch (_) {}
       document.getElementById('license-verify-form').classList.remove('hidden');
-      document.getElementById('setup-credentials-form').classList.add('hidden');
+      document.getElementById('portal-key-activated-choice').classList.add('hidden');
       showPortalAlert(null, '');
     }
 
+    function proceedToSignInFromChoice() {
+      switchPortalLoginTab('userpass');
+      if (verifiedPortalUsername) {
+        document.getElementById('login-username').value = verifiedPortalUsername;
+      }
+      if (verifiedLicenseKey) {
+        document.getElementById('reset-with-key-cta').classList.remove('hidden');
+      }
+      const pwInput = document.getElementById('login-password');
+      if (pwInput) pwInput.focus();
+    }
+
     function openCredentialResetFromVerifiedKey() {
-      if (!verifiedLicenseKey) {
-        switchPortalLoginTab('license');
+      if (verifiedLicenseKey) {
+        window.location.href = '/portal-signup';
         return;
       }
       switchPortalLoginTab('license');
-      document.getElementById('license-verify-form').classList.add('hidden');
-      document.getElementById('setup-credentials-form').classList.remove('hidden');
-      document.getElementById('setup-store-banner').innerHTML =
-        `<b>${verifiedStoreName || 'Store'}</b> සඳහා අලුත් Username සහ Password එක සකසන්න:`;
     }
 
     async function handlePortalUserPassLogin(e) {
@@ -551,76 +564,53 @@
 
         verifiedLicenseKey = data.license.key;
         verifiedStoreName = (data.business && data.business.name) || data.license.clientName || 'Your Store';
+        verifiedPortalUsername = data.portalUsername || '';
+
+        try {
+          sessionStorage.setItem('omnisix_verified_license_key', verifiedLicenseKey);
+          sessionStorage.setItem('omnisix_verified_store_name', verifiedStoreName);
+          sessionStorage.setItem('omnisix_verified_has_account', data.hasPortalAccount ? '1' : '0');
+          sessionStorage.setItem('omnisix_verified_portal_username', verifiedPortalUsername);
+        } catch (_) {}
+
+        const storeEl = document.getElementById('choice-store-name');
+        if (storeEl) storeEl.textContent = verifiedStoreName;
+        const planEl = document.getElementById('choice-plan-badge');
+        if (planEl) planEl.textContent = String(data.license?.plan || 'ACTIVE').toUpperCase();
+
+        const signupBtn = document.getElementById('btn-choice-signup');
+        const signinBtn = document.getElementById('btn-choice-signin');
+        const statusSub = document.getElementById('choice-status-sub');
 
         if (data.hasPortalAccount) {
-          switchPortalLoginTab('userpass');
-          if (data.portalUsername) {
-            document.getElementById('login-username').value = data.portalUsername;
+          if (signinBtn && signupBtn) {
+            signinBtn.className = 'pl-btn-primary';
+            signinBtn.innerHTML = '<span>🔐 Sign In with Username &amp; Password</span>';
+            signupBtn.className = 'pl-btn-secondary';
+            signupBtn.innerHTML = '<span>✨ Sign Up / Reset Credentials</span>';
           }
-          document.getElementById('reset-with-key-cta').classList.remove('hidden');
-          showPortalAlert(
-            'success',
-            `✅ License Active (${verifiedStoreName})! දැන් ඔබේ Username සහ Password යොදා Sign In වන්න.`
-          );
-          document.getElementById('login-password').focus();
+          if (statusSub) {
+            statusSub.textContent = `මෙම store එකට දැනටමත් account එකක් (${verifiedPortalUsername || 'owner'}) ඇත. Sign In වන්න හෝ Sign Up හරහා නව ගිණුමක් සකසන්න.`;
+          }
         } else {
-          document.getElementById('license-verify-form').classList.add('hidden');
-          document.getElementById('setup-credentials-form').classList.remove('hidden');
-          document.getElementById('setup-store-banner').innerHTML =
-            `🎉 <b>${verifiedStoreName}</b> සක්‍රීයයි! මීළඟ පියවර ලෙස ඔබේම <b>Username</b> සහ <b>Password</b> සකසන්න.`;
-          document.getElementById('setup-username').focus();
+          if (signupBtn && signinBtn) {
+            signupBtn.className = 'pl-btn-primary';
+            signupBtn.innerHTML = '<span>✨ Sign Up — Create Account</span>';
+            signinBtn.className = 'pl-btn-secondary';
+            signinBtn.innerHTML = '<span>🔐 Sign In — Existing Account</span>';
+          }
+          if (statusSub) {
+            statusSub.textContent = 'License Key සක්‍රීයයි! පළමු වර නම් Sign Up තෝරා Username & Password සාදන්න, නැතහොත් Sign In වන්න.';
+          }
         }
+
+        document.getElementById('license-verify-form').classList.add('hidden');
+        document.getElementById('portal-key-activated-choice').classList.remove('hidden');
       } catch (err) {
         showPortalAlert('error', err.message);
       } finally {
         btn.disabled = false;
         btn.innerHTML = '<span>Verify License Key</span>';
-      }
-    }
-
-    async function handleCredentialsSetup(e) {
-      e.preventDefault();
-      const username = document.getElementById('setup-username').value.trim();
-      const password = document.getElementById('setup-password').value;
-      const confirmPw = document.getElementById('setup-password-confirm').value;
-      if (password !== confirmPw) {
-        showPortalAlert('error', 'Passwords do not match (Password දෙක සමාන නැත).');
-        return;
-      }
-
-      const btn = document.getElementById('btn-setup-save');
-      showPortalAlert(null, '');
-      btn.disabled = true;
-      btn.innerHTML = '<span>Saving Credentials...</span>';
-
-      try {
-        const res = await fetch('/api/portal/setup-credentials', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            licenseKey: verifiedLicenseKey || document.getElementById('portal-lic-key').value.trim(),
-            username,
-            password
-          })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok || !data.token) {
-          throw new Error(data.error || 'Could not save Portal credentials.');
-        }
-
-        localStorage.removeItem('omnisix_license_key');
-        sessionStorage.removeItem('omnisix_license_key');
-        localStorage.setItem('omnisix_portal_saved_user', data.user?.username || username);
-        localStorage.setItem('omnisix_staff_token', data.token);
-        sessionStorage.setItem('omnisix_staff_token', data.token);
-        localStorage.setItem('omnisix_staff_user', JSON.stringify(data.user || {}));
-
-        showPortalAlert('success', `✅ Username (${data.user.username}) සුරැකිණි! Client Portal වෙත පිවිසෙමින් පවතී...`);
-        setTimeout(() => { window.location.href = '/portal'; }, 600);
-      } catch (err) {
-        showPortalAlert('error', err.message);
-        btn.disabled = false;
-        btn.innerHTML = '<span>Save Login &amp; Open Portal</span>';
       }
     }
 

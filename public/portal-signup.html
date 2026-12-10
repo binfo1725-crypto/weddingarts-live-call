@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OmniSix AI • Client Portal Sign Up</title>
+  <link rel="icon" type="image/png" href="/app-icon.png">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/app-icon-round.png">
+  <meta name="theme-color" content="#10b981">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="OmniSix AI">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <script>
+    try {
+      if (localStorage.getItem('omnisix_pro_theme') === 'light') {
+        document.documentElement.setAttribute('data-pro-theme', 'light');
+      }
+    } catch (_) {}
+  </script>
+  <style>
+    :root {
+      --pl-bg: #09090b;
+      --pl-card: #111115;
+      --pl-surface: #141418;
+      --pl-border: rgba(255, 255, 255, 0.09);
+      --pl-text: #fafafa;
+      --pl-muted: #a1a1aa;
+      --pl-accent: #10b981;
+      --pl-accent-hover: #059669;
+      --pl-danger: #f43f5e;
+    }
+    html[data-pro-theme="light"] {
+      --pl-bg: #f8fafc;
+      --pl-card: #ffffff;
+      --pl-surface: #f1f5f9;
+      --pl-border: #e2e8f0;
+      --pl-text: #0f172a;
+      --pl-muted: #64748b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: var(--pl-bg);
+      color: var(--pl-text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      min-height: 100vh;
+      max-width: 100vw;
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 14px;
+    }
+
+    .pl-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--pl-card);
+      border: 1px solid var(--pl-border);
+      border-radius: 18px;
+      padding: 28px 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    html[data-pro-theme="light"] .pl-card {
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    }
+
+    .pl-header {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    .pl-logo-row {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .pl-logo-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+      color: #ffffff;
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 800;
+      font-size: 1.3rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pl-title {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.32rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    .pl-sub {
+      font-size: 0.82rem;
+      color: var(--pl-muted);
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+
+    .pl-alert {
+      display: none;
+      padding: 11px 12px;
+      border-radius: 10px;
+      font-size: 0.81rem;
+      font-weight: 600;
+      margin-bottom: 16px;
+      line-height: 1.45;
+    }
+    .pl-alert.error {
+      background: rgba(244, 63, 94, 0.12);
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      color: #fda4af;
+    }
+    html[data-pro-theme="light"] .pl-alert.error {
+      color: #be123c;
+    }
+    .pl-alert.success {
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #34d399;
+    }
+    html[data-pro-theme="light"] .pl-alert.success {
+      color: #047857;
+    }
+
+    .pl-setup-banner {
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+      border-radius: 11px;
+      padding: 11px 13px;
+      margin-bottom: 14px;
+      font-size: 0.81rem;
+      line-height: 1.45;
+      color: #34d399;
+    }
+    html[data-pro-theme="light"] .pl-setup-banner {
+      color: #047857;
+    }
+
+    .pl-notice-amber {
+      background: rgba(245, 158, 11, 0.1);
+      border: 1px solid rgba(245, 158, 11, 0.32);
+      border-radius: 11px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+      font-size: 0.79rem;
+      line-height: 1.45;
+      color: #fcd34d;
+    }
+    html[data-pro-theme="light"] .pl-notice-amber {
+      color: #b45309;
+    }
+    .pl-notice-amber a {
+      color: var(--pl-accent);
+      font-weight: 700;
+      text-decoration: underline;
+    }
+
+    .pl-field {
+      margin-bottom: 14px;
+    }
+    .pl-label {
+      display: block;
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--pl-muted);
+      margin-bottom: 6px;
+    }
+    .pl-input-wrap {
+      position: relative;
+    }
+    .pl-input {
+      width: 100%;
+      height: 44px;
+      padding: 0 13px;
+      background: var(--pl-surface);
+      border: 1px solid var(--pl-border);
+      border-radius: 10px;
+      color: var(--pl-text);
+      font-size: 14.5px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.14s ease;
+    }
+    .pl-input:focus {
+      border-color: var(--pl-accent);
+    }
+    .pl-input.mono {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      text-align: center;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .pl-eye-btn {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      color: var(--pl-muted);
+      cursor: pointer;
+      padding: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .pl-btn-primary {
+      width: 100%;
+      height: 44px;
+      border: none;
+      border-radius: 10px;
+      background: var(--pl-accent);
+      color: #042f1e;
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background-color 0.14s ease;
+    }
+    .pl-btn-primary:hover:not(:disabled) {
+      background: var(--pl-accent-hover);
+      color: #ffffff;
+    }
+    .pl-btn-primary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    html[data-pro-theme="light"] .pl-btn-primary {
+      color: #ffffff;
+    }
+
+    .pl-btn-secondary {
+      width: 100%;
+      height: 40px;
+      margin-top: 10px;
+      border: 1px solid var(--pl-border);
+      border-radius: 10px;
+      background: var(--pl-surface);
+      color: var(--pl-text);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .pl-footer {
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid var(--pl-border);
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--pl-muted);
+      line-height: 1.55;
+    }
+    .pl-footer a {
+      color: var(--pl-accent);
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .pl-footer a:hover {
+      text-decoration: underline;
+    }
+
+    .hidden { display: none !important; }
+    @media (max-width: 480px) {
+      .pl-card { padding: 22px 16px; }
+      input, button { font-size: 16px !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="pl-card">
+    <div class="pl-header">
+      <div class="pl-logo-row">
+        <div class="pl-logo-badge">6</div>
+        <div class="pl-title">OMNISIX AI</div>
+      </div>
+      <p class="pl-sub">Client Portal • Create Your Account (Sign Up)</p>
+    </div>
+
+    <div id="ps-alert-error" class="pl-alert error"></div>
+    <div id="ps-alert-success" class="pl-alert success"></div>
+
+    <!-- Step 1: Verify Active License Key -->
+    <form id="signup-verify-form" onsubmit="handleSignupLicenseVerify(event)">
+      <div class="pl-field">
+        <label class="pl-label" for="signup-lic-key">Active License Key (සක්‍රීය License අංකය)</label>
+        <input
+          type="text"
+          id="signup-lic-key"
+          class="pl-input mono"
+          placeholder="OMNI-1M-XXXX-XXXX"
+          required
+          autocomplete="off"
+          spellcheck="false"
+        >
+      </div>
+      <button type="submit" id="btn-signup-verify" class="pl-btn-primary">
+        <span>Verify Active License Key</span>
+      </button>
+    </form>
+
+    <!-- Step 2: Create Portal Owner Username & Password -->
+    <form id="portal-signup-form" class="hidden" onsubmit="handlePortalSignup(event)">
+      <div class="pl-setup-banner" id="signup-store-banner">
+        <span>🎉 License Active! </span>
+        <strong id="signup-store-name">Your Store</strong>
+        <span> සඳහා ඔබේම Client Portal Account එක සාදන්න.</span>
+      </div>
+
+      <div id="signup-existing-notice" class="pl-notice-amber hidden">
+        <span>මෙම store එකට දැනටමත් account එකක් (</span>
+        <strong id="signup-existing-username"></strong>
+        <span>) ඇත. </span>
+        <a href="/portal-login">Sign In Instead</a>
+        <span> හෝ පහතින් නව Username &amp; Password සකසන්න.</span>
+      </div>
+
+      <div class="pl-field">
+        <label class="pl-label" for="signup-owner-name">Owner / Display Name (ව්‍යාපාරයේ / ඔබේ නම)</label>
+        <input
+          type="text"
+          id="signup-owner-name"
+          class="pl-input"
+          placeholder="e.g. Kasun Perera"
+          maxlength="80"
+          autocomplete="name"
+        >
+      </div>
+
+      <div class="pl-field">
+        <label class="pl-label" for="signup-username">Username (3–40 chars)</label>
+        <input
+          type="text"
+          id="signup-username"
+          class="pl-input"
+          placeholder="e.g. myshop_owner"
+          minlength="3"
+          maxlength="40"
+          required
+          autocomplete="username"
+        >
+      </div>
+
+      <div class="pl-field">
+        <label class="pl-label" for="signup-password">Password (min 6 chars)</label>
+        <div class="pl-input-wrap">
+          <input
+            type="password"
+            id="signup-password"
+            class="pl-input"
+            style="padding-right:42px;"
+            placeholder="Minimum 6 characters"
+            minlength="6"
+            required
+            autocomplete="new-password"
+          >
+          <button type="button" class="pl-eye-btn" onclick="toggleSignupEye('signup-password')" aria-label="Show password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:17px;height:17px;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="pl-field">
+        <label class="pl-label" for="signup-password-confirm">Confirm Password (මුරපදය තහවුරු කරන්න)</label>
+        <div class="pl-input-wrap">
+          <input
+            type="password"
+            id="signup-password-confirm"
+            class="pl-input"
+            style="padding-right:42px;"
+            placeholder="Re-enter password"
+            minlength="6"
+            required
+            autocomplete="new-password"
+          >
+          <button type="button" class="pl-eye-btn" onclick="toggleSignupEye('signup-password-confirm')" aria-label="Show confirm password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:17px;height:17px;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <button type="submit" id="btn-signup-submit" class="pl-btn-primary">
+        <span>Create Account &amp; Open Portal</span>
+      </button>
+      <button type="button" class="pl-btn-secondary" onclick="resetSignupKeyStep()">
+        Use Different License Key
+      </button>
+    </form>
+
+    <div class="pl-footer">
+      <div>Already have an account? <a href="/portal-login">Sign In</a></div>
+      <div style="margin-top:6px;">
+        නව පාරිභෝගිකයෙක්ද? <a href="/free">Free 3-Day Trial</a> ලබාගන්න
+      </div>
+      <div style="margin-top:4px;">
+        License උදව් සඳහා <a href="https://wa.me/94762107801" target="_blank" rel="noopener noreferrer">WhatsApp Support (+94 76 210 7801)</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let activeVerifiedKey = '';
+    let activeStoreName = '';
+
+    function showSignupAlert(kind, msg) {
+      const err = document.getElementById('ps-alert-error');
+      const ok = document.getElementById('ps-alert-success');
+      err.style.display = 'none';
+      ok.style.display = 'none';
+      if (!msg) return;
+      const box = kind === 'error' ? err : ok;
+      box.textContent = msg;
+      box.style.display = 'block';
+    }
+
+    function toggleSignupEye(inputId) {
+      const el = document.getElementById(inputId);
+      if (el) el.type = el.type === 'password' ? 'text' : 'password';
+    }
+
+    function clearVerifiedKeyStorage() {
+      try {
+        sessionStorage.removeItem('omnisix_verified_license_key');
+        sessionStorage.removeItem('omnisix_verified_store_name');
+        sessionStorage.removeItem('omnisix_verified_has_account');
+        sessionStorage.removeItem('omnisix_verified_portal_username');
+      } catch (_) {}
+    }
+
+    function saveVerifiedKeyStorage({ key, storeName, hasPortalAccount, portalUsername }) {
+      try {
+        sessionStorage.setItem('omnisix_verified_license_key', key || '');
+        sessionStorage.setItem('omnisix_verified_store_name', storeName || 'Your Store');
+        sessionStorage.setItem('omnisix_verified_has_account', hasPortalAccount ? '1' : '0');
+        sessionStorage.setItem('omnisix_verified_portal_username', portalUsername || '');
+      } catch (_) {}
+    }
+
+    function enterSignupStep2({ key, storeName, hasPortalAccount, portalUsername }) {
+      activeVerifiedKey = key || '';
+      activeStoreName = storeName || 'Your Store';
+
+      document.getElementById('signup-verify-form').classList.add('hidden');
+      document.getElementById('portal-signup-form').classList.remove('hidden');
+
+      const storeLabel = document.getElementById('signup-store-name');
+      if (storeLabel) storeLabel.textContent = activeStoreName;
+
+      const ownerInput = document.getElementById('signup-owner-name');
+      if (ownerInput && !ownerInput.value.trim()) {
+        ownerInput.value = activeStoreName;
+      }
+
+      const existingNotice = document.getElementById('signup-existing-notice');
+      const existingUserEl = document.getElementById('signup-existing-username');
+      if (hasPortalAccount) {
+        if (existingUserEl) existingUserEl.textContent = portalUsername || 'owner';
+        existingNotice.classList.remove('hidden');
+      } else {
+        if (existingUserEl) existingUserEl.textContent = '';
+        existingNotice.classList.add('hidden');
+      }
+
+      const userInput = document.getElementById('signup-username');
+      if (userInput) userInput.focus();
+    }
+
+    function resetSignupKeyStep() {
+      activeVerifiedKey = '';
+      activeStoreName = '';
+      clearVerifiedKeyStorage();
+      document.getElementById('portal-signup-form').classList.add('hidden');
+      document.getElementById('signup-verify-form').classList.remove('hidden');
+      showSignupAlert(null, '');
+    }
+
+    async function verifyLicenseKeyValue(key) {
+      const btn = document.getElementById('btn-signup-verify');
+      showSignupAlert(null, '');
+      btn.disabled = true;
+      btn.innerHTML = '<span>Verifying Key...</span>';
+
+      try {
+        const res = await fetch('/api/auth/license-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ licenseKey: key })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'License verification failed.');
+        }
+
+        const verifiedKey = data.license?.key || key;
+        const storeName = (data.business && data.business.name) || data.license?.clientName || 'Your Store';
+        saveVerifiedKeyStorage({
+          key: verifiedKey,
+          storeName,
+          hasPortalAccount: !!data.hasPortalAccount,
+          portalUsername: data.portalUsername || ''
+        });
+        enterSignupStep2({
+          key: verifiedKey,
+          storeName,
+          hasPortalAccount: !!data.hasPortalAccount,
+          portalUsername: data.portalUsername || ''
+        });
+      } catch (err) {
+        showSignupAlert('error', err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Verify Active License Key</span>';
+      }
+    }
+
+    async function handleSignupLicenseVerify(e) {
+      e.preventDefault();
+      const key = document.getElementById('signup-lic-key').value.trim();
+      if (!key) return;
+      await verifyLicenseKeyValue(key);
+    }
+
+    async function handlePortalSignup(e) {
+      e.preventDefault();
+      const ownerName = document.getElementById('signup-owner-name').value.trim();
+      const username = document.getElementById('signup-username').value.trim();
+      const password = document.getElementById('signup-password').value;
+      const confirmPw = document.getElementById('signup-password-confirm').value;
+
+      if (password !== confirmPw) {
+        showSignupAlert('error', 'Passwords do not match (Password දෙක සමාන නැත).');
+        return;
+      }
+
+      const btn = document.getElementById('btn-signup-submit');
+      showSignupAlert(null, '');
+      btn.disabled = true;
+      btn.innerHTML = '<span>Creating Account...</span>';
+
+      try {
+        const licKey = activeVerifiedKey
+          || sessionStorage.getItem('omnisix_verified_license_key')
+          || document.getElementById('signup-lic-key').value.trim();
+
+        const res = await fetch('/api/portal/setup-credentials', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            licenseKey: licKey,
+            ownerName,
+            username,
+            password
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.token) {
+          throw new Error(data.error || 'Could not create Portal account.');
+        }
+
+        localStorage.removeItem('omnisix_license_key');
+        sessionStorage.removeItem('omnisix_license_key');
+        clearVerifiedKeyStorage();
+        localStorage.setItem('omnisix_portal_saved_user', data.user?.username || username);
+        localStorage.setItem('omnisix_staff_token', data.token);
+        sessionStorage.setItem('omnisix_staff_token', data.token);
+        localStorage.setItem('omnisix_staff_user', JSON.stringify(data.user || {}));
+
+        showSignupAlert('success', `✅ Account created (${data.user.username})! Client Portal වෙත පිවිසෙමින් පවතී...`);
+        setTimeout(() => { window.location.href = '/portal'; }, 600);
+      } catch (err) {
+        showSignupAlert('error', err.message);
+        btn.disabled = false;
+        btn.innerHTML = '<span>Create Account &amp; Open Portal</span>';
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const params = new URLSearchParams(window.location.search);
+      const qKey = params.get('key') || params.get('licenseKey');
+      if (qKey) {
+        try {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        } catch (_) {}
+        document.getElementById('signup-lic-key').value = qKey.trim();
+        verifyLicenseKeyValue(qKey.trim());
+        return;
+      }
+
+      const preVerifiedKey = sessionStorage.getItem('omnisix_verified_license_key');
+      if (preVerifiedKey) {
+        enterSignupStep2({
+          key: preVerifiedKey,
+          storeName: sessionStorage.getItem('omnisix_verified_store_name') || 'Your Store',
+          hasPortalAccount: sessionStorage.getItem('omnisix_verified_has_account') === '1',
+          portalUsername: sessionStorage.getItem('omnisix_verified_portal_username') || ''
+        });
+      }
+    });
+  </script>
+  <script src="/pwa-install.js?v=2"></script>
+</body>
+</html>

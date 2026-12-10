@@ -122,16 +122,34 @@ test('Portal Auth #1: DB helpers validate reserved/invalid credentials, hash pas
   }
 });
 
-test('Portal Auth #2: Dedicated /portal-login page HTML & scripts compile and portal.html redirects to /portal-login', () => {
+test('Portal Auth #2: Dedicated /portal-login, /portal-signup & /login pages compile cleanly and wire Sign Up / Sign In flows', () => {
+  const portalSignupHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'portal-signup.html'), 'utf8');
+  assert.ok(portalSignupHtml.includes('id="portal-signup-form"'));
+  assert.ok(portalSignupHtml.includes('/api/portal/setup-credentials'));
+  assert.ok(portalSignupHtml.includes('/api/auth/license-login'));
+  assert.ok(portalSignupHtml.includes('/portal-login'));
+  const signupInlineJs = extractHtmlInlineScripts(portalSignupHtml);
+  assert.ok(signupInlineJs.length > 200);
+  new vm.Script(signupInlineJs, { filename: 'public/portal-signup.html' });
+
   const portalLoginHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'portal-login.html'), 'utf8');
   assert.ok(portalLoginHtml.includes('id="portal-userpass-form"'));
+  assert.ok(portalLoginHtml.includes('id="portal-key-activated-choice"'));
+  assert.ok(portalLoginHtml.includes('/portal-signup'));
   assert.ok(portalLoginHtml.includes('/api/portal/login'));
-  assert.ok(portalLoginHtml.includes('/api/portal/setup-credentials'));
   assert.ok(portalLoginHtml.includes('/api/auth/license-login'));
 
   const loginInlineJs = extractHtmlInlineScripts(portalLoginHtml);
   assert.ok(loginInlineJs.length > 200);
   new vm.Script(loginInlineJs, { filename: 'public/portal-login.html' });
+
+  const mainLoginHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'login.html'), 'utf8');
+  assert.ok(mainLoginHtml.includes('id="login-post-activate-actions"'));
+  assert.ok(mainLoginHtml.includes('/portal-signup'));
+  assert.ok(mainLoginHtml.includes('/portal-login'));
+  const mainLoginJs = extractHtmlInlineScripts(mainLoginHtml);
+  assert.ok(mainLoginJs.length > 200);
+  new vm.Script(mainLoginJs, { filename: 'public/login.html' });
 
   const portalHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'portal.html'), 'utf8');
   assert.ok(portalHtml.includes("window.location.replace('/portal-login')"));
@@ -182,12 +200,18 @@ test('Portal Auth #3: End-to-end license activation -> credential setup -> usern
     const port = srv.address().port;
     const base = `http://127.0.0.1:${port}`;
 
-    // 1. Dedicated route aliases serve portal-login.html
+    // 1. Dedicated route aliases serve portal-login.html and portal-signup.html
     for (const p of ['/portal-login', '/portal/login', '/portal-login.html']) {
       const pageRes = await fetch(`${base}${p}`);
       assert.equal(pageRes.status, 200, `Expected 200 on GET ${p}`);
       const html = await pageRes.text();
       assert.ok(html.includes('id="portal-userpass-form"'));
+    }
+    for (const p of ['/portal-signup', '/portal/signup', '/signup', '/portal-signup.html']) {
+      const pageRes = await fetch(`${base}${p}`);
+      assert.equal(pageRes.status, 200, `Expected 200 on GET ${p}`);
+      const html = await pageRes.text();
+      assert.ok(html.includes('id="portal-signup-form"'));
     }
 
     // 2. First-time license activation reveals needsCredentialsSetup: true
@@ -205,12 +229,13 @@ test('Portal Auth #3: End-to-end license activation -> credential setup -> usern
     assert.ok(licData1.business && licData1.business.id);
     const targetBizId = licData1.business.id;
 
-    // 3. Setup username & password with verified license key
+    // 3. Setup username, password & custom ownerName with verified license key
     const setupRes = await fetch(`${base}/api/portal/setup-credentials`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         licenseKey: licKey,
+        ownerName: 'Kasun Perera',
         username: 'colombo_owner',
         password: 'MySecretPassword!1'
       })
@@ -220,6 +245,7 @@ test('Portal Auth #3: End-to-end license activation -> credential setup -> usern
     assert.equal(setupData.ok, true);
     assert.ok(setupData.token.startsWith('stf_'));
     assert.equal(setupData.user.username, 'colombo_owner');
+    assert.equal(setupData.user.name, 'Kasun Perera');
     assert.equal(setupData.user.isPortalOwner, true);
     const setupCookie = setupRes.headers.get('set-cookie') || '';
     assert.ok(setupCookie.includes('omnisix_staff_token='), 'Should set HttpOnly staff token cookie');

@@ -261,9 +261,25 @@
       </div>
 
       <button type="submit" id="btn-submit" class="btn-login">
-        <span>🔓 Sign In to Dashboard</span>
+        <span>🔓 Activate Key</span>
       </button>
     </form>
+
+    <div id="login-post-activate-actions" style="display:none;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:14px;padding:18px;text-align:center;margin-bottom:8px;">
+      <div style="font-size:0.9rem;font-weight:800;color:#065F46;margin-bottom:4px;">
+        ✅ Active: <span id="login-verified-store-label">Your Store</span>
+      </div>
+      <p style="font-size:0.8rem;color:#047857;margin-bottom:14px;">
+        දැන් ඔබේ Store Portal ගිණුම සාදා ගැනීමට <b>Sign Up</b> හෝ <b>Sign In</b> තෝරන්න:
+      </p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+        <a href="/portal-signup" style="display:flex;align-items:center;justify-content:center;padding:11px 10px;border-radius:10px;background:#059669;color:#ffffff;font-weight:700;font-size:0.84rem;text-decoration:none;">✨ Sign Up</a>
+        <a href="/portal-login" style="display:flex;align-items:center;justify-content:center;padding:11px 10px;border-radius:10px;background:#0F172A;color:#ffffff;font-weight:700;font-size:0.84rem;text-decoration:none;">🔐 Sign In</a>
+      </div>
+      <a href="/portal" style="display:inline-block;font-size:0.78rem;font-weight:600;color:#059669;text-decoration:underline;">
+        Continue directly to Portal (/portal) →
+      </a>
+    </div>
 
     <form id="staff-login-form" onsubmit="handleStaffLogin(event)" style="display:none;">
       <div class="form-group" style="margin-bottom:14px;">
@@ -280,8 +296,11 @@
     </form>
 
     <div class="trial-banner">
-      <p>🔐 කලින් License Key එක සක්‍රීය කළාද? Username &amp; Password වලින් පිවිසෙන්න!</p>
-      <a href="/portal-login" class="btn-trial" style="background:#059669;margin-bottom:8px;">🔐 Dedicated Portal Login (/portal-login)</a>
+      <p>🔐 කලින් License Key එක සක්‍රීය කළාද? Sign In හෝ Sign Up වෙන්න!</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        <a href="/portal-login" class="btn-trial" style="background:#059669;margin:0;padding:10px 8px;">🔐 Sign In</a>
+        <a href="/portal-signup" class="btn-trial" style="background:#0F172A;margin:0;padding:10px 8px;">✨ Sign Up</a>
+      </div>
       <p style="margin-top:8px;">✨ නව පාරිභෝගිකයෙක්ද? නොමිලේ අත්හදා බලන්න!</p>
       <a href="/free" class="btn-trial">⚡ Get 3-Day Free Trial (දින 3ක් නොමිලේ)</a>
     </div>
@@ -298,6 +317,7 @@
   <script>
     function switchLoginMode(mode) {
       const licForm = document.getElementById('login-form');
+      const postChoice = document.getElementById('login-post-activate-actions');
       const stfForm = document.getElementById('staff-login-form');
       const tabLic = document.getElementById('tab-mode-license');
       const tabStf = document.getElementById('tab-mode-staff');
@@ -306,6 +326,7 @@
 
       if (mode === 'staff') {
         licForm.style.display = 'none';
+        if (postChoice) postChoice.style.display = 'none';
         stfForm.style.display = 'block';
         tabStf.style.background = '#FFFFFF';
         tabStf.style.color = 'var(--accent-blue)';
@@ -315,6 +336,7 @@
         tabLic.style.boxShadow = 'none';
       } else {
         stfForm.style.display = 'none';
+        if (postChoice) postChoice.style.display = 'none';
         licForm.style.display = 'block';
         tabLic.style.background = '#FFFFFF';
         tabLic.style.color = 'var(--accent-emerald)';
@@ -357,29 +379,38 @@
           throw new Error(data.error || 'Authentication failed.');
         }
 
-        // Clear any prior staff token and store license session
+        // Clear any prior staff token and store license session + verified key for Sign Up / Sign In choice
+        const verifiedStore = (data.business && data.business.name) || data.license.clientName || 'Your Store';
         localStorage.removeItem('omnisix_staff_token');
         localStorage.removeItem('omnisix_staff_user');
         sessionStorage.removeItem('omnisix_staff_token');
         localStorage.setItem('omnisix_license_key', data.license.key);
         sessionStorage.setItem('omnisix_license_key', data.license.key);
+        sessionStorage.setItem('omnisix_verified_license_key', data.license.key);
+        sessionStorage.setItem('omnisix_verified_store_name', verifiedStore);
+        sessionStorage.setItem('omnisix_verified_has_account', data.hasPortalAccount ? '1' : '0');
+        sessionStorage.setItem('omnisix_verified_portal_username', data.portalUsername || '');
         localStorage.setItem('omnisix_client_name', data.license.clientName);
         localStorage.setItem('omnisix_business_id', data.business.id);
         localStorage.setItem('omnisix_plan', data.license.plan);
         localStorage.setItem('omnisix_expires_at', data.license.expiresAt);
 
-        succBox.textContent = `✅ License verified! Welcome ${data.license.clientName}. Loading portal...`;
+        succBox.textContent = `✅ License verified (${verifiedStore})! Sign Up හෝ Sign In තෝරන්න.`;
         succBox.style.display = 'block';
 
-        setTimeout(() => {
-          window.location.href = '/portal';
-        }, 800);
+        const storeLbl = document.getElementById('login-verified-store-label');
+        if (storeLbl) storeLbl.textContent = verifiedStore;
+        document.getElementById('login-form').style.display = 'none';
+        const postChoice = document.getElementById('login-post-activate-actions');
+        if (postChoice) postChoice.style.display = 'block';
+        btn.disabled = false;
+        btn.innerHTML = '<span>🔓 Activate Key</span>';
 
       } catch (err) {
         errBox.textContent = err.message;
         errBox.style.display = 'block';
         btn.disabled = false;
-        btn.innerHTML = '<span>🔓 Sign In to Dashboard</span>';
+        btn.innerHTML = '<span>🔓 Activate Key</span>';
       }
     }
 

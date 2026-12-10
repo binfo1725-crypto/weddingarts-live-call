@@ -554,6 +554,11 @@ app.get(['/portal-login', '/portal/login', '/portal-login.html'], (req, res) => 
   res.sendFile(path.join(__dirname, 'public', 'portal-login.html'));
 });
 
+app.get(['/portal-signup', '/portal/signup', '/signup', '/portal-signup.html'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+  res.sendFile(path.join(__dirname, 'public', 'portal-signup.html'));
+});
+
 app.get('/portal', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
   res.sendFile(path.join(__dirname, 'public', 'portal.html'));
@@ -647,7 +652,7 @@ app.post('/api/auth/license-login', licenseLoginLimiter, (req, res) => {
 
 // Setup or Reset Portal Owner Username & Password using an active License Key
 app.post('/api/portal/setup-credentials', licenseLoginLimiter, (req, res) => {
-  const { licenseKey, username, password } = req.body || {};
+  const { licenseKey, username, password, ownerName } = req.body || {};
   if (!licenseKey) {
     return res.status(400).json({ ok: false, error: 'License Key is required (License Key ඇතුළත් කරන්න).' });
   }
@@ -668,13 +673,15 @@ app.post('/api/portal/setup-credentials', licenseLoginLimiter, (req, res) => {
     return res.status(404).json({ ok: false, error: 'Store not found for this license.' });
   }
 
+  const cleanOwnerName = String(ownerName || '').trim().slice(0, 80);
+
   try {
     const owner = db.setPortalOwnerAccount({
       businessId: biz.id,
       licenseKey: lic.key,
       username,
       password,
-      ownerName: lic.clientName || biz.name
+      ownerName: cleanOwnerName || lic.clientName || biz.name
     });
     const staffMember = (db.data.staff || []).find(s => s.id === owner.id);
     const token = db.createStaffSession(staffMember);
