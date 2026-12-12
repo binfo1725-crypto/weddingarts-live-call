@@ -252,3 +252,306 @@ test('WhatsApp Resilience #5: backupBaileysAuthToMongo performs incremental mtim
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('WhatsApp Resilience #6: 3-Day Free Trial unlocks Enterprise VIP features, upgrades legacy TRIAL stores, and allows >1MB product creation', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevDataSnapshot = JSON.parse(JSON.stringify(db.data));
+
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+  let srv;
+  try {
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // 1. Register a fresh 3-Day Free Trial -> must unlock Enterprise VIP features
+    const uniqPhone = '076' + String(Date.now()).slice(-7);
+    const ftRes = await fetch(`${base}/api/auth/free-trial`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientName: 'VIP Trial Store', clientPhone: uniqPhone })
+    });
+    assert.equal(ftRes.status, 200);
+    const ftData = await ftRes.json();
+    assert.equal(ftData.ok, true);
+    assert.equal(ftData.license.plan, 'TRIAL');
+    assert.equal(ftData.license.planTier, 'enterprise');
+
+    const trialKey = ftData.license.key;
+
+    // 2. License login + portal signup -> overview confirms enterprise limits
+    const licRes = await fetch(`${base}/api/auth/license-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ licenseKey: trialKey })
+    });
+    assert.equal(licRes.status, 200);
+    const licData = await licRes.json();
+    assert.equal(licData.ok, true);
+    assert.equal(licData.business.subscriptionPlan, 'enterprise');
+
+    const setupRes = await fetch(`${base}/api/portal/setup-credentials`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        licenseKey: trialKey,
+        ownerName: 'Trial Owner',
+        username: 'vip_trial_' + String(Date.now()).slice(-5),
+        password: 'TrialPassword123!'
+      })
+    });
+    assert.equal(setupRes.status, 200);
+    const setupData = await setupRes.json();
+    assert.equal(setupData.ok, true);
+    const ownerToken = setupData.token;
+
+    const overviewRes = await fetch(`${base}/api/portal/store`, {
+      headers: { 'x-staff-token': ownerToken }
+    });
+    assert.equal(overviewRes.status, 200);
+    const overviewData = await overviewRes.json();
+    assert.equal(overviewData.subscription.active, true);
+    assert.equal(overviewData.subscription.planTier, 'enterprise');
+    const plansRes = await fetch(`${base}/api/subscription/plans`, {
+      headers: { 'x-staff-token': ownerToken }
+    });
+    assert.equal(plansRes.status, 200);
+    const plansData = await plansRes.json();
+    assert.equal(plansData.activePlan.id, 'enterprise');
+    assert.equal(plansData.activePlan.limits.liveCalls, true);
+    assert.equal(plansData.activePlan.limits.voiceNotes, true);
+    assert.equal(plansData.activePlan.limits.products, 1000);
+
+    // 3. Add product with >1.2MB multi-image payload -> succeeds cleanly (no 1MB 413 crash)
+    const bigImg = 'data:image/jpeg;base64,' + 'A'.repeat(450000);
+    const addProdRes = await fetch(`${base}/api/products`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-staff-token': ownerToken
+      },
+      body: JSON.stringify({
+        name: 'VIP Trial Diamond Pack',
+        category: '',
+        price: 14500,
+        description: 'Full trial product test',
+        images: [bigImg, bigImg, bigImg],
+        imageUrl: bigImg
+      })
+    });
+    assert.equal(addProdRes.status, 200);
+    const addProdData = await addProdRes.json();
+    assert.equal(addProdData.ok, true);
+    assert.ok(addProdData.product && addProdData.product.id);
+
+    // 4. Legacy TRIAL store stuck on starter auto-upgrades to enterprise on license-login
+    const legacyKey = 'OMNI-LEGACY-TRIAL-9999';
+    const legacyBizId = 'biz_legacy_trial_vip';
+    db.data.businesses.push({
+      id: legacyBizId,
+      name: 'Legacy Trial Shop',
+      plan: 'TRIAL',
+      subscriptionPlan: 'starter',
+      licenseKey: legacyKey,
+      isTrial: true
+    });
+    db.data.licenses.push({
+      id: 'lic_legacy_trial',
+      key: legacyKey,
+      clientName: 'Legacy Trial Shop',
+      plan: 'TRIAL',
+      businessId: legacyBizId,
+      isActive: true,
+      expiresAt: new Date(Date.now() + 2 * 86400000).toISOString()
+    });
+    const legLoginRes = await fetch(`${base}/api/auth/license-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ licenseKey: legacyKey })
+    });
+    assert.equal(legLoginRes.status, 200);
+    const legLoginData = await legLoginRes.json();
+    assert.equal(legLoginData.business.subscriptionPlan, 'enterprise');
+    const subCheck = db.isBusinessSubscriptionActive(legacyBizId);
+    assert.equal(subCheck.planTier, 'enterprise');
+    assert.equal(db.SUBSCRIPTION_PLANS[subCheck.planTier].limits.liveCalls, true);
+  } finally {
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    for (const k of Object.keys(db.data)) delete db.data[k];
+    Object.assign(db.data, prevDataSnapshot);
+    db.save = origSave;
+  }
+});
+
+test('WhatsApp Resilience #7: Tenant /api/chats/reply ignores stale default accountId, fails over to store WA line, and flags offline WA failures', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const waManager = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevDataSnapshot = JSON.parse(JSON.stringify(db.data));
+
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+  const bizId = 'biz_inbox_wa_fix';
+  const ownAccId = `wa_${bizId}`;
+  const defaultAcc = waManager.sessions.get('default');
+  const prevOwnSess = waManager.sessions.get(ownAccId);
+  let srv;
+
+  try {
+    db.data.businesses.push({
+      id: bizId,
+      name: 'Inbox Fix Trial Store',
+      plan: 'TRIAL',
+      planTier: 'enterprise',
+      isTrial: true
+    });
+    const staffUsername = 'inbox_fix_owner_' + String(Date.now()).slice(-4);
+    db.addStaff({
+      id: 'stf_inbox_fix',
+      name: 'Store Owner',
+      username: staffUsername,
+      password: 'InboxPassword123!',
+      role: 'admin',
+      businessId: bizId
+    });
+
+    const targetPhone = '94771112233';
+    db.addChatMessage(targetPhone, 'customer', 'Hi price?', 'Inbox Customer', targetPhone, bizId, {
+      accountId: 'default',
+      remoteJidAlt: '94771112233@s.whatsapp.net'
+    });
+    const chatId = targetPhone;
+
+    // Register ONLY the store's own WA session (connected) — even if caller sends accountId:'default'
+    let sentTargets = [];
+    waManager.sessions.set(ownAccId, {
+      accountId: ownAccId,
+      businessId: bizId,
+      connected: true,
+      sendTextMessage: async (toPhone, text) => {
+        sentTargets.push({ acc: ownAccId, toPhone, text });
+        return { ok: true, id: 'msg_store_delivered' };
+      }
+    });
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const staffLoginRes = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: staffUsername, password: 'InboxPassword123!' })
+    });
+    assert.equal(staffLoginRes.status, 200);
+    const { token: sessionToken } = await staffLoginRes.json();
+    assert.ok(sessionToken);
+
+    // 1. Caller sends accountId: 'default' (legacy bug) -> tenant must route to store's wa_<bizId> and succeed
+    const replyRes1 = await fetch(`${base}/api/chats/reply`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-staff-token': sessionToken
+      },
+      body: JSON.stringify({ chatId, text: 'Hello from Trial Store!', accountId: 'default' })
+    });
+    assert.equal(replyRes1.status, 200);
+    const replyData1 = await replyRes1.json();
+    assert.equal(replyData1.ok, true);
+    assert.equal(replyData1.whatsappDelivered, true);
+    assert.equal(sentTargets.length, 1);
+    assert.equal(sentTargets[0].acc, ownAccId);
+
+    // 2. When store's own WA session goes offline (even if Super Admin default exists), must NOT leak to default and must return whatsappDelivered:false
+    waManager.sessions.set(ownAccId, {
+      accountId: ownAccId,
+      businessId: bizId,
+      connected: false,
+      sendTextMessage: async () => ({ ok: false, error: 'Store WhatsApp disconnected' })
+    });
+    if (defaultAcc) {
+      // keep existing default intact without mutating
+    }
+    const replyRes2 = await fetch(`${base}/api/chats/reply`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-staff-token': sessionToken
+      },
+      body: JSON.stringify({ chatId, text: 'Offline test message', accountId: 'default' })
+    });
+    assert.equal(replyRes2.status, 200);
+    const replyData2 = await replyRes2.json();
+    assert.equal(replyData2.ok, true);
+    assert.equal(replyData2.whatsappDelivered, false);
+    assert.ok(replyData2.whatsappError && replyData2.whatsappError.length > 0);
+  } finally {
+    if (prevOwnSess) waManager.sessions.set(ownAccId, prevOwnSess);
+    else waManager.sessions.delete(ownAccId);
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    for (const k of Object.keys(db.data)) delete db.data[k];
+    Object.assign(db.data, prevDataSnapshot);
+    db.save = origSave;
+  }
+});
+
+test('WhatsApp Resilience #8: Auto-reply recovers from AI error and clears composing (typing...) indicator cleanly', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const waManager = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const { WhatsAppAccountSession } = waManager;
+
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevDataSnapshot = JSON.parse(JSON.stringify(db.data));
+  const origAi = waManager.aiReplyHandler;
+  const origOrder = waManager.orderCheckHandler;
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-typing-'));
+  const sess = new WhatsAppAccountSession('wa_typing_test', 'Typing Recover Line', tmpDir, waManager, null);
+  sess.connected = true;
+
+  const presenceUpdates = [];
+  const sentMessages = [];
+  sess.sock = {
+    sendPresenceUpdate: async (state, jid) => {
+      presenceUpdates.push({ state, jid });
+    },
+    sendMessage: async (jid, payload) => {
+      sentMessages.push({ jid, payload });
+      return { key: { id: 'fallback_msg_1', remoteJid: jid }, message: { conversation: payload.text || '' } };
+    }
+  };
+
+  try {
+    db.data.brainConfig = { ...(db.data.brainConfig || {}), waBatchWindowMs: 0 };
+    waManager.aiReplyHandler = async () => {
+      throw new Error('Simulated Gemini timeout');
+    };
+    waManager.orderCheckHandler = () => {};
+
+    await sess._processSingleIncomingMessage({
+      key: { remoteJid: '94775554433@s.whatsapp.net', fromMe: false, id: 'TYPING_TEST_' + Date.now() },
+      pushName: 'Typing Test Customer',
+      message: { conversation: 'Details ewanna puluwanda?' },
+      messageTimestamp: Math.floor(Date.now() / 1000)
+    });
+
+    const states = presenceUpdates.map(p => p.state);
+    assert.ok(states.includes('composing'), 'Should send composing indicator before generating reply');
+    assert.ok(states.includes('paused'), 'Must ALWAYS clear typing indicator with paused even on AI error');
+    assert.equal(states[states.length - 1], 'paused');
+    assert.ok(sentMessages.length >= 1, 'Must deliver fallback reply so customer is not left waiting after typing...');
+    assert.ok(sentMessages[0].payload.text && sentMessages[0].payload.text.length > 0);
+  } finally {
+    waManager.aiReplyHandler = origAi;
+    waManager.orderCheckHandler = origOrder;
+    sess.destroyCachesAndTimers();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    for (const k of Object.keys(db.data)) delete db.data[k];
+    Object.assign(db.data, prevDataSnapshot);
+    db.save = origSave;
+  }
+});

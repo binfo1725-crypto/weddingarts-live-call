@@ -5367,7 +5367,7 @@ table tr:hover td {
       </div>
       <div class="form-group">
         <label class="form-label">Category</label>
-        <input type="text" id="mp-category" class="form-input" required placeholder="UV Frames">
+        <input type="text" id="mp-category" class="form-input" placeholder="General / UV Frames">
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
         <div class="form-group">
@@ -6347,7 +6347,7 @@ function handleProductImageUpload(event) {
     reader.onload = function(e) {
       const img = new Image();
       img.onload = function() {
-        const maxDim = 800;
+        const maxDim = 720;
         let width = img.width;
         let height = img.height;
         if (width > maxDim || height > maxDim) {
@@ -6364,7 +6364,7 @@ function handleProductImageUpload(event) {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.74);
         currentProductImages.push(compressedDataUrl);
         renderProductImageGallery();
       };
@@ -6432,13 +6432,15 @@ async function submitNewProduct(e) {
   e.preventDefault();
   const editId = (document.getElementById('mp-id')?.value || '').trim();
   const rawQty = (document.getElementById('mp-stock-qty')?.value || '').trim();
+  const submitBtn = e.target?.querySelector('button[type="submit"]');
+  const origBtnText = submitBtn ? submitBtn.textContent : '';
   const prod = {
-    name: document.getElementById('mp-name').value,
-    category: document.getElementById('mp-category').value,
+    name: (document.getElementById('mp-name')?.value || '').trim(),
+    category: (document.getElementById('mp-category')?.value || '').trim() || 'General',
     price: Number(document.getElementById('mp-price').value) || 0,
     cost: Number(document.getElementById('mp-cost').value) || 0,
     minFloorPrice: Number(document.getElementById('mp-floor').value) || 0,
-    description: document.getElementById('mp-desc').value,
+    description: (document.getElementById('mp-desc')?.value || '').trim(),
     stockQty: rawQty === '' ? null : Math.max(0, Number(rawQty)),
     lowStockThreshold: Math.max(1, Number(document.getElementById('mp-low-stock')?.value) || 3),
     inStock: document.getElementById('mp-instock') ? document.getElementById('mp-instock').checked : true,
@@ -6446,6 +6448,10 @@ async function submitNewProduct(e) {
     imageUrl: currentProductImages[0] || ''
   };
 
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Saving...';
+  }
   try {
     const endpoint = editId ? '/api/products/update' : '/api/products';
     const payload = editId ? { id: editId, ...prod } : prod;
@@ -6454,17 +6460,34 @@ async function submitNewProduct(e) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    const data = await res.json();
-    if (data.ok) {
+    const rawText = await res.text();
+    let data = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch (_) {
+      data = {
+        ok: false,
+        error: res.status === 413
+          ? 'Product images are too large. Try fewer or smaller photos.'
+          : ('Server error (HTTP ' + res.status + ')')
+      };
+    }
+    if (res.ok && data.ok) {
       closeAddProductModal();
       fetchProducts();
       alert(editId
         ? ('✅ Product updated successfully with ' + (currentProductImages.length || 0) + ' photo(s)!')
         : ('✨ Product added to store catalog with ' + (currentProductImages.length || 0) + ' photo(s)!'));
     } else {
-      alert('⚠️ Product could not be saved: ' + (data.error || 'Unknown error'));
+      alert('⚠️ Product could not be saved: ' + (data.error || ('HTTP ' + res.status)));
     }
   } catch(e) { alert('Error: ' + e.message); }
+  finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origBtnText || 'Save Product';
+    }
+  }
 }
 
 // ─── Live Chat: Send Product Photo Modal Helpers ─────────────────────────────
@@ -7135,6 +7158,7 @@ function selectChat(chatId, fromPoll = false) {
       ${mediaHtml}
       <div>${formattedText}</div>
       ${visionHtml}
+      ${m.whatsappDelivered === false ? '<div style="font-size:0.68rem;color:#f87171;margin-top:3px;font-weight:600;" title="' + escapeHtml(m.whatsappError || 'WhatsApp delivery failed') + '">⚠️ WA Not Delivered</div>' : ''}
       <div style="font-size:0.68rem;color:var(--text-muted);margin-top:4px;text-align:right;">${escapeHtml(m.time || '')}</div>
     `;
     box.appendChild(bubble);
@@ -7179,16 +7203,27 @@ async function sendAgentReply() {
 
   input.value = '';
   try {
+    const activeChat = allChats.find(c => c.id === activeChatId);
     const res = await fetch('/api/chats/reply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chatId: activeChatId, text: text, accountId: allChats.find(c => c.id === activeChatId)?.accountId || 'default' })
+      body: JSON.stringify({ chatId: activeChatId, text: text, accountId: activeChat?.accountId || '' })
     });
     const data = await res.json();
     if (data.ok) {
-      fetchInbox().then(() => selectChat(activeChatId));
+      await fetchInbox();
+      selectChat(activeChatId);
+      if (data.whatsappDelivered === false) {
+        alert('⚠️ Message saved in Web Inbox, but NOT delivered on WhatsApp: ' + (data.whatsappError || 'Please connect/scan your store WhatsApp QR code first.'));
+      }
+    } else {
+      input.value = text;
+      alert('⚠️ Failed to send message: ' + (data.error || 'Unknown error'));
     }
-  } catch(e){}
+  } catch(e) {
+    input.value = text;
+    alert('⚠️ Network error while sending message: ' + e.message);
+  }
 }
 
 async function toggleHumanTakeover() {

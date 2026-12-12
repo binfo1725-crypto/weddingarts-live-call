@@ -1482,6 +1482,8 @@ class Database {
       channel: extra.channel || null,
       visionSummary: extra.visionSummary || null,
       ...(extra.extractedOrder ? { extractedOrder: extra.extractedOrder } : {}),
+      ...(extra.whatsappDelivered !== undefined ? { whatsappDelivered: Boolean(extra.whatsappDelivered) } : {}),
+      ...(extra.whatsappError ? { whatsappError: String(extra.whatsappError).slice(0, 180) } : {}),
       productId: extra.productId || null
     };
 
@@ -1829,27 +1831,27 @@ class Database {
       if (diffMs > threeDaysMs) {
         return {
           active: false,
-          planTier: 'starter',
+          planTier: 'enterprise',
           isExpired: true,
           daysLeft: 0,
-          planLabel: 'Free Trial (3 Days)',
+          planLabel: 'Free Trial VIP (3 Days)',
           reason: '3-Day Free Trial Expired'
         };
       } else {
         const daysLeft = Math.max(1, Math.ceil((threeDaysMs - diffMs) / (24 * 60 * 60 * 1000)));
         return {
           active: true,
-          planTier: 'starter',
+          planTier: 'enterprise',
           isExpired: false,
           daysLeft,
-          planLabel: 'Free Trial (3 Days)'
+          planLabel: 'Free Trial VIP (3 Days)'
         };
       }
     }
 
     return {
       active: false,
-      planTier: 'starter',
+      planTier: 'enterprise',
       isExpired: true,
       daysLeft: 0,
       planLabel: 'Trial Expired',
@@ -1889,7 +1891,9 @@ class Database {
       const isExpired = now > exp;
       const daysLeft = Math.max(0, Math.ceil((exp - now) / (1000 * 60 * 60 * 24)));
       const planStr = (lic.plan || '').toUpperCase();
-      const planTier = lic.planTier || (planStr.includes('STARTER') ? 'starter' : (planStr.includes('ENT') || planStr === '1Y' || planStr === 'LIFETIME' ? 'enterprise' : 'pro'));
+      const planTier = planStr.includes('TRIAL')
+        ? 'enterprise'
+        : (lic.planTier || (planStr.includes('STARTER') ? 'starter' : (planStr.includes('ENT') || planStr === '1Y' || planStr === 'LIFETIME' ? 'enterprise' : 'pro')));
       return {
         ...lic,
         planTier,
@@ -1910,7 +1914,9 @@ class Database {
     const isExpired = now > exp;
     const daysLeft = Math.max(0, Math.ceil((exp - now) / (1000 * 60 * 60 * 24)));
     const planStr = (lic.plan || '').toUpperCase();
-    const planTier = lic.planTier || (planStr.includes('STARTER') ? 'starter' : (planStr.includes('ENT') || planStr === '1Y' || planStr === 'LIFETIME' ? 'enterprise' : 'pro'));
+    const planTier = planStr.includes('TRIAL')
+      ? 'enterprise'
+      : (lic.planTier || (planStr.includes('STARTER') ? 'starter' : (planStr.includes('ENT') || planStr === '1Y' || planStr === 'LIFETIME' ? 'enterprise' : 'pro')));
     return {
       ...lic,
       planTier,
@@ -1980,7 +1986,7 @@ class Database {
       '6M_PRO': { days: 180, tier: 'pro', prefix: 'PRO6M', label: '6 Months Pro Plan' },
       '1Y': { days: 365, tier: 'enterprise', prefix: 'ENT1Y', label: '1 Year Enterprise VIP' },
       '1Y_ENTERPRISE': { days: 365, tier: 'enterprise', prefix: 'ENT1Y', label: '1 Year Enterprise VIP' },
-      'TRIAL': { days: 3, tier: 'starter', prefix: 'TRIAL', label: 'Free Trial (3 Days)' },
+      'TRIAL': { days: 3, tier: 'enterprise', prefix: 'TRIAL', label: 'Free Trial VIP (3 Days — All Premium Features)' },
       'LIFETIME': { days: 3650, tier: 'enterprise', prefix: 'LIFE', label: 'Lifetime Enterprise VIP' }
     };
 

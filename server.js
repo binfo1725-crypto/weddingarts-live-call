@@ -527,12 +527,12 @@ const geminiVerifyLimiter = createRateLimiter({
 });
 
 app.use(express.json({
-  limit: '1mb',
+  limit: '8mb',
   verify: (req, _res, buf) => {
     req.rawBody = buf;
   }
 }));
-app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '8mb' }));
 
 // ─── 🛡️ Deep NoSQL Injection & MongoDB Operator Sanitizer ────────────────────
 function sanitizeNoSql(payload) {
@@ -656,7 +656,7 @@ function ensureLicenseBusiness(lic) {
     id: cleanSlug,
     name: bizName,
     category: 'other',
-    subscriptionPlan: lic.planTier || 'starter',
+    subscriptionPlan: String(lic.plan || '').toUpperCase().includes('TRIAL') ? 'enterprise' : (lic.planTier || 'starter'),
     ownerName: bizName,
     phone: lic.clientPhone || '',
     whatsappPhone: (lic.clientPhone || '').replace(/\D/g, ''),
@@ -697,9 +697,11 @@ app.post('/api/auth/license-login', licenseLoginLimiter, (req, res) => {
   // Find linked business or auto-provision store for newly issued license
   const biz = ensureLicenseBusiness(lic);
 
-  // Ensure store subscription plan strictly adheres to license tier
-  if (biz && lic.planTier && biz.subscriptionPlan !== lic.planTier) {
-    db.updateBusinessPlan(biz.id, lic.planTier);
+  // Unlock all Enterprise VIP features for active 3-Day Free Trials & sync plan tier
+  const isTrialLic = String(lic.plan || '').toUpperCase().includes('TRIAL');
+  const effectiveTier = isTrialLic ? 'enterprise' : (lic.planTier || 'starter');
+  if (biz && effectiveTier && biz.subscriptionPlan !== effectiveTier) {
+    db.updateBusinessPlan(biz.id, effectiveTier);
   }
 
   const ownerAcc = biz ? db.getPortalOwnerAccount(biz.id) : null;
@@ -1237,12 +1239,12 @@ app.post('/api/auth/free-trial', freeTrialLimiter, (req, res) => {
 
   const cleanSlug = clientName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 20) || 'store_' + Date.now();
 
-  // Register newly created store with createdAt timestamp so trial countdown starts now
+  // Register newly created store with createdAt timestamp so trial countdown starts now (Full Enterprise VIP features unlocked!)
   const newBiz = {
     id: cleanSlug,
     name: clientName,
     category: 'other',
-    subscriptionPlan: 'starter',
+    subscriptionPlan: 'enterprise',
     ownerName: clientName,
     phone: clientPhone,
     whatsappPhone: cleanPhone,
@@ -1717,7 +1719,10 @@ function resolveReqBusinessId(req) {
     if (lic && lic.status === 'Active') {
       if (lic.businessId) {
         const b = db.getBusiness(lic.businessId);
-        if (b && b.subscriptionPlan && lic.planTier !== b.subscriptionPlan) {
+        const isTrialLic = String(lic.plan || '').toUpperCase().includes('TRIAL');
+        if (b && isTrialLic && b.subscriptionPlan !== 'enterprise') {
+          db.updateBusinessPlan(b.id, 'enterprise');
+        } else if (b && b.subscriptionPlan && lic.planTier !== b.subscriptionPlan) {
           lic.planTier = b.subscriptionPlan;
           db.save();
         }
@@ -1729,7 +1734,7 @@ function resolveReqBusinessId(req) {
         id: cleanSlug,
         name: bizName,
         category: 'other',
-        subscriptionPlan: lic.planTier || 'starter',
+        subscriptionPlan: String(lic.plan || '').toUpperCase().includes('TRIAL') ? 'enterprise' : (lic.planTier || 'starter'),
         ownerName: bizName,
         phone: lic.clientPhone || '',
         whatsappPhone: (lic.clientPhone || '').replace(/\D/g, ''),
@@ -3395,16 +3400,17 @@ app.get('/api/products', requireSessionAuth, (req, res) => {
 app.post('/api/products', requireSessionAuth, (req, res) => {
   const bId = (!isTenantReq(req) && req.body && req.body.businessId) ? req.body.businessId : resolveReqBusinessId(req);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
+  const effectiveBizId = bId || biz?.id || 'weddingarts';
   const planId = (biz && biz.subscriptionPlan) || 'enterprise';
   const plan = (db.SUBSCRIPTION_PLANS && db.SUBSCRIPTION_PLANS[planId]) || db.SUBSCRIPTION_PLANS?.enterprise;
-  const currentProds = db.getProducts(bId) || [];
+  const currentProds = db.getProducts(effectiveBizId) || [];
   if (plan && plan.limits && currentProds.length >= plan.limits.products) {
     return res.status(403).json({
       ok: false,
       error: `Product catalog limit reached for ${plan.name} (Max ${plan.limits.products} products). Upgrade your subscription plan to add more products.`
     });
   }
-  const product = db.addProduct({ ...req.body, businessId: bId });
+  const product = db.addProduct({ ...req.body, businessId: effectiveBizId });
   res.json({ ok: true, product });
 });
 
@@ -4024,9 +4030,12 @@ app.post('/api/chats/reply', requireSessionAuth, async (req, res) => {
   if (chat && !isOwnedByCaller(req, chat)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
   }
-  const targetAccId = accountId || (chat && chat.accountId) || (isTenant ? ('wa_' + bId) : 'default');
+  const cleanRequestedAcc = (accountId && (!isTenant || accountId !== 'default')) ? accountId : '';
+  const chatAcc = (chat && chat.accountId && (!isTenant || chat.accountId !== 'default')) ? chat.accountId : '';
+  const targetAccId = cleanRequestedAcc || chatAcc || (isTenant && bId ? ('wa_' + bId) : 'default');
 
-  const targetJid = (chat && chat.remoteJid) || (chatId.includes('@') ? chatId : (chatId.length > 13 ? (chatId + '@lid') : chatId));
+  const chatIdStr = String(chatId || '');
+  const targetJid = (chat && chat.remoteJid) || (chatIdStr.includes('@') ? chatIdStr : (chatIdStr.length > 13 ? (chatIdStr + '@lid') : chatIdStr));
   // #1 Self-Healing Knowledge: capture customer Q -> human staff A into learning queue
   try {
     const prevMsgs = Array.isArray(chat?.messages) ? chat.messages : [];
@@ -4043,19 +4052,35 @@ app.post('/api/chats/reply', requireSessionAuth, async (req, res) => {
     }
   } catch (_) {}
 
-  const result = db.addChatMessage(chatId, 'agent', text, customerName || (chat && chat.customerName) || 'Customer', chatId, bId, {
-    accountId: targetAccId,
-    remoteJid: targetJid
-  });
+  let sendRes = { ok: false, error: 'WhatsApp engine unavailable' };
   if (waEngine) {
     try {
-      const sendRes = await waEngine.sendTextMessage(targetJid, text, targetAccId);
-      console.log('[chats/reply] Sent via', targetAccId, 'to', targetJid, 'result:', sendRes);
+      sendRes = await waEngine.sendTextMessage(targetJid, text, targetAccId, {
+        businessId: bId || chat?.businessId || null,
+        remoteJidAlt: chat?.remoteJidAlt || '',
+        customerPhone: chat?.customerPhone || chatId
+      });
+      console.log('[chats/reply] Sent via', sendRes?.accountId || targetAccId, 'to', sendRes?.jid || targetJid, 'result:', sendRes);
     } catch (e) {
+      sendRes = { ok: false, error: e.message };
       console.warn('[chats/reply] WhatsApp send failed:', e.message);
     }
   }
-  res.json({ ok: true, ...result });
+
+  const whatsappDelivered = Boolean(sendRes && sendRes.ok);
+  const result = db.addChatMessage(chatId, 'agent', text, customerName || (chat && chat.customerName) || 'Customer', (chat && chat.customerPhone) || chatId, bId, {
+    accountId: sendRes?.accountId || targetAccId,
+    remoteJid: sendRes?.jid || targetJid,
+    ...(chat?.remoteJidAlt ? { remoteJidAlt: chat.remoteJidAlt } : {}),
+    whatsappDelivered,
+    whatsappError: !whatsappDelivered ? (sendRes?.error || 'WhatsApp delivery failed') : undefined
+  });
+  res.json({
+    ok: true,
+    whatsappDelivered,
+    whatsappError: !whatsappDelivered ? (sendRes?.error || 'WhatsApp delivery failed') : undefined,
+    ...result
+  });
 });
 
 app.post('/api/chats/read', requireSessionAuth, (req, res) => {
@@ -4094,7 +4119,9 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
     }
     const isTenant = isTenantReq(req);
     const bId = resolveReqBusinessId(req);
-    const targetAccId = accountId || (existing && existing.accountId) || (isTenant ? ('wa_' + bId) : 'default');
+    const cleanReqAcc = (accountId && (!isTenant || accountId !== 'default')) ? accountId : '';
+    const existingAcc = (existing && existing.accountId && (!isTenant || existing.accountId !== 'default')) ? existing.accountId : '';
+    const targetAccId = cleanReqAcc || existingAcc || (isTenant && bId ? ('wa_' + bId) : 'default');
     const targetJid = (existing && existing.remoteJid) || (chatId.includes('@') ? chatId : (chatId.length > 13 ? (chatId + '@lid') : chatId));
 
     const match = /^data:([^;]+);base64,(.+)$/s.exec(String(base64Data));
@@ -4153,6 +4180,8 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
     res.json({
       ok: true,
       delivered: !!(sendRes && sendRes.ok),
+      whatsappDelivered: !!(sendRes && sendRes.ok),
+      whatsappError: !(sendRes && sendRes.ok) ? (sendRes?.error || 'WhatsApp delivery failed') : undefined,
       deliveryError: (sendRes && !sendRes.ok) ? sendRes.error : null,
       ...result
     });
