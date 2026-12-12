@@ -11,64 +11,92 @@ try {
   if (staticPath) ffmpegPath = staticPath;
 } catch (_) {}
 
-function runFfmpeg(inputBuffer, args, timeoutMs = 12000) {
+const MAX_CONCURRENT_FFMPEG = Math.max(1, Math.min(4, Number(process.env.MAX_CONCURRENT_FFMPEG) || 2));
+let activeFfmpegCount = 0;
+const ffmpegWaitQueue = [];
+
+function acquireFfmpegSlot() {
+  if (activeFfmpegCount < MAX_CONCURRENT_FFMPEG) {
+    activeFfmpegCount += 1;
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
-    if (!inputBuffer || !Buffer.isBuffer(inputBuffer) || inputBuffer.length === 0) {
-      return resolve(null);
-    }
-    let settled = false;
-    const chunks = [];
-    const errChunks = [];
-    let proc;
-    try {
-      proc = spawn(ffmpegPath, args, { windowsHide: true });
-    } catch (_) {
-      return resolve(null);
-    }
-
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        try { proc.kill('SIGKILL'); } catch (_) {}
-        resolve(null);
-      }
-    }, timeoutMs);
-
-    proc.stdout.on('data', d => chunks.push(d));
-    proc.stderr.on('data', d => errChunks.push(d));
-    proc.on('error', () => {
-      clearTimeout(timer);
-      if (!settled) {
-        settled = true;
-        resolve(null);
-      }
-    });
-    proc.on('close', (code) => {
-      clearTimeout(timer);
-      if (settled) return;
-      settled = true;
-      const outBuf = Buffer.concat(chunks);
-      if (code === 0 && outBuf.length > 16) {
-        resolve(outBuf);
-      } else {
-        if (errChunks.length) {
-          console.warn('[audio-transcoder] ffmpeg exit', code, Buffer.concat(errChunks).toString('utf8').slice(0, 140));
-        }
-        resolve(null);
-      }
-    });
-
-    try {
-      proc.stdin.on('error', () => {});
-      proc.stdin.end(inputBuffer);
-    } catch (_) {
-      clearTimeout(timer);
-      if (!settled) {
-        settled = true;
-        resolve(null);
-      }
-    }
+    ffmpegWaitQueue.push(resolve);
   });
+}
+
+function releaseFfmpegSlot() {
+  if (ffmpegWaitQueue.length > 0) {
+    const next = ffmpegWaitQueue.shift();
+    if (typeof next === 'function') next();
+  } else {
+    activeFfmpegCount = Math.max(0, activeFfmpegCount - 1);
+  }
+}
+
+async function runFfmpeg(inputBuffer, args, timeoutMs = 12000) {
+  if (!inputBuffer || !Buffer.isBuffer(inputBuffer) || inputBuffer.length === 0) {
+    return null;
+  }
+  await acquireFfmpegSlot();
+  try {
+    return await new Promise((resolve) => {
+      let settled = false;
+      const chunks = [];
+      const errChunks = [];
+      let proc;
+      try {
+        proc = spawn(ffmpegPath, args, { windowsHide: true });
+      } catch (_) {
+        return resolve(null);
+      }
+
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try { proc.kill('SIGKILL'); } catch (_) {}
+          resolve(null);
+        }
+      }, timeoutMs);
+
+      proc.stdout.on('data', d => chunks.push(d));
+      proc.stderr.on('data', d => errChunks.push(d));
+      proc.on('error', () => {
+        clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      });
+      proc.on('close', (code) => {
+        clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        const outBuf = Buffer.concat(chunks);
+        if (code === 0 && outBuf.length > 16) {
+          resolve(outBuf);
+        } else {
+          if (errChunks.length) {
+            console.warn('[audio-transcoder] ffmpeg exit', code, Buffer.concat(errChunks).toString('utf8').slice(0, 140));
+          }
+          resolve(null);
+        }
+      });
+
+      try {
+        proc.stdin.on('error', () => {});
+        proc.stdin.end(inputBuffer);
+      } catch (_) {
+        clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      }
+    });
+  } finally {
+    releaseFfmpegSlot();
+  }
 }
 
 /**

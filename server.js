@@ -7143,7 +7143,7 @@ if (require.main === module) {
     // ─── 24/7 Cloud Container Keep-Alive & Anti-Idle Heartbeat Daemon ─────────────
     // Render Free Tier services sleep after 15 minutes of inactivity.
     // This daemon fires external HTTP pings every 4 minutes (with jitter) to continuously keep the container awake.
-    const defaultKeepAlive = 'https://omnisix-ai.onrender.com';
+    const defaultKeepAlive = 'https://omnisixai.onrender.com';
     const keepAliveUrl = process.env.RENDER_EXTERNAL_URL || (CALL_SERVER_URL.startsWith('http') && !CALL_SERVER_URL.includes('localhost') ? CALL_SERVER_URL : defaultKeepAlive);
 
     if (keepAliveUrl.startsWith('https://')) {

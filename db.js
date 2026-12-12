@@ -215,6 +215,10 @@ class Database {
       }
     };
     this._chatListeners = [];
+    this._authBackupMtimes = new Map();
+    this._authBackupRunning = new Set();
+    this._diskSaveFirstQueuedAt = 0;
+    this._mongoSyncFirstQueuedAt = 0;
     this.load();
     this.mongoReadyPromise = this.initMongo().catch(err => {
       console.warn('[db] MongoDB init error:', err.message);
@@ -337,11 +341,19 @@ class Database {
   }
 
   scheduleDiskSave() {
-    if (this._diskSaveTimer) return;
+    const now = Date.now();
+    if (!this._diskSaveFirstQueuedAt) this._diskSaveFirstQueuedAt = now;
+    const elapsed = now - this._diskSaveFirstQueuedAt;
+    if (this._diskSaveTimer && elapsed >= 4000) {
+      return; // Let imminent maxWait flush execute instead of starving under continuous load
+    }
+    if (this._diskSaveTimer) clearTimeout(this._diskSaveTimer);
+    const delayMs = elapsed >= 4000 ? 0 : Math.min(1000, Math.max(250, 4000 - elapsed));
     this._diskSaveTimer = setTimeout(() => {
       this._diskSaveTimer = null;
+      this._diskSaveFirstQueuedAt = 0;
       this.saveToDiskAsync().catch(() => {});
-    }, 500);
+    }, delayMs);
     if (this._diskSaveTimer.unref) this._diskSaveTimer.unref();
   }
 
@@ -388,11 +400,20 @@ class Database {
   }
 
   scheduleMongoSync() {
+    const now = Date.now();
+    if (!this._mongoSyncFirstQueuedAt) this._mongoSyncFirstQueuedAt = now;
+    const elapsed = now - this._mongoSyncFirstQueuedAt;
+    if (this.mongoSyncTimer && elapsed >= 10000) {
+      return; // Do not starve MongoDB sync during continuous high-throughput bursts
+    }
     if (this.mongoSyncTimer) clearTimeout(this.mongoSyncTimer);
+    const delayMs = elapsed >= 10000 ? 0 : Math.min(2500, Math.max(500, 10000 - elapsed));
     this.mongoSyncTimer = setTimeout(() => {
+      this.mongoSyncTimer = null;
+      this._mongoSyncFirstQueuedAt = 0;
       this.syncToMongo().catch(() => {});
       this.syncToCloud().catch(() => {});
-    }, 3000);
+    }, delayMs);
     if (this.mongoSyncTimer.unref) this.mongoSyncTimer.unref();
   }
 
@@ -832,32 +853,42 @@ class Database {
 
   async backupBaileysAuthToMongo(accountId, authDir) {
     if (!this.mongoBaileysCol || !this.isMongoConnected) return false;
+    if (this._authBackupRunning && this._authBackupRunning.has(accountId)) return false;
+    if (this._authBackupRunning) this._authBackupRunning.add(accountId);
     try {
       if (!fs.existsSync(authDir)) return false;
-      const files = fs.readdirSync(authDir);
+      const files = await fs.promises.readdir(authDir);
       if (!files || files.length === 0) return false;
 
       const bulkOps = [];
       const now = new Date();
+      const updatedMtimes = [];
 
       for (const file of files) {
         const filePath = path.join(authDir, file);
         try {
-          const stat = fs.statSync(filePath);
+          const stat = await fs.promises.stat(filePath);
           if (!stat.isFile()) continue;
+
+          const cacheKey = `${accountId}:${file}`;
+          const prevMtime = this._authBackupMtimes ? this._authBackupMtimes.get(cacheKey) : undefined;
+          if (prevMtime !== undefined && stat.mtimeMs <= prevMtime) {
+            continue; // Unchanged file — skip redundant read & Mongo write
+          }
 
           let data;
           let isBase64 = false;
           if (file.endsWith('.json')) {
-            data = fs.readFileSync(filePath, 'utf8');
+            data = await fs.promises.readFile(filePath, 'utf8');
           } else {
-            data = fs.readFileSync(filePath).toString('base64');
+            data = (await fs.promises.readFile(filePath)).toString('base64');
             isBase64 = true;
           }
 
+          updatedMtimes.push([cacheKey, stat.mtimeMs]);
           bulkOps.push({
             updateOne: {
-              filter: { _id: `${accountId}:${file}` },
+              filter: { _id: cacheKey },
               update: {
                 $set: {
                   accountId,
@@ -873,20 +904,40 @@ class Database {
         } catch (fileErr) {}
       }
 
+      // Prune consumed/deleted pre-keys or stale files from MongoDB so reconnects never resurrect old keys
+      if (files.includes('creds.json')) {
+        try {
+          await this.mongoBaileysCol.deleteMany({ accountId, filename: { $nin: files } });
+        } catch (_) {}
+      }
+
       if (bulkOps.length > 0) {
-        await this.mongoBaileysCol.bulkWrite(bulkOps, { ordered: false });
-        console.log(`🍃 [MongoDB Atlas] Backed up ${bulkOps.length} Baileys auth keys for account "${accountId}".`);
+        // Chunk writes into batches of 100 to avoid oversized BSON batches under high new-contact volume
+        for (let i = 0; i < bulkOps.length; i += 100) {
+          await this.mongoBaileysCol.bulkWrite(bulkOps.slice(i, i + 100), { ordered: false });
+        }
+        if (this._authBackupMtimes) {
+          for (const [k, mt] of updatedMtimes) this._authBackupMtimes.set(k, mt);
+        }
+        console.log(`🍃 [MongoDB Atlas] Backed up ${bulkOps.length} modified Baileys auth keys for account "${accountId}".`);
       }
       return true;
     } catch (e) {
       console.warn(`[db] Failed to backup Baileys auth for ${accountId}:`, e.message);
       return false;
+    } finally {
+      if (this._authBackupRunning) this._authBackupRunning.delete(accountId);
     }
   }
 
   async clearBaileysAuthInMongo(accountId) {
     if (!this.mongoBaileysCol || !this.isMongoConnected) return;
     try {
+      if (this._authBackupMtimes) {
+        for (const k of this._authBackupMtimes.keys()) {
+          if (k.startsWith(`${accountId}:`)) this._authBackupMtimes.delete(k);
+        }
+      }
       await this.mongoBaileysCol.deleteMany({ accountId });
       console.log(`🍃 [MongoDB Atlas] Cleared Baileys auth keys for account "${accountId}".`);
     } catch (e) {

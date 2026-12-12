@@ -8,6 +8,8 @@ const {
   DisconnectReason,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
+  makeCacheableSignalKeyStore,
+  WAMessageStubType,
   delay,
   Browsers,
   downloadMediaMessage,
@@ -55,6 +57,78 @@ function resolveStoreGeminiKeys(settings, biz) {
     }
   }
   return out;
+}
+
+// ─── Bounded TTL Cache (Baileys msgRetryCounterCache & userDevicesCache) ──────
+class SimpleTtlCache {
+  constructor({ ttlMs = 15 * 60 * 1000, maxSize = 2000 } = {}) {
+    this.ttlMs = ttlMs;
+    this.maxSize = maxSize;
+    this.store = new Map();
+    this._timer = setInterval(() => this._pruneExpired(), Math.max(30000, Math.min(ttlMs, 5 * 60 * 1000)));
+    if (this._timer.unref) this._timer.unref();
+  }
+  _pruneExpired() {
+    const now = Date.now();
+    for (const [k, entry] of this.store.entries()) {
+      if (!entry || entry.expiresAt <= now) this.store.delete(k);
+    }
+  }
+  get(key) {
+    const entry = this.store.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= Date.now()) {
+      this.store.delete(key);
+      return undefined;
+    }
+    return entry.value;
+  }
+  set(key, value, customTtlSec = null) {
+    const ttl = customTtlSec ? Number(customTtlSec) * 1000 : this.ttlMs;
+    if (!this.store.has(key) && this.store.size >= this.maxSize) {
+      const oldest = this.store.keys().next().value;
+      if (oldest !== undefined) this.store.delete(oldest);
+    }
+    this.store.set(key, { value, expiresAt: Date.now() + ttl });
+    return true;
+  }
+  del(key) {
+    return this.store.delete(key);
+  }
+  flushAll() {
+    this.store.clear();
+  }
+  destroy() {
+    if (this._timer) {
+      clearInterval(this._timer);
+      this._timer = null;
+    }
+    this.store.clear();
+  }
+}
+
+// ─── Bounded Concurrency Semaphore (High-Load 1,000+ msg/hr Anti-OOM) ────────
+class AsyncSemaphore {
+  constructor(maxConcurrent = 6) {
+    this.max = Math.max(1, Number(maxConcurrent) || 6);
+    this.active = 0;
+    this.queue = [];
+  }
+  async run(fn) {
+    if (this.active >= this.max) {
+      await new Promise(resolve => this.queue.push(resolve));
+    }
+    this.active += 1;
+    try {
+      return await fn();
+    } finally {
+      this.active -= 1;
+      if (this.queue.length > 0) {
+        const next = this.queue.shift();
+        if (typeof next === 'function') next();
+      }
+    }
+  }
 }
 
 const AUTH_BASE = path.join(__dirname, 'data');
@@ -121,6 +195,67 @@ class WhatsAppAccountSession {
     this.reconnectAttempts = 0;
     this.replacedRetries = 0;
     this.isStarting = false;
+    this.isStartingSince = 0;
+    this.recentMessages = new Map();
+    this.msgRetryCounterCache = new SimpleTtlCache({ ttlMs: 15 * 60 * 1000, maxSize: 2500 });
+    this.userDevicesCache = new SimpleTtlCache({ ttlMs: 5 * 60 * 1000, maxSize: 2500 });
+    this._outboundQueue = Promise.resolve();
+    this._lastOutboundSentAt = 0;
+    this._healthTimer = null;
+    this._cloudBackupFirstQueuedAt = 0;
+  }
+
+  _rememberMessage(key, message) {
+    if (!key || !key.id || !message) return;
+    if (this.recentMessages.size >= 1500) {
+      const oldest = this.recentMessages.keys().next().value;
+      if (oldest !== undefined) this.recentMessages.delete(oldest);
+    }
+    const idKey = String(key.id);
+    const fullKey = `${key.remoteJid || ''}:${idKey}`;
+    this.recentMessages.set(fullKey, message);
+    this.recentMessages.set(idKey, message);
+  }
+
+  _getStoredMessage(key) {
+    if (!key || !key.id) return undefined;
+    const idKey = String(key.id);
+    const fullKey = `${key.remoteJid || ''}:${idKey}`;
+    return this.recentMessages.get(fullKey) || this.recentMessages.get(idKey) || undefined;
+  }
+
+  _startHealthWatchdog() {
+    if (this._healthTimer) return;
+    this._healthTimer = setInterval(async () => {
+      if (this.isDestroyed) return;
+      try {
+        // Recover stuck startup lock (> 90s)
+        if (this.isStarting && this.isStartingSince && (Date.now() - this.isStartingSince) > 90000) {
+          console.warn(`[whatsapp-acc:${this.id}] ⚠️ Startup lock exceeded 90s — resetting & reconnecting...`);
+          this.isStarting = false;
+          this.start().catch(() => {});
+          return;
+        }
+        // Detect silent zombie socket (marked connected, but underlying WS closed)
+        if (this.connected) {
+          const isWsOpen = Boolean(this.sock && this.sock.ws && this.sock.ws.isOpen);
+          if (!isWsOpen) {
+            console.warn(`[whatsapp-acc:${this.id}] ⚠️ Silent zombie socket detected — reconnecting cleanly...`);
+            this.connected = false;
+            this.statusText = 'Reconnecting session...';
+            this.syncDb();
+            this.isStarting = false;
+            this.start().catch(() => {});
+            return;
+          }
+          // Proactively top up Signal Pre-Keys so new contacts NEVER stall after hours of runtime
+          if (this.sock && typeof this.sock.uploadPreKeysToServerIfRequired === 'function') {
+            await this.sock.uploadPreKeysToServerIfRequired().catch(() => {});
+          }
+        }
+      } catch (_) {}
+    }, 10 * 60 * 1000);
+    if (this._healthTimer.unref) this._healthTimer.unref();
   }
 
   cleanupSocket() {
@@ -130,6 +265,7 @@ class WhatsAppAccountSession {
           this.sock.ev.removeAllListeners('creds.update');
           this.sock.ev.removeAllListeners('connection.update');
           this.sock.ev.removeAllListeners('messages.upsert');
+          this.sock.ev.removeAllListeners('messages.update');
         }
         this.sock.end(new Error('Socket cleanup'));
       } catch (e) {}
@@ -137,10 +273,26 @@ class WhatsAppAccountSession {
     }
   }
 
+  destroyCachesAndTimers() {
+    if (this._healthTimer) {
+      clearInterval(this._healthTimer);
+      this._healthTimer = null;
+    }
+    if (this._cloudBackupTimer) {
+      clearTimeout(this._cloudBackupTimer);
+      this._cloudBackupTimer = null;
+    }
+    try { this.msgRetryCounterCache.destroy(); } catch (_) {}
+    try { this.userDevicesCache.destroy(); } catch (_) {}
+    this.recentMessages.clear();
+  }
+
   async start() {
     if (this.isDestroyed) return;
     if (this.isStarting) return;
     this.isStarting = true;
+    this.isStartingSince = Date.now();
+    this._startHealthWatchdog();
 
     // Clean up any existing socket and listeners before creating a new connection
     this.cleanupSocket();
@@ -159,7 +311,11 @@ class WhatsAppAccountSession {
 
       console.log(`[whatsapp-acc:${this.id}] Initializing session in: ${this.authDir}`);
       const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
-      this.state = state;
+      const waLogger = pino({ level: process.env.WA_LOG_LEVEL || 'warn' });
+      const cachedKeys = typeof makeCacheableSignalKeyStore === 'function'
+        ? makeCacheableSignalKeyStore(state.keys, waLogger)
+        : state.keys;
+      this.state = { creds: state.creds, keys: cachedKeys };
       this.saveCreds = saveCreds;
 
       const version = await resolveLiveWaVersion();
@@ -168,13 +324,17 @@ class WhatsAppAccountSession {
         version,
         auth: this.state,
         printQRInTerminal: false,
-        logger: pino({ level: 'silent' }),
+        logger: waLogger,
         browser: ['OmniSix AI (' + this.id + ')', 'Chrome', '128.0.0'],
         syncFullHistory: false,
+        markOnlineOnConnect: false,
         generateHighQualityLinkPreview: false,
         connectTimeoutMs: 60000,
         keepAliveIntervalMs: 25000,
-        emitOwnEvents: false
+        emitOwnEvents: false,
+        msgRetryCounterCache: this.msgRetryCounterCache,
+        userDevicesCache: this.userDevicesCache,
+        getMessage: async (key) => this._getStoredMessage(key)
       });
 
       this.sock.ev.on('creds.update', async () => {
@@ -312,19 +472,37 @@ class WhatsAppAccountSession {
       this.sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (!messages || messages.length === 0) return;
 
-        // Ignore historical sync bursts unless recent (< 90s)
+        // Ignore historical sync bursts unless recent (< 5 mins)
         const nowSec = Math.floor(Date.now() / 1000);
         const liveMessages = messages.filter(m => {
           if (!m || !m.key || m.key.fromMe) return false;
           if (!type || type === 'notify') return true;
           const ts = Number(m.messageTimestamp || 0);
-          return ts > 0 && (nowSec - ts) <= 90;
+          return ts > 0 && (nowSec - ts) <= 300;
         });
 
         // Process each message without blocking sibling messages on debounce timers
         for (const msg of liveMessages) {
           this._processSingleIncomingMessage(msg).catch((msgErr) => {
             console.error(`[whatsapp-acc:${this.id}] Message handling error:`, msgErr && msgErr.stack ? msgErr.stack : msgErr);
+          });
+        }
+      });
+
+      // Handle decrypted Placeholder / Retry (PDO) message updates (critical for new contacts!)
+      this.sock.ev.on('messages.update', (updates) => {
+        if (!Array.isArray(updates) || updates.length === 0) return;
+        for (const u of updates) {
+          if (!u || !u.key || u.key.fromMe || !u.update || !u.update.message) continue;
+          const msgId = u.key.id;
+          if (msgId && this.manager && this.manager.isMessageProcessed(msgId)) continue;
+          this._processSingleIncomingMessage({
+            key: u.key,
+            message: u.update.message,
+            messageTimestamp: u.update.messageTimestamp || Math.floor(Date.now() / 1000),
+            pushName: u.update.pushName
+          }).catch((msgErr) => {
+            console.error(`[whatsapp-acc:${this.id}] Message update handling error:`, msgErr && msgErr.stack ? msgErr.stack : msgErr);
           });
         }
       });
@@ -352,13 +530,21 @@ class WhatsAppAccountSession {
         return;
       }
 
-      // WhatsApp Message Deduplication (drops replayed events on reconnect)
+      // Skip empty/undecrypted CIPHERTEXT stubs WITHOUT blacklisting msgId so Signal-retried or PDO-decrypted delivery still runs!
+      const isCiphertextStub = typeof WAMessageStubType !== 'undefined' && msg.messageStubType === WAMessageStubType.CIPHERTEXT;
+      if (!msg.message || isCiphertextStub) {
+        if (isCiphertextStub) {
+          console.warn(`[whatsapp-acc:${this.id}] ⏳ Encrypted/CIPHERTEXT placeholder from ${remoteJid} (id=${msg.key?.id}) — awaiting Signal retry/PDO without blacklisting.`);
+        }
+        return;
+      }
+
+      this._rememberMessage(msg.key, msg.message);
+
+      // WhatsApp Message Deduplication (only drops already-processed decrypted messages)
       const msgId = msg.key?.id;
       if (msgId && this.manager && this.manager.isMessageProcessed(msgId)) {
         return;
-      }
-      if (msgId && this.manager) {
-        this.manager.markMessageProcessed(msgId);
       }
 
       // Unwrap ephemeral / disappearing / viewOnce / edited / documentWithCaption wrappers (Baileys v7)
@@ -593,6 +779,11 @@ class WhatsAppAccountSession {
             const sanitizedText = text.replace(/\[\[ORDER:.*?\]\]/gi, '').replace(/\[\[CONFIRM_ORDER:.*?\]\]/gi, '').trim();
             if (!sanitizedText) return;
 
+            // Mark decrypted message ID processed ONLY after confirming real content exists
+            if (msgId && this.manager) {
+              this.manager.markMessageProcessed(msgId);
+            }
+
             // Baileys v7 LID resolution: prefer real phone number from remoteJidAlt when remoteJid is @lid
             const pnSource = (remoteJid.endsWith('@lid') && remoteJidAlt && remoteJidAlt.includes('@s.whatsapp.net'))
               ? remoteJidAlt
@@ -742,6 +933,8 @@ class WhatsAppAccountSession {
                 console.log(`[whatsapp-acc:${this.id}] 📦 Batched ${latest.texts.length} rapid messages from ${senderPhone} into 1 unified AI turn.`);
               }
             }
+
+            const executeAiTurn = async () => {
 
             let aiReply = '';
             let isQuickActionHandled = false;
@@ -1068,6 +1261,13 @@ class WhatsAppAccountSession {
                 db.addChatMessage(senderPhone, 'ai', aiReply, senderName, senderPhone, activeBiz.id, { accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, ...(remoteJidAlt ? { remoteJidAlt } : {}), channel: 'whatsapp' });
               }
             }
+            }; // end executeAiTurn
+
+            if (this.manager && typeof this.manager.runWithCapacity === 'function') {
+              await this.manager.runWithCapacity(senderPhone, executeAiTurn);
+            } else {
+              await executeAiTurn();
+            }
     } catch (msgErr) {
       console.error(`[whatsapp-acc:${this.id}] Message handling error:`, msgErr && msgErr.stack ? msgErr.stack : msgErr);
     }
@@ -1172,6 +1372,12 @@ class WhatsAppAccountSession {
     pushCand(directPhoneJid);
     pushCand(explicitAltJid);
     pushCand(savedChat?.remoteJidAlt);
+    if (primaryJid.endsWith('@lid') && this.sock?.signalRepository?.lidMapping?.getPNForLID) {
+      try {
+        const mappedPn = await this.sock.signalRepository.lidMapping.getPNForLID(primaryJid);
+        if (mappedPn) pushCand(mappedPn);
+      } catch (_) {}
+    }
     if (savedChat?.customerPhone) {
       const altCustDigits = String(savedChat.customerPhone).replace(/\D/g, '');
       if (altCustDigits.length >= 9 && altCustDigits.length <= 13) {
@@ -1183,7 +1389,10 @@ class WhatsAppAccountSession {
     for (const candidateJid of candidates) {
       try {
         const payload = await payloadBuilder(candidateJid);
-        await this.sock.sendMessage(candidateJid, payload);
+        const sentMsg = await this._sendMessagePaced(candidateJid, payload);
+        if (sentMsg && sentMsg.key && sentMsg.message) {
+          this._rememberMessage(sentMsg.key, sentMsg.message);
+        }
         return { ok: true, jid: candidateJid };
       } catch (e) {
         lastErr = e;
@@ -1196,7 +1405,10 @@ class WhatsAppAccountSession {
         const resolved = Array.isArray(lookup) && lookup[0] && lookup[0].exists !== false ? lookup[0].jid : '';
         if (resolved && !candidates.includes(resolved)) {
           const payload = await payloadBuilder(resolved);
-          await this.sock.sendMessage(resolved, payload);
+          const sentMsg = await this._sendMessagePaced(resolved, payload);
+          if (sentMsg && sentMsg.key && sentMsg.message) {
+            this._rememberMessage(sentMsg.key, sentMsg.message);
+          }
           return { ok: true, jid: resolved };
         }
       } catch (e) {
@@ -1205,6 +1417,41 @@ class WhatsAppAccountSession {
     }
 
     return { ok: false, error: (lastErr && lastErr.message) ? lastErr.message : 'WhatsApp send failed', jid: primaryJid };
+  }
+
+  // Serialized per-account outbound queue + automatic Signal session re-assertion retry on new-contact decrypt/MAC issues
+  async _sendMessagePaced(targetJid, payload) {
+    const minGapMs = Math.max(50, Number(process.env.MIN_WA_SEND_GAP_MS) || 250);
+    const runSend = async () => {
+      if (!this.sock) throw new Error('WhatsApp socket unavailable');
+      const since = Date.now() - (this._lastOutboundSentAt || 0);
+      if (since < minGapMs) {
+        await delay(minGapMs - since);
+      }
+      try {
+        const res = await this.sock.sendMessage(targetJid, payload);
+        this._lastOutboundSentAt = Date.now();
+        return res;
+      } catch (err) {
+        const msg = String(err?.message || '');
+        if (/session|mac|prekey|timed out|not open/i.test(msg) && this.sock && typeof this.sock.assertSessions === 'function') {
+          try {
+            await this.sock.assertSessions([targetJid], true);
+            const retryRes = await this.sock.sendMessage(targetJid, payload);
+            this._lastOutboundSentAt = Date.now();
+            return retryRes;
+          } catch (retryErr) {
+            this._lastOutboundSentAt = Date.now();
+            throw retryErr;
+          }
+        }
+        throw err;
+      }
+    };
+
+    const nextTask = (this._outboundQueue || Promise.resolve()).then(runSend, runSend);
+    this._outboundQueue = nextTask.catch(() => {});
+    return nextTask;
   }
 
   async sendTextMessage(toPhone, text) {
@@ -1333,14 +1580,24 @@ class WhatsAppAccountSession {
   }
 
   scheduleCloudAuthBackup() {
+    const now = Date.now();
+    if (!this._cloudBackupFirstQueuedAt) this._cloudBackupFirstQueuedAt = now;
+    const elapsed = now - this._cloudBackupFirstQueuedAt;
+    if (this._cloudBackupTimer && elapsed >= 60000) {
+      return; // Flush on imminent maxWait instead of starving under continuous 1,000+ msg/hr traffic
+    }
     if (this._cloudBackupTimer) clearTimeout(this._cloudBackupTimer);
+    const waitMs = elapsed >= 60000 ? 0 : Math.min(15000, Math.max(4000, 60000 - elapsed));
     this._cloudBackupTimer = setTimeout(async () => {
+      this._cloudBackupTimer = null;
+      this._cloudBackupFirstQueuedAt = 0;
       try {
         await db.backupBaileysAuthToMongo(this.id, this.authDir);
       } catch (bErr) {
         console.warn(`[whatsapp-acc:${this.id}] Cloud auth backup warning:`, bErr.message);
       }
-    }, 4000);
+    }, waitMs);
+    if (this._cloudBackupTimer.unref) this._cloudBackupTimer.unref();
   }
 
   clearAuth() {
@@ -1438,6 +1695,8 @@ class MultiAccountWhatsAppManager {
   constructor() {
     this.sessions = new Map();
     this.processedMessageIds = new Map(); // Sliding deduplication cache
+    this._aiTurnSemaphore = new AsyncSemaphore(Number(process.env.MAX_CONCURRENT_AI_TURNS) || 6);
+    this._customerLocks = new Map(); // customerPhone -> Promise tail
     this.aiReplyHandler = null;
     this.orderCheckHandler = null;
     this.audioTranscribeHandler = null;
@@ -1452,6 +1711,22 @@ class MultiAccountWhatsAppManager {
       }
     }, 5 * 60 * 1000);
     if (dedupCleanupTimer.unref) dedupCleanupTimer.unref();
+  }
+
+  // Per-customer ordering + bounded global AI concurrency (supports 1,000+ msgs/hr cleanly without OOM)
+  async runWithCapacity(customerKey, fn) {
+    const key = String(customerKey || 'default');
+    const prevTail = this._customerLocks.get(key) || Promise.resolve();
+    const taskPromise = prevTail.catch(() => {}).then(() => this._aiTurnSemaphore.run(fn));
+    const trackedTail = taskPromise.catch(() => {});
+    this._customerLocks.set(key, trackedTail);
+    try {
+      return await taskPromise;
+    } finally {
+      if (this._customerLocks.get(key) === trackedTail) {
+        this._customerLocks.delete(key);
+      }
+    }
   }
 
   isMessageProcessed(msgId) {
@@ -2011,6 +2286,7 @@ class MultiAccountWhatsAppManager {
         if (session.sock) await session.sock.logout();
       } catch (e) {}
       session.cleanupSocket();
+      session.destroyCachesAndTimers();
       session.clearAuth();
       this.sessions.delete(accountId);
       db.deleteWhatsAppAccount(accountId);
@@ -2370,6 +2646,7 @@ class MultiAccountWhatsAppManager {
       session.connected = false;
       try {
         session.cleanupSocket();
+        session.destroyCachesAndTimers();
       } catch (_) {}
     }
   }
@@ -2400,4 +2677,6 @@ class MultiAccountWhatsAppManager {
 
 const waManager = new MultiAccountWhatsAppManager();
 waManager.WhatsAppAccountSession = WhatsAppAccountSession;
+waManager.SimpleTtlCache = SimpleTtlCache;
+waManager.AsyncSemaphore = AsyncSemaphore;
 module.exports = waManager;
