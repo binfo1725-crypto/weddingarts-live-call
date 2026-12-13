@@ -3024,7 +3024,7 @@ table tr:hover td {
 <link rel="stylesheet" href="/pro-theme.css?v=4">
 <link rel="stylesheet" href="/mobile-fix.css?v=3">
 <link rel="stylesheet" href="/mobile-app-ui.css?v=4">
-<link rel="stylesheet" href="/whatsapp-inbox.css?v=4">
+<link rel="stylesheet" href="/whatsapp-inbox.css?v=5">
 </head>
 <body style="background:#09090b;color:#fafafa;">
 
@@ -3858,8 +3858,9 @@ table tr:hover td {
               </div>
             </div>
             <div class="chat-account-tabs" id="chat-account-tabs">
-              <!-- Dynamically populated: [🌐 All Numbers] [📱 ST Mobile] -->
+              <!-- Dynamically populated per WhatsApp Number + Optional All view -->
             </div>
+            <div id="wa-active-line-bar" class="wa-active-line-bar hidden"></div>
           </div>
 
           <!-- Contact Search Bar -->
@@ -10120,6 +10121,50 @@ let _lastInboxListFingerprint = '';
 let _lastAccountTabsFingerprint = '';
 let _lastInboxSyncAt = 0;
 let _overviewFetching = false;
+let _adminAccountFilterChosen = false;
+
+function buildAdminAccountCounts(accounts, chats) {
+  const counts = { ALL: (chats || []).length };
+  (accounts || []).forEach(a => counts[a.id] = 0);
+  (chats || []).forEach(c => {
+    const accId = c.accountId || 'default';
+    counts[accId] = (counts[accId] || 0) + 1;
+  });
+  return counts;
+}
+
+function getSortedAdminAccounts(accounts, chats) {
+  const counts = buildAdminAccountCounts(accounts, chats);
+  const curBizId = (typeof activeBiz !== 'undefined' && activeBiz && activeBiz.id) ? activeBiz.id : '';
+  return (accounts || []).slice().sort((a, b) => {
+    const aHas = (counts[a.id] || 0) > 0 ? 1 : 0;
+    const bHas = (counts[b.id] || 0) > 0 ? 1 : 0;
+    if (aHas !== bHas) return bHas - aHas;
+    const aConn = a.connected !== false ? 1 : 0;
+    const bConn = b.connected !== false ? 1 : 0;
+    if (aConn !== bConn) return bConn - aConn;
+    const aBiz = (curBizId && a.businessId === curBizId) ? 1 : 0;
+    const bBiz = (curBizId && b.businessId === curBizId) ? 1 : 0;
+    if (aBiz !== bBiz) return bBiz - aBiz;
+    return (counts[b.id] || 0) - (counts[a.id] || 0);
+  });
+}
+
+function pickDefaultAdminAccount(accounts, chats) {
+  const list = getSortedAdminAccounts(accounts, chats);
+  if (!list.length) return 'ALL';
+  const counts = buildAdminAccountCounts(list, chats);
+  const curBizId = (typeof activeBiz !== 'undefined' && activeBiz && activeBiz.id) ? activeBiz.id : '';
+  const matchActiveWithChats = curBizId && list.find(a => a.businessId === curBizId && (counts[a.id] || 0) > 0);
+  if (matchActiveWithChats) return matchActiveWithChats.id;
+  const matchActiveConn = curBizId && list.find(a => a.businessId === curBizId && a.connected !== false);
+  if (matchActiveConn) return matchActiveConn.id;
+  const firstWithChats = list.find(a => (counts[a.id] || 0) > 0);
+  if (firstWithChats) return firstWithChats.id;
+  const firstConn = list.find(a => a.connected !== false);
+  if (firstConn) return firstConn.id;
+  return list[0].id || 'ALL';
+}
 
 async function fetchInbox(isBackgroundPoll = false) {
   if (isBackgroundPoll && _inboxFetching) return;
@@ -10132,7 +10177,11 @@ async function fetchInbox(isBackgroundPoll = false) {
       allChats = data.chats || [];
       allAccounts = data.accounts || [];
 
-      const accFp = (allAccounts || []).map(a => `${a.id}:${a.connected !== false ? 1 : 0}`).join(',')
+      if (!_adminAccountFilterChosen || (activeAccountFilter !== 'ALL' && !allAccounts.some(a => a.id === activeAccountFilter))) {
+        activeAccountFilter = pickDefaultAdminAccount(allAccounts, allChats);
+      }
+
+      const accFp = (allAccounts || []).map(a => `${a.id}:${a.connected !== false ? 1 : 0}:${a.phoneNumber || ''}`).join(',')
         + '|' + allChats.length + '|' + activeAccountFilter;
       if (!isBackgroundPoll || accFp !== _lastAccountTabsFingerprint) {
         _lastAccountTabsFingerprint = accFp;
@@ -10140,19 +10189,23 @@ async function fetchInbox(isBackgroundPoll = false) {
       }
 
       const listFp = [activeAccountFilter, chatContactSearchQuery, activeChatId || ''].join('~')
-        + '||' + allChats.map(c => `${c.id}|${c.lastTime || ''}|${c.unread || 0}|${c.aiMuted ? 1 : 0}|${c.accountId || ''}|${String(c.lastMessage || '').slice(0, 32)}`).join(';');
+        + '||' + allChats.map(c => `${c.id}|${c.lastTime || ''}|${c.unread || 0}|${c.aiMuted ? 1 : 0}|${c.accountId || ''}|${(c.messages || []).length}|${String(c.lastMessage || '').slice(0, 32)}`).join(';');
       if (!isBackgroundPoll || listFp !== _lastInboxListFingerprint) {
         _lastInboxListFingerprint = listFp;
         applyChatFilter();
       }
 
-      if (window.innerWidth <= 768 && !activeChatId) {
+      if (window.innerWidth <= 991 && !activeChatId) {
         document.querySelector('.chat-sidebar')?.classList.remove('mobile-hidden');
         document.querySelector('.chat-list')?.classList.remove('mobile-hidden');
         document.querySelector('.chat-main')?.classList.add('mobile-hidden');
       }
-      if (allChats.length > 0 && !activeChatId && window.innerWidth > 768) {
-        selectChat(allChats[0].id);
+      const visibleChats = typeof getFilteredInboxChats === 'function' ? getFilteredInboxChats() : allChats;
+      const activeStillValid = activeChatId && visibleChats.some(c => c.id === activeChatId);
+      if (!activeStillValid && !isBackgroundPoll) activeChatId = null;
+
+      if (visibleChats.length > 0 && !activeChatId && window.innerWidth > 991) {
+        selectChat(visibleChats[0].id);
       } else if (activeChatId) {
         const cur = allChats.find(c => c.id === activeChatId);
         if (cur) {
@@ -10199,60 +10252,100 @@ function renderAccountTabs(accounts, chats) {
   const badge = document.getElementById('inbox-line-count-badge');
   if (badge) {
     const count = (accounts || []).length || 1;
-    badge.textContent = count + ' Line' + (count > 1 ? 's' : '') + ' Active';
+    badge.textContent = count + ' Number' + (count > 1 ? 's' : '');
   }
 
-  // Count chats per account
-  const counts = { ALL: (chats || []).length };
-  (accounts || []).forEach(a => counts[a.id] = 0);
-  (chats || []).forEach(c => {
-    const accId = c.accountId || 'default';
-    counts[accId] = (counts[accId] || 0) + 1;
-  });
+  const sortedAccounts = getSortedAdminAccounts(accounts, chats);
+  const counts = buildAdminAccountCounts(sortedAccounts, chats);
 
-  let html = `
-    <button type="button" class="account-tab-btn ${activeAccountFilter === 'ALL' ? 'active' : ''}" onclick="switchAccountFilter('ALL')">
-      <div style="display:flex;align-items:center;gap:9px;min-width:0;">
-        <span style="font-size:1.05rem;line-height:1;">🌐</span>
-        <div style="min-width:0;">
-          <div style="font-weight:750;font-size:0.80rem;line-height:1.2;color:var(--text-bright);">All Inboxes (සියලුම අංක)</div>
-          <div style="font-size:0.68rem;opacity:0.75;font-weight:500;">Combined live chat stream</div>
-        </div>
-      </div>
-      <span class="tab-badge">${counts.ALL}</span>
-    </button>
-  `;
-
-  (accounts || []).forEach((acc, idx) => {
+  let html = '';
+  sortedAccounts.forEach((acc, idx) => {
     const count = counts[acc.id] || 0;
     const formatted = formatPhoneDisplay(acc.phoneNumber);
-    const label = escapeHtml(acc.label || ('Line ' + (idx + 1)));
+    const label = escapeHtml(acc.label || acc.businessName || ('Number ' + (idx + 1)));
     const isConn = acc.connected !== false;
     html += `
-      <button type="button" class="account-tab-btn ${activeAccountFilter === acc.id ? 'active' : ''}" onclick="switchAccountFilter('${acc.id}')" title="${label} (${acc.phoneNumber || acc.id})">
-        <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+      <button type="button" class="account-tab-btn ${activeAccountFilter === acc.id ? 'active' : ''}" onclick="switchAccountFilter('${escapeHtml(acc.id)}')" title="${label} (${acc.phoneNumber || acc.id})">
+        <div style="display:flex;align-items:center;gap:6px;min-width:0;">
           <span class="tab-dot ${isConn ? 'online' : 'offline'}" title="${isConn ? 'Connected & Live' : 'Disconnected'}"></span>
-          <div style="min-width:0;">
-            <div style="font-weight:750;font-size:0.80rem;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-bright);">
-              📱 ${label}
-            </div>
-            ${formatted ? `<div style="font-size:0.70rem;color:#10b981;font-family:monospace;font-weight:600;letter-spacing:0.02em;">${formatted}</div>` : ''}
-          </div>
+          <span style="font-weight:750;font-size:0.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-bright);">📱 ${label}</span>
+          ${formatted ? `<span class="wa-tab-phone">${escapeHtml(formatted)}</span>` : ''}
         </div>
         <span class="tab-badge">${count}</span>
       </button>
     `;
   });
 
+  html += `
+    <button type="button" class="account-tab-btn ${activeAccountFilter === 'ALL' ? 'active' : ''}" onclick="switchAccountFilter('ALL')">
+      <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+        <span style="font-size:0.9rem;line-height:1;">🌐</span>
+        <span style="font-weight:750;font-size:0.78rem;color:var(--text-bright);">All (${counts.ALL})</span>
+      </div>
+      <span class="tab-badge">${counts.ALL}</span>
+    </button>
+  `;
+
   tabsBox.innerHTML = html;
+
+  const activeBar = document.getElementById('wa-active-line-bar');
+  if (activeBar) {
+    if (activeAccountFilter === 'ALL') {
+      activeBar.classList.remove('hidden');
+      activeBar.innerHTML = `<span>🌐 <strong>All Numbers</strong> · Combined View</span><span style="opacity:0.85;font-weight:700;">${counts.ALL} chats</span>`;
+    } else {
+      const sel = sortedAccounts.find(a => a.id === activeAccountFilter);
+      if (sel) {
+        const fmt = formatPhoneDisplay(sel.phoneNumber);
+        const selCount = counts[sel.id] || 0;
+        activeBar.classList.remove('hidden');
+        activeBar.innerHTML = `<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📱 <strong>${escapeHtml(sel.label || sel.businessName || 'WhatsApp Line')}</strong>${fmt ? ` · <span style="font-family:monospace;color:#10b981;">${escapeHtml(fmt)}</span>` : ''}</span><span style="flex-shrink:0;opacity:0.85;font-weight:700;">${selCount} chat${selCount === 1 ? '' : 's'}</span>`;
+      } else {
+        activeBar.classList.add('hidden');
+      }
+    }
+  }
+}
+
+function getFilteredInboxChats() {
+  let filtered = allChats;
+  if (activeAccountFilter !== 'ALL') {
+    filtered = filtered.filter(c => (c.accountId || 'default') === activeAccountFilter);
+  }
+  if (chatContactSearchQuery) {
+    filtered = filtered.filter(c => {
+      const name = (c.customerName || '').toLowerCase();
+      const phone = (c.customerPhone || '').toLowerCase();
+      const last = (c.lastMessage || '').toLowerCase();
+      return name.includes(chatContactSearchQuery) || phone.includes(chatContactSearchQuery) || last.includes(chatContactSearchQuery);
+    });
+  }
+  return filtered;
 }
 
 function switchAccountFilter(accId) {
+  _adminAccountFilterChosen = true;
   activeAccountFilter = accId;
   _lastAccountTabsFingerprint = '';
   _lastInboxListFingerprint = '';
   renderAccountTabs(allAccounts, allChats);
-  applyChatFilter();
+  const filtered = getFilteredInboxChats();
+  renderChatList(filtered);
+
+  if (window.innerWidth > 991) {
+    if (filtered.length > 0 && !filtered.some(c => c.id === activeChatId)) {
+      selectChat(filtered[0].id);
+    } else if (filtered.length === 0) {
+      activeChatId = null;
+      lastRenderedChatFingerprint = '';
+      const nameEl = document.getElementById('chat-active-name');
+      const phoneEl = document.getElementById('chat-active-phone');
+      const box = document.getElementById('chat-messages-box');
+      if (nameEl) nameEl.textContent = 'Select a conversation';
+      if (phoneEl) phoneEl.textContent = '-';
+      if (box) box.innerHTML = '<div class="empty-state" style="margin:auto;"><div>No conversations on this WhatsApp number yet.</div></div>';
+    }
+  }
 }
 
 function filterChatListByContact(query) {
@@ -10262,24 +10355,7 @@ function filterChatListByContact(query) {
 }
 
 function applyChatFilter() {
-  let filtered = allChats;
-
-  // Filter by WhatsApp Account Line
-  if (activeAccountFilter !== 'ALL') {
-    filtered = filtered.filter(c => (c.accountId || 'default') === activeAccountFilter);
-  }
-
-  // Filter by Contact search query
-  if (chatContactSearchQuery) {
-    filtered = filtered.filter(c => {
-      const name = (c.customerName || '').toLowerCase();
-      const phone = (c.customerPhone || '').toLowerCase();
-      const last = (c.lastMessage || '').toLowerCase();
-      return name.includes(chatContactSearchQuery) || phone.includes(chatContactSearchQuery) || last.includes(chatContactSearchQuery);
-    });
-  }
-
-  renderChatList(filtered);
+  renderChatList(getFilteredInboxChats());
 }
 
 function formatChatTime(isoString) {
@@ -10397,7 +10473,7 @@ function selectChat(chatId, fromPoll = false) {
     }).catch(() => {});
   }
 
-  if (!fromPoll && window.innerWidth <= 768) {
+  if (!fromPoll && window.innerWidth <= 991) {
     document.querySelector('.chat-sidebar')?.classList.add('mobile-hidden');
     document.querySelector('.chat-list')?.classList.add('mobile-hidden');
     document.querySelector('.chat-main')?.classList.remove('mobile-hidden');
@@ -10453,6 +10529,10 @@ function selectChat(chatId, fromPoll = false) {
   const box = document.getElementById('chat-messages-box');
   if (!box) return;
   box.innerHTML = '';
+  if (msgs.length === 0) {
+    box.innerHTML = '<div class="empty-state" style="margin:auto;"><div>No messages in this conversation yet. Send a message below to start chatting.</div></div>';
+    return;
+  }
   msgs.forEach(m => {
     const bubble = document.createElement('div');
     bubble.className = `msg-bubble ${m.sender}`;
@@ -15155,7 +15235,7 @@ async function logoutAllAdminDevices() {
 <script src="/working-hours-ui.js?v=3"></script>
 <script src="/pwa-install.js?v=2"></script>
 <script src="/mobile-app-ui.js?v=4"></script>
-<script src="/whatsapp-inbox.js?v=4"></script>
+<script src="/whatsapp-inbox.js?v=5"></script>
 <script src="/nextgen-lab.js?v=1"></script>
 </body>
 </html>

@@ -193,7 +193,38 @@
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease !important;
 }
 
-#tab-inbox .chat-account-tabs .account-tab-btn > div > div > div:nth-child(2) {
+#tab-inbox .chat-account-tabs .wa-tab-phone {
+  font-size: 0.67rem !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  color: #34d399 !important;
+  background: rgba(16, 185, 129, 0.12) !important;
+  padding: 1px 5px !important;
+  border-radius: 6px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.01em !important;
+  white-space: nowrap !important;
+}
+
+#tab-inbox .chat-account-tabs .account-tab-btn.active .wa-tab-phone {
+  background: rgba(0, 168, 132, 0.22) !important;
+  color: #6ee7b7 !important;
+}
+
+#tab-inbox .wa-active-line-bar {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  margin-top: 7px !important;
+  padding: 5px 10px !important;
+  border-radius: 8px !important;
+  background: rgba(0, 168, 132, 0.10) !important;
+  border: 1px solid rgba(0, 168, 132, 0.24) !important;
+  font-size: 0.72rem !important;
+  color: #e9edef !important;
+}
+
+#tab-inbox .wa-active-line-bar.hidden {
   display: none !important;
 }
 
@@ -1155,6 +1186,17 @@ html[data-pro-theme="light"] #tab-inbox .canned-snippets-bar button {
   background: #f0f2f5 !important;
   border-color: #d1d7db !important;
   color: #54656f !important;
+}
+
+html[data-pro-theme="light"] #tab-inbox .chat-account-tabs .wa-tab-phone {
+  background: rgba(5, 150, 105, 0.12) !important;
+  color: #047857 !important;
+}
+
+html[data-pro-theme="light"] #tab-inbox .wa-active-line-bar {
+  background: #e7f8ef !important;
+  border-color: #a7f3d0 !important;
+  color: #065f46 !important;
 }
 
 html[data-pro-theme="light"] #tab-inbox .chat-account-tabs .account-tab-btn .tab-badge {

@@ -4148,26 +4148,85 @@ app.get('/api/chats', requireSessionAuth, (req, res) => {
   try {
     const bId = resolveReqBusinessId(req);
     const isTenant = isTenantReq(req);
-    const targetBizId = isTenant ? bId : (isAdminReq(req) ? 'all' : bId);
-    const accounts = db.getWhatsAppAccounts(isTenant ? bId : null) || [];
+    const forceStoreScope = String(req.query?.scope || '').toLowerCase() === 'store';
+    const scopedToTenant = isTenant || (forceStoreScope && !!bId);
+    const targetBizId = scopedToTenant ? bId : (isAdminReq(req) ? 'all' : bId);
+    const dbAccounts = db.getWhatsAppAccounts(scopedToTenant ? bId : null) || [];
+    const liveAccounts = (waEngine && typeof waEngine.getAccounts === 'function')
+      ? (waEngine.getAccounts(scopedToTenant ? bId : null) || [])
+      : [];
     const chats = db.getChats(targetBizId) || [];
+
+    const allBizList = db.getAllBusinesses ? db.getAllBusinesses() : [];
+    const bizNameMap = new Map(allBizList.map(b => [b.id, b.name]));
+
+    const accMap = new Map();
+    for (const a of dbAccounts) {
+      if (a && a.id) accMap.set(a.id, { ...a });
+    }
+    for (const la of liveAccounts) {
+      if (!la || !la.id) continue;
+      const prev = accMap.get(la.id) || {};
+      accMap.set(la.id, {
+        ...prev,
+        ...la,
+        label: la.label || prev.label || 'WhatsApp Line',
+        phoneNumber: la.phoneNumber || prev.phoneNumber || '',
+        connected: la.connected !== undefined ? Boolean(la.connected) : Boolean(prev.connected),
+        businessId: la.businessId || prev.businessId || bId
+      });
+    }
+
+    if (scopedToTenant && bId && !accMap.has('default')) {
+      const allRawAccounts = db.getWhatsAppAccounts(null) || [];
+      const defAcc = allRawAccounts.find(a => a && a.id === 'default');
+      const hasDefChats = chats.some(c => (c.accountId || 'default') === 'default');
+      if (defAcc && (defAcc.businessId === bId || hasDefChats)) {
+        const liveDef = (waEngine && typeof waEngine.getAccounts === 'function')
+          ? (waEngine.getAccounts(null) || []).find(a => a.id === 'default')
+          : null;
+        accMap.set('default', {
+          ...defAcc,
+          ...(liveDef || {}),
+          phoneNumber: (liveDef && liveDef.phoneNumber) || defAcc.phoneNumber || '',
+          connected: liveDef ? Boolean(liveDef.connected) : Boolean(defAcc.connected),
+          businessId: defAcc.businessId || bId
+        });
+      }
+    }
 
     // Match and enrich chats with WhatsApp account details into lean response clones
     const leanChats = chats.map(rawChat => {
       const c = { ...rawChat };
+      const allAccArr = Array.from(accMap.values());
       let matchedAcc = null;
       if (c.accountId) {
-        matchedAcc = accounts.find(a => a.id === c.accountId);
+        matchedAcc = accMap.get(c.accountId) || allAccArr.find(a => a.id === c.accountId);
       }
       if (!matchedAcc && c.businessId) {
-        matchedAcc = accounts.find(a => a.businessId === c.businessId);
+        matchedAcc = allAccArr.find(a => a.businessId === c.businessId);
+      }
+      if (!matchedAcc && c.accountId) {
+        const synAcc = {
+          id: c.accountId,
+          label: c.accountLabel || c.accountId,
+          phoneNumber: c.accountPhone || '',
+          connected: false,
+          businessId: c.businessId || bId
+        };
+        accMap.set(synAcc.id, synAcc);
+        matchedAcc = synAcc;
       }
       if (!matchedAcc) {
-        matchedAcc = accounts.find(a => a.id === 'default') || accounts[0] || { id: 'default', label: 'Primary Line', phoneNumber: '' };
+        matchedAcc = accMap.get('default') || allAccArr[0] || { id: 'default', label: 'Primary Line', phoneNumber: '', businessId: c.businessId || bId };
+        if (matchedAcc && matchedAcc.id && !accMap.has(matchedAcc.id)) {
+          accMap.set(matchedAcc.id, matchedAcc);
+        }
       }
       c.accountId = (matchedAcc && matchedAcc.id) || c.accountId || 'default';
       c.accountLabel = (matchedAcc && matchedAcc.label) || c.accountLabel || 'WhatsApp Line';
       c.accountPhone = (matchedAcc && matchedAcc.phoneNumber) || c.accountPhone || '';
+      c.businessName = bizNameMap.get(c.businessId || matchedAcc?.businessId) || '';
       const mem = buildCustomerMemoryProfile(db, c.businessId || bId || db.getActiveBusiness().id, c.customerPhone || c.id, c);
       const scoring = computeChatLeadScoreAndTag(c, mem);
       c.leadScore = scoring.leadScore;
@@ -4184,6 +4243,11 @@ app.get('/api/chats', requireSessionAuth, (req, res) => {
       }
       return c;
     });
+
+    const accounts = Array.from(accMap.values()).map(a => ({
+      ...a,
+      businessName: a.businessName || bizNameMap.get(a.businessId) || ''
+    }));
 
     res.json({
       ok: true,
@@ -4208,15 +4272,16 @@ app.post('/api/chats/reply', requireSessionAuth, async (req, res) => {
 
   const isTenant = isTenantReq(req);
   const bId = resolveReqBusinessId(req);
-  const chat = db.getChat(chatId);
+  const chat = db.getChat(chatId, isTenant ? bId : null);
   if (chat && !isOwnedByCaller(req, chat)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
   }
+  const effectiveBizId = (chat && chat.businessId) || bId;
   const cleanRequestedAcc = (accountId && (!isTenant || accountId !== 'default')) ? accountId : '';
   const chatAcc = (chat && chat.accountId && (!isTenant || chat.accountId !== 'default')) ? chat.accountId : '';
-  const targetAccId = cleanRequestedAcc || chatAcc || (isTenant && bId ? ('wa_' + bId) : 'default');
+  const targetAccId = cleanRequestedAcc || chatAcc || (effectiveBizId ? ('wa_' + effectiveBizId) : 'default');
 
-  const chatIdStr = String(chatId || '');
+  const chatIdStr = String((chat && chat.customerPhone) || chatId || '').replace(/^[^:]+::/, '');
   const targetJid = (chat && chat.remoteJid) || (chatIdStr.includes('@') ? chatIdStr : (chatIdStr.length > 13 ? (chatIdStr + '@lid') : chatIdStr));
   // #1 Self-Healing Knowledge: capture customer Q -> human staff A into learning queue
   try {
@@ -4250,7 +4315,7 @@ app.post('/api/chats/reply', requireSessionAuth, async (req, res) => {
   }
 
   const whatsappDelivered = Boolean(sendRes && sendRes.ok);
-  const result = db.addChatMessage(chatId, 'agent', text, customerName || (chat && chat.customerName) || 'Customer', (chat && chat.customerPhone) || chatId, bId, {
+  const result = db.addChatMessage(chat?.id || chatId, 'agent', text, customerName || (chat && chat.customerName) || 'Customer', (chat && chat.customerPhone) || chatIdStr, effectiveBizId, {
     accountId: sendRes?.accountId || targetAccId,
     remoteJid: sendRes?.jid || targetJid,
     ...(chat?.remoteJidAlt ? { remoteJidAlt: chat.remoteJidAlt } : {}),
@@ -4268,24 +4333,26 @@ app.post('/api/chats/reply', requireSessionAuth, async (req, res) => {
 app.post('/api/chats/read', requireSessionAuth, (req, res) => {
   const { chatId } = req.body || {};
   if (!chatId) return res.status(400).json({ ok: false, error: 'chatId required' });
-  const existing = db.getChat(chatId);
+  const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
+  const existing = db.getChat(chatId, scopedBiz);
   if (!existing) return res.status(404).json({ ok: false, error: 'Chat not found' });
   if (!isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
   }
-  const chat = db.markChatRead(chatId);
+  const chat = db.markChatRead(existing.id, scopedBiz);
   res.json({ ok: true, chat });
 });
 
 app.post('/api/chats/delete', requireSessionAuth, (req, res) => {
   const { chatId } = req.body || {};
   if (!chatId) return res.status(400).json({ ok: false, error: 'chatId required' });
-  const existing = db.getChat(chatId);
+  const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
+  const existing = db.getChat(chatId, scopedBiz);
   if (!existing) return res.status(404).json({ ok: false, error: 'Chat not found' });
   if (!isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
   }
-  const deleted = db.deleteChat(chatId);
+  const deleted = db.deleteChat(existing.id, scopedBiz);
   res.json({ ok: deleted });
 });
 
@@ -4295,16 +4362,17 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
     if (!chatId || !mediaType || !base64Data) {
       return res.status(400).json({ ok: false, error: 'chatId, mediaType, and base64Data are required' });
     }
-    const existing = db.getChat(chatId);
+    const isTenant = isTenantReq(req);
+    const bId = resolveReqBusinessId(req);
+    const existing = db.getChat(chatId, isTenant ? bId : null);
     if (existing && !isOwnedByCaller(req, existing)) {
       return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
     }
-    const isTenant = isTenantReq(req);
-    const bId = resolveReqBusinessId(req);
+    const effectiveMediaBiz = (existing && existing.businessId) || bId;
     const cleanReqAcc = (accountId && (!isTenant || accountId !== 'default')) ? accountId : '';
     const existingAcc = (existing && existing.accountId && (!isTenant || existing.accountId !== 'default')) ? existing.accountId : '';
-    const targetAccId = cleanReqAcc || existingAcc || (isTenant && bId ? ('wa_' + bId) : 'default');
-    const chatIdStr = String(chatId || '');
+    const targetAccId = cleanReqAcc || existingAcc || (effectiveMediaBiz ? ('wa_' + effectiveMediaBiz) : 'default');
+    const chatIdStr = String((existing && existing.customerPhone) || chatId || '').replace(/^[^:]+::/, '');
     const targetJid = (existing && existing.remoteJid) || (chatIdStr.includes('@') ? chatIdStr : (chatIdStr.length > 13 ? (chatIdStr + '@lid') : chatIdStr));
 
     const match = /^data:([^;]+);base64,(.+)$/s.exec(String(base64Data));
@@ -4348,12 +4416,12 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
       ? (caption ? `📷 ${caption}` : '📷 [Agent Sent Image]')
       : '🎤 [Agent Sent Voice Note]';
     const result = db.addChatMessage(
-      chatId,
+      existing?.id || chatId,
       'agent',
       displayMsg,
       (existing && existing.customerName) || 'Customer',
-      (existing && existing.customerPhone) || chatId,
-      bId,
+      (existing && existing.customerPhone) || chatIdStr,
+      effectiveMediaBiz,
       mediaType === 'image'
         ? {
             accountId: sendRes?.accountId || targetAccId,
@@ -4390,11 +4458,12 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
 
 app.post('/api/chats/mute', requireSessionAuth, (req, res) => {
   const { chatId, isMuted } = req.body;
-  const existing = db.getChat(chatId);
+  const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
+  const existing = db.getChat(chatId, scopedBiz);
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
   }
-  const chat = db.setChatAiMute(chatId, !!isMuted);
+  const chat = db.setChatAiMute(existing ? existing.id : chatId, !!isMuted, 30, scopedBiz);
   res.json({ ok: true, chat });
 });
 
@@ -5639,40 +5708,44 @@ app.delete('/api/team/agents/:id', requireAdminAuth, (req, res) => {
 
 // ─── 7. Chat Metadata & Quick Replies ────────────────────────────────────────
 app.get('/api/chats/:id/metadata', requireSessionAuth, (req, res) => {
-  const existing = db.getChat(req.params.id);
+  const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
+  const existing = db.getChat(req.params.id, scopedBiz);
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat metadata denied.' });
   }
-  res.json({ ok: true, metadata: db.getChatMetadata(req.params.id) });
+  res.json({ ok: true, metadata: db.getChatMetadata(existing ? existing.id : req.params.id) });
 });
 
 app.post('/api/chats/:id/notes', requireSessionAuth, (req, res) => {
-  const existing = db.getChat(req.params.id);
+  const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
+  const existing = db.getChat(req.params.id, scopedBiz);
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat note denied.' });
   }
   const { text, author } = req.body;
-  const note = db.saveChatNote(req.params.id, text, author || 'Agent');
+  const note = db.saveChatNote(existing ? existing.id : req.params.id, text, author || 'Agent');
   res.json({ ok: true, note });
 });
 
 app.post('/api/chats/:id/status', requireSessionAuth, (req, res) => {
-  const existing = db.getChat(req.params.id);
+  const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
+  const existing = db.getChat(req.params.id, scopedBiz);
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat status update denied.' });
   }
   const { status } = req.body;
-  const meta = db.updateChatStatus(req.params.id, status || 'open');
+  const meta = db.updateChatStatus(existing ? existing.id : req.params.id, status || 'open');
   res.json({ ok: true, metadata: meta });
 });
 
 app.post('/api/chats/:id/tags', requireSessionAuth, (req, res) => {
-  const existing = db.getChat(req.params.id);
+  const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
+  const existing = db.getChat(req.params.id, scopedBiz);
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat tag update denied.' });
   }
   const { tags } = req.body;
-  const meta = db.updateChatTags(req.params.id, tags || []);
+  const meta = db.updateChatTags(existing ? existing.id : req.params.id, tags || []);
   res.json({ ok: true, metadata: meta });
 });
 

@@ -2799,7 +2799,7 @@ table tr:hover td {
 <link rel="stylesheet" href="/pro-theme.css?v=4">
 <link rel="stylesheet" href="/mobile-fix.css?v=3">
 <link rel="stylesheet" href="/mobile-app-ui.css?v=4">
-<link rel="stylesheet" href="/whatsapp-inbox.css?v=4">
+<link rel="stylesheet" href="/whatsapp-inbox.css?v=5">
 <link rel="icon" type="image/png" href="/app-icon.png">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/app-icon-round.png">
@@ -6767,13 +6767,17 @@ async function fetchInbox(isBackgroundPoll = false) {
   _inboxFetching = true;
   _lastInboxSyncAt = Date.now();
   try {
-    const res = await fetch('/api/chats');
+    const res = await fetch('/api/chats?scope=store');
     const data = await res.json();
     if (data.ok) {
       allChats = data.chats || [];
       allAccounts = data.accounts || [];
 
-      const accFp = (allAccounts || []).map(a => `${a.id}:${a.connected !== false ? 1 : 0}`).join(',')
+      if (activeAccountFilter !== 'ALL' && !(allAccounts || []).some(a => a.id === activeAccountFilter)) {
+        activeAccountFilter = 'ALL';
+      }
+
+      const accFp = (allAccounts || []).map(a => `${a.id}:${a.connected !== false ? 1 : 0}:${a.phoneNumber || ''}`).join(',')
         + '|' + allChats.length + '|' + activeAccountFilter;
       if (!isBackgroundPoll || accFp !== _lastAccountTabsFingerprint) {
         _lastAccountTabsFingerprint = accFp;
@@ -6781,19 +6785,23 @@ async function fetchInbox(isBackgroundPoll = false) {
       }
 
       const listFp = [activeAccountFilter, chatContactSearchQuery, activeChatId || ''].join('~')
-        + '||' + allChats.map(c => `${c.id}|${c.lastTime || ''}|${c.unread || 0}|${c.aiMuted ? 1 : 0}|${c.accountId || ''}|${String(c.lastMessage || '').slice(0, 32)}`).join(';');
+        + '||' + allChats.map(c => `${c.id}|${c.lastTime || ''}|${c.unread || 0}|${c.aiMuted ? 1 : 0}|${c.accountId || ''}|${(c.messages || []).length}|${String(c.lastMessage || '').slice(0, 32)}`).join(';');
       if (!isBackgroundPoll || listFp !== _lastInboxListFingerprint) {
         _lastInboxListFingerprint = listFp;
         applyChatFilter();
       }
 
-      if (window.innerWidth <= 768 && !activeChatId) {
+      if (window.innerWidth <= 991 && !activeChatId) {
         document.querySelector('.chat-sidebar')?.classList.remove('mobile-hidden');
         document.querySelector('.chat-list')?.classList.remove('mobile-hidden');
         document.querySelector('.chat-main')?.classList.add('mobile-hidden');
       }
-      if (allChats.length > 0 && !activeChatId && window.innerWidth > 768) {
-        selectChat(allChats[0].id);
+      const visibleChats = typeof getFilteredInboxChats === 'function' ? getFilteredInboxChats() : allChats;
+      const activeStillExists = activeChatId && allChats.some(c => c.id === activeChatId);
+      if (!activeStillExists) activeChatId = null;
+
+      if (visibleChats.length > 0 && !activeChatId && window.innerWidth > 991) {
+        selectChat(visibleChats[0].id);
       } else if (activeChatId) {
         const cur = allChats.find(c => c.id === activeChatId);
         if (cur) {
@@ -6871,14 +6879,10 @@ function renderAccountTabs(accounts, chats) {
     const isConn = acc.connected !== false;
     html += `
       <button type="button" class="account-tab-btn ${activeAccountFilter === acc.id ? 'active' : ''}" onclick="switchAccountFilter('${acc.id}')" title="${label} (${acc.phoneNumber || acc.id})">
-        <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+        <div style="display:flex;align-items:center;gap:6px;min-width:0;">
           <span class="tab-dot ${isConn ? 'online' : 'offline'}" title="${isConn ? 'Connected & Live' : 'Disconnected'}"></span>
-          <div style="min-width:0;">
-            <div style="font-weight:750;font-size:0.80rem;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-bright);">
-              📱 ${label}
-            </div>
-            ${formatted ? `<div style="font-size:0.70rem;color:#10b981;font-family:monospace;font-weight:600;letter-spacing:0.02em;">${formatted}</div>` : ''}
-          </div>
+          <span style="font-weight:750;font-size:0.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-bright);">📱 ${label}</span>
+          ${formatted ? `<span class="wa-tab-phone">${escapeHtml(formatted)}</span>` : ''}
         </div>
         <span class="tab-badge">${count}</span>
       </button>
@@ -6902,15 +6906,11 @@ function filterChatListByContact(query) {
   applyChatFilter();
 }
 
-function applyChatFilter() {
+function getFilteredInboxChats() {
   let filtered = allChats;
-
-  // Filter by WhatsApp Account Line
   if (activeAccountFilter !== 'ALL') {
     filtered = filtered.filter(c => (c.accountId || 'default') === activeAccountFilter);
   }
-
-  // Filter by Contact search query
   if (chatContactSearchQuery) {
     filtered = filtered.filter(c => {
       const name = (c.customerName || '').toLowerCase();
@@ -6919,8 +6919,11 @@ function applyChatFilter() {
       return name.includes(chatContactSearchQuery) || phone.includes(chatContactSearchQuery) || last.includes(chatContactSearchQuery);
     });
   }
+  return filtered;
+}
 
-  renderChatList(filtered);
+function applyChatFilter() {
+  renderChatList(getFilteredInboxChats());
 }
 
 function formatChatTime(isoString) {
@@ -7038,7 +7041,7 @@ function selectChat(chatId, fromPoll = false) {
     }).catch(() => {});
   }
 
-  if (!fromPoll && window.innerWidth <= 768) {
+  if (!fromPoll && window.innerWidth <= 991) {
     document.querySelector('.chat-sidebar')?.classList.add('mobile-hidden');
     document.querySelector('.chat-list')?.classList.add('mobile-hidden');
     document.querySelector('.chat-main')?.classList.remove('mobile-hidden');
@@ -7094,6 +7097,10 @@ function selectChat(chatId, fromPoll = false) {
   const box = document.getElementById('chat-messages-box');
   if (!box) return;
   box.innerHTML = '';
+  if (msgs.length === 0) {
+    box.innerHTML = '<div class="empty-state" style="margin:auto;"><div>No messages in this conversation yet. Send a message below to start chatting.</div></div>';
+    return;
+  }
   msgs.forEach(m => {
     const bubble = document.createElement('div');
     bubble.className = `msg-bubble ${m.sender}`;
@@ -10240,6 +10247,6 @@ if (typeof Notification !== 'undefined' && Notification.permission === 'default'
 <script src="/working-hours-ui.js?v=3"></script>
 <script src="/pwa-install.js?v=2"></script>
 <script src="/mobile-app-ui.js?v=4"></script>
-<script src="/whatsapp-inbox.js?v=4"></script>
+<script src="/whatsapp-inbox.js?v=5"></script>
 </body>
 </html>

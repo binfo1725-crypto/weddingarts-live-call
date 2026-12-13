@@ -583,3 +583,135 @@ test('Widget.js, Admin, Portal & Login UI compile cleanly and include all 7 upgr
     }
   }
 });
+
+test('Multi-tenant Inbox isolation, GET /api/chats?scope=store, and Admin per-number filter UI', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevState = {
+    businesses: JSON.parse(JSON.stringify(db.data.businesses || [])),
+    chats: JSON.parse(JSON.stringify(db.data.chats || [])),
+    whatsappAccounts: JSON.parse(JSON.stringify(db.data.whatsappAccounts || [])),
+    licenses: JSON.parse(JSON.stringify(db.data.licenses || []))
+  };
+
+  let srv;
+  try {
+    db.data.businesses = [
+      ...(db.data.businesses || []),
+      { id: 'inbox_biz_a', name: 'Inbox Store A', subscriptionPlan: 'enterprise', createdAt: new Date().toISOString() },
+      { id: 'inbox_biz_b', name: 'Inbox Store B', subscriptionPlan: 'enterprise', createdAt: new Date().toISOString() }
+    ];
+    db.data.whatsappAccounts = [
+      ...(db.data.whatsappAccounts || []),
+      { id: 'wa_inbox_biz_a', label: 'Store A Line', phoneNumber: '94771112222', connected: true, businessId: 'inbox_biz_a' },
+      { id: 'wa_inbox_biz_b', label: 'Store B Line', phoneNumber: '94773334444', connected: true, businessId: 'inbox_biz_b' }
+    ];
+    db.data.licenses = [
+      ...(db.data.licenses || []),
+      {
+        key: 'KEY-INBOX-B-01',
+        businessId: 'inbox_biz_b',
+        isActive: true,
+        expiresAt: new Date(Date.now() + 86400000 * 30).toISOString(),
+        plan: 'ENTERPRISE',
+        clientName: 'Inbox Store B'
+      }
+    ];
+
+    // 1. Same customer phone messages Store A and Store B — must stay isolated with messages intact
+    const sharedPhone = '94769998888';
+    const rA = db.addChatMessage(sharedPhone, 'customer', 'Hello Store A', 'Nimal', sharedPhone, 'inbox_biz_a', {
+      accountId: 'wa_inbox_biz_a',
+      accountPhone: '94771112222',
+      accountLabel: 'Store A Line'
+    });
+    const rB = db.addChatMessage(sharedPhone, 'customer', 'Hello Store B', 'Nimal', sharedPhone, 'inbox_biz_b', {
+      accountId: 'wa_inbox_biz_b',
+      accountPhone: '94773334444',
+      accountLabel: 'Store B Line'
+    });
+
+    assert.equal(rA.chat.id, sharedPhone);
+    assert.equal(rB.chat.id, `inbox_biz_b::${sharedPhone}`);
+
+    const chatsA = db.getChats('inbox_biz_a');
+    const chatsB = db.getChats('inbox_biz_b');
+    assert.equal(chatsA.length, 1);
+    assert.equal(chatsA[0].messages.length, 1);
+    assert.equal(chatsA[0].messages[0].text, 'Hello Store A');
+    assert.equal(chatsB.length, 1);
+    assert.equal(chatsB[0].messages.length, 1);
+    assert.equal(chatsB[0].messages[0].text, 'Hello Store B');
+
+    // Legacy chat tagged by accountId should still appear in Store B's getChats
+    db.data.chats.push({
+      id: '94765554444',
+      businessId: 'inbox_biz_a',
+      accountId: 'wa_inbox_biz_b',
+      customerName: 'Kamal Legacy',
+      customerPhone: '94765554444',
+      lastTime: new Date().toISOString(),
+      messages: [{ id: 'm-leg-1', sender: 'customer', text: 'Legacy msg', time: '10:00 AM' }]
+    });
+    const recoveredB = db.getChats('inbox_biz_b');
+    assert.equal(recoveredB.length, 2, 'Account-matched legacy chat must appear in Store B inbox');
+
+    // 2. HTTP GET /api/chats?scope=store for Portal Tenant & Admin
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const portalRes = await fetch(`${base}/api/chats?scope=store`, {
+      headers: { 'x-license-key': 'KEY-INBOX-B-01' }
+    });
+    assert.equal(portalRes.status, 200);
+    const portalData = await portalRes.json();
+    assert.equal(portalData.ok, true);
+    assert.equal(portalData.chats.length, 2);
+    const bChatResp = portalData.chats.find(c => c.customerName === 'Nimal');
+    assert.ok(bChatResp && Array.isArray(bChatResp.messages) && bChatResp.messages[0].text === 'Hello Store B');
+    assert.ok(portalData.accounts.some(a => a.id === 'wa_inbox_biz_b'));
+
+    const adminPin = process.env.ADMIN_PASSWORD || 'TestSecurityPin99!';
+    const loginRes = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.77' },
+      body: JSON.stringify({ password: adminPin })
+    });
+    const loginJson = await loginRes.json();
+    assert.equal(loginRes.status, 200);
+    assert.ok(loginJson.token);
+
+    const adminChatsRes = await fetch(`${base}/api/chats`, {
+      headers: { 'x-admin-token': loginJson.token }
+    });
+    assert.equal(adminChatsRes.status, 200);
+    const adminChatsJson = await adminChatsRes.json();
+    assert.equal(adminChatsJson.ok, true);
+    assert.ok(adminChatsJson.accounts.some(a => a.id === 'wa_inbox_biz_a' && a.businessName === 'Inbox Store A'));
+    assert.ok(adminChatsJson.accounts.some(a => a.id === 'wa_inbox_biz_b' && a.businessName === 'Inbox Store B'));
+
+    // 3. Frontend UI symbols verification
+    const portalHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'portal.html'), 'utf8');
+    const adminHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'admin.html'), 'utf8');
+    const inboxCss = fs.readFileSync(path.join(SERVER_DIR, 'public', 'whatsapp-inbox.css'), 'utf8');
+
+    assert.ok(portalHtml.includes('/api/chats?scope=store'));
+    assert.ok(portalHtml.includes('getFilteredInboxChats'));
+    assert.ok(adminHtml.includes('pickDefaultAdminAccount'));
+    assert.ok(adminHtml.includes('getSortedAdminAccounts'));
+    assert.ok(adminHtml.includes('wa-active-line-bar'));
+    assert.ok(inboxCss.includes('.wa-tab-phone'));
+    assert.ok(inboxCss.includes('.wa-active-line-bar'));
+  } finally {
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    db.data.businesses = prevState.businesses;
+    db.data.chats = prevState.chats;
+    db.data.whatsappAccounts = prevState.whatsappAccounts;
+    db.data.licenses = prevState.licenses;
+    db.save = origSave;
+  }
+});

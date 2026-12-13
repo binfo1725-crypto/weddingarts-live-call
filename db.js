@@ -1420,26 +1420,51 @@ class Database {
     if (!businessId) throw new Error('businessId is required to prevent global data dump');
     let list = this.data.chats || [];
     if (businessId !== 'all') {
-      list = list.filter(c => c.businessId === businessId);
+      const ownedAccIds = new Set(['wa_' + businessId]);
+      for (const acc of (this.data.whatsappAccounts || [])) {
+        if (acc && acc.id && acc.businessId === businessId) {
+          ownedAccIds.add(acc.id);
+        }
+      }
+      list = list.filter(c => c.businessId === businessId || (c.accountId && ownedAccIds.has(c.accountId)));
     }
     return list.slice().sort((a, b) => new Date(b.lastTime || 0) - new Date(a.lastTime || 0));
   }
 
-  getChat(chatId) {
-    return (this.data.chats || []).find(c => c.id === chatId);
+  getChat(chatId, businessId = null) {
+    const list = this.data.chats || [];
+    if (!chatId) return null;
+    if (businessId && businessId !== 'all') {
+      const scopedId = `${businessId}::${String(chatId).replace(/^[^:]+::/, '')}`;
+      return (
+        list.find(c => c.id === chatId && c.businessId === businessId) ||
+        list.find(c => c.id === scopedId) ||
+        list.find(c => c.businessId === businessId && c.customerPhone === chatId) ||
+        list.find(c => c.id === chatId)
+      );
+    }
+    return list.find(c => c.id === chatId);
   }
 
   addChatMessage(chatId, sender, text, customerName = 'Customer', customerPhone = '', businessId = null, extra = {}) {
     if (!this.data.chats) this.data.chats = [];
-    let chat = this.data.chats.find(c => c.id === chatId);
-    const assignedBizId = businessId || (chat && chat.businessId) || this.getActiveBusiness().id;
+    const rawChatKey = String(chatId || '').replace(/^[^:]+::/, '');
+    const assignedBizId = businessId || this.getActiveBusiness().id;
+    let chat = this.data.chats.find(c =>
+      (c.id === chatId && (!businessId || !c.businessId || c.businessId === assignedBizId)) ||
+      (assignedBizId && c.id === `${assignedBizId}::${rawChatKey}`) ||
+      (assignedBizId && c.businessId === assignedBizId && rawChatKey && (c.customerPhone === rawChatKey || c.id === rawChatKey))
+    );
     if (!chat) {
+      const collidingChat = this.data.chats.find(c => c.id === chatId);
+      const resolvedChatId = (collidingChat && assignedBizId) ? `${assignedBizId}::${rawChatKey}` : chatId;
+      const phoneFallback = customerPhone || rawChatKey;
       chat = {
-        id: chatId,
+        id: resolvedChatId,
         businessId: assignedBizId,
         customerName: customerName,
-        customerPhone: customerPhone || chatId,
-        remoteJid: extra.remoteJid || (chatId.includes('@') ? chatId : (chatId.length > 13 ? (chatId + '@lid') : (chatId + '@s.whatsapp.net'))),
+        customerPhone: phoneFallback,
+        remoteJid: extra.remoteJid || (rawChatKey.includes('@') ? rawChatKey : (rawChatKey.length > 13 ? (rawChatKey + '@lid') : (rawChatKey + '@s.whatsapp.net'))),
         ...(extra.remoteJidAlt ? { remoteJidAlt: extra.remoteJidAlt } : {}),
         accountId: extra.accountId || 'default',
         accountPhone: extra.accountPhone || '',
@@ -1463,7 +1488,7 @@ class Database {
       if (extra.channel) chat.channel = extra.channel;
       if (extra.remoteJid) chat.remoteJid = extra.remoteJid;
       if (extra.remoteJidAlt) chat.remoteJidAlt = extra.remoteJidAlt;
-      if (!chat.remoteJid && chat.id && chat.id.length > 13) chat.remoteJid = chat.id + '@lid';
+      if (!chat.remoteJid && rawChatKey && rawChatKey.length > 13) chat.remoteJid = rawChatKey + '@lid';
     }
 
     const safeAudio = (extra.audioBase64 && extra.audioBase64.length <= 950000) ? extra.audioBase64 : null;
@@ -1511,7 +1536,7 @@ class Database {
     this.emitChatUpdate({
       type: 'inbox_update',
       businessId: assignedBizId,
-      chatId,
+      chatId: chat.id,
       sender,
       messageId: msgObj.id
     });
@@ -1536,7 +1561,7 @@ class Database {
   }
 
   markChatRead(chatId, businessId = null) {
-    const chat = (this.data.chats || []).find(c => c.id === chatId && (!businessId || c.businessId === businessId));
+    const chat = this.getChat(chatId, businessId);
     if (!chat) return null;
     if ((chat.unread || 0) !== 0) {
       chat.unread = 0;
@@ -1544,7 +1569,7 @@ class Database {
       this.emitChatUpdate({
         type: 'inbox_update',
         businessId: chat.businessId,
-        chatId,
+        chatId: chat.id,
         unreadReset: true
       });
     }
@@ -1553,10 +1578,11 @@ class Database {
 
   deleteChat(chatId, businessId = null) {
     const initialLen = (this.data.chats || []).length;
-    const target = (this.data.chats || []).find(c => c.id === chatId && (!businessId || c.businessId === businessId));
+    const target = this.getChat(chatId, businessId);
     if (!target) return false;
-    this.data.chats = (this.data.chats || []).filter(c => !(c.id === chatId && (!businessId || c.businessId === businessId)));
-    if (this.data.chatMetadata && this.data.chatMetadata[chatId]) {
+    this.data.chats = (this.data.chats || []).filter(c => c !== target);
+    if (this.data.chatMetadata) {
+      delete this.data.chatMetadata[target.id];
       delete this.data.chatMetadata[chatId];
     }
     if (this.data.chats.length !== initialLen) {
@@ -1564,7 +1590,7 @@ class Database {
       this.emitChatUpdate({
         type: 'inbox_update',
         businessId: target.businessId,
-        chatId,
+        chatId: target.id,
         deleted: true
       });
       return true;
@@ -1572,8 +1598,8 @@ class Database {
     return false;
   }
 
-  setChatAiMute(chatId, isMuted, minutes = 30) {
-    const chat = (this.data.chats || []).find(c => c.id === chatId);
+  setChatAiMute(chatId, isMuted, minutes = 30, businessId = null) {
+    const chat = this.getChat(chatId, businessId);
     if (chat) {
       chat.aiMuted = isMuted;
       chat.aiMuteUntil = isMuted ? Date.now() + minutes * 60 * 1000 : 0;
