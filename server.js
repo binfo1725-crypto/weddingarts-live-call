@@ -6951,11 +6951,12 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
           const rawAudioData = inlinePart?.data;
           if (rawAudioData) {
             let finalBase64 = rawAudioData;
-            let finalMime = (inlinePart.mimeType || 'audio/wav').split(';')[0].trim();
+            const rawMimeFull = String(inlinePart.mimeType || 'audio/wav');
+            let finalMime = rawMimeFull.split(';')[0].trim().toLowerCase();
             const rawBuf = Buffer.from(rawAudioData, 'base64');
             const isAlreadyRiff = rawBuf.length > 4 && rawBuf.slice(0, 4).toString('ascii') === 'RIFF';
-            if (!isAlreadyRiff && (finalMime.includes('l16') || finalMime.includes('pcm') || finalMime === 'audio/wav')) {
-              const rateMatch = String(inlinePart.mimeType || '').match(/rate=(\d+)/i);
+            if (!isAlreadyRiff && (finalMime.includes('l16') || finalMime.includes('pcm') || finalMime === 'audio/wav' || finalMime === 'audio/raw')) {
+              const rateMatch = rawMimeFull.match(/rate=(\d+)/i);
               const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
               const wavHeader = Buffer.alloc(44);
               wavHeader.write('RIFF', 0);

@@ -1005,6 +1005,7 @@ test('WhatsApp Resilience #13: Signed private voice URLs play in Portal, sendVoi
     assert.ok(srvSrc.includes("const sttModels = Array.from(new Set(['gemini-2.5-flash', 'gemini-2.0-flash'"));
     assert.ok(!srvSrc.includes('gemini-3.5-transcribe'));
     assert.ok(srvSrc.includes("detectedLang === 'AudioMatch'"));
+    assert.ok(srvSrc.includes("rawMimeFull.split(';')[0].trim().toLowerCase()"), 'Gemini TTS must lowercase audio/L16 MIME before WAV wrapping');
   } finally {
     sess.isDestroyed = true;
     sess.destroyCachesAndTimers();
@@ -1021,4 +1022,19 @@ test('WhatsApp Resilience #13: Signed private voice URLs play in Portal, sendVoi
       }
     }
   }
+});
+
+test('WhatsApp Resilience #14: Uppercase audio/L16;codec=pcm;rate=24000 transcodes cleanly to WhatsApp OggS Opus PTT', async () => {
+  const { transcodeToWhatsAppOggOpus } = require(path.join(SERVER_DIR, 'audioTranscoder.js'));
+  // 0.25s of 24kHz mono 16-bit PCM tone
+  const numSamples = 6000;
+  const pcmBuf = Buffer.alloc(numSamples * 2);
+  for (let i = 0; i < numSamples; i++) {
+    pcmBuf.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / 24000) * 6000), i * 2);
+  }
+  const out = await transcodeToWhatsAppOggOpus(pcmBuf, 'audio/L16;codec=pcm;rate=24000');
+  assert.equal(out.ptt, true, 'audio/L16 must transcode to genuine WhatsApp PTT voice note');
+  assert.equal(out.mimeType, 'audio/ogg; codecs=opus');
+  assert.equal(out.buffer.slice(0, 4).toString('ascii'), 'OggS');
+  assert.ok(out.buffer.length > 100);
 });

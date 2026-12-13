@@ -1351,6 +1351,9 @@ class WhatsAppAccountSession {
 
                   const rawVoiceBuf = Buffer.from(voiceAudioBase64, 'base64');
                   const preparedVoice = await transcodeToWhatsAppOggOpus(rawVoiceBuf, voiceMimeType);
+                  if (!preparedVoice.ptt && /(l16|pcm|webm)/i.test(preparedVoice.mimeType || '')) {
+                    throw new Error(`Audio transcode produced unplayable format (${preparedVoice.mimeType})`);
+                  }
                   voiceSendRes = await this.sendWithJidFallback(remoteJid, async () => ({
                     audio: preparedVoice.buffer,
                     mimetype: preparedVoice.mimeType,
@@ -1678,8 +1681,8 @@ class WhatsAppAccountSession {
 
       const rawBuf = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer, 'base64');
       const prepared = await transcodeToWhatsAppOggOpus(rawBuf, mimeType);
-      if (!prepared.ptt && /webm/i.test(prepared.mimeType || '')) {
-        return { ok: false, error: 'Failed to transcode browser WebM audio to WhatsApp OGG/Opus format' };
+      if (!prepared.ptt && /(l16|pcm|webm)/i.test(prepared.mimeType || '')) {
+        return { ok: false, error: `Failed to transcode audio (${prepared.mimeType}) to WhatsApp OGG/Opus format` };
       }
       const res = await this.sendWithJidFallback(toPhone, async () => ({
         audio: prepared.buffer,

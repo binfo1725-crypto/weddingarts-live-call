@@ -103,10 +103,31 @@ async function runFfmpeg(inputBuffer, args, timeoutMs = 25000) {
  * Converts WebM/WAV/MP3/M4A into WhatsApp Mobile-compatible OGG/Opus Voice Note.
  */
 async function transcodeToWhatsAppOggOpus(inputBuffer, inputMime = '') {
-  const buf = Buffer.isBuffer(inputBuffer) ? inputBuffer : Buffer.from(inputBuffer || '');
+  let buf = Buffer.isBuffer(inputBuffer) ? inputBuffer : Buffer.from(inputBuffer || '');
   const isOggMagic = buf.length > 4 && buf.slice(0, 4).toString('ascii') === 'OggS';
   if (isOggMagic && /ogg/i.test(inputMime || '')) {
     return { buffer: buf, mimeType: 'audio/ogg; codecs=opus', ptt: true, transcoded: false };
+  }
+
+  const isRiffMagic = buf.length > 4 && buf.slice(0, 4).toString('ascii') === 'RIFF';
+  if (!isRiffMagic && !isOggMagic && /(l16|pcm|raw)/i.test(inputMime || '') && buf.length > 0) {
+    const rateMatch = String(inputMime || '').match(/rate=(\d+)/i);
+    const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+    const wavHeader = Buffer.alloc(44);
+    wavHeader.write('RIFF', 0);
+    wavHeader.writeUInt32LE(36 + buf.length, 4);
+    wavHeader.write('WAVE', 8);
+    wavHeader.write('fmt ', 12);
+    wavHeader.writeUInt32LE(16, 16);
+    wavHeader.writeUInt16LE(1, 20);
+    wavHeader.writeUInt16LE(1, 22);
+    wavHeader.writeUInt32LE(sampleRate, 24);
+    wavHeader.writeUInt32LE(sampleRate * 2, 28);
+    wavHeader.writeUInt16LE(2, 32);
+    wavHeader.writeUInt16LE(16, 34);
+    wavHeader.write('data', 36);
+    wavHeader.writeUInt32LE(buf.length, 40);
+    buf = Buffer.concat([wavHeader, buf]);
   }
 
   const outBuf = await runFfmpeg(buf, [
