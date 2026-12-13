@@ -2935,12 +2935,6 @@ table tr:hover td {
     </div>
     <span>Add WhatsApp by QR</span>
   </button>
-  <button class="tab-btn" onclick="showTab('warmer')">
-    <div class="nav-pro-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
-    </div>
-    <span>WhatsApp Warmer</span>
-  </button>
   <button class="tab-btn" onclick="showTab('broadcast')">
     <div class="nav-pro-icon">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
@@ -4794,115 +4788,6 @@ table tr:hover td {
       </div>
     </section>
 
-    <!-- MODALS FOR OmniSix AI -->
-    <!-- Modal Add Deal -->
-    <div id="modal-add-deal" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
-      <div style="background:#10121b;border:1px solid rgba(16, 185, 129,0.3);border-radius:18px;max-width:440px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
-        <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">➕ Add New Deal Opportunity</h3>
-        <form id="form-add-deal" onsubmit="submitAddDeal(event)" style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label class="form-label">Deal Title</label>
-            <input type="text" id="deal-title-input" class="form-input" placeholder="e.g. Wedding Photo Album Order" required />
-          </div>
-          <div>
-            <label class="form-label">Customer Name</label>
-            <input type="text" id="deal-contact-name" class="form-input" placeholder="Customer Full Name" required />
-          </div>
-          <div>
-            <label class="form-label">WhatsApp Number</label>
-            <input type="text" id="deal-contact-phone" class="form-input" placeholder="94771234567" required />
-          </div>
-          <div>
-            <label class="form-label">Deal Value (Rs.)</label>
-            <input type="number" id="deal-value-input" class="form-input" placeholder="15000" required />
-          </div>
-          <div>
-            <label class="form-label">Pipeline Stage</label>
-            <select id="deal-stage-select" class="form-select">
-              <option value="new">New Lead</option>
-              <option value="contacted">Contacted</option>
-              <option value="proposal">Proposal Sent</option>
-              <option value="won">Won / Paid</option>
-              <option value="lost">Lost</option>
-            </select>
-          </div>
-          <div style="display:flex;gap:10px;margin-top:8px;">
-            <button type="submit" class="btn-primary" style="flex:1;">Save Deal</button>
-            <button type="button" class="btn-secondary" onclick="closeAddDealModal()">Cancel</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Modal Add Contact -->
-    <div id="modal-add-contact" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
-      <div style="background:#10121b;border:1px solid rgba(56,189,248,0.3);border-radius:18px;max-width:440px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
-        <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">➕ Add Contact</h3>
-        <form id="form-add-contact" onsubmit="submitAddContact(event)" style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label class="form-label">Customer Name</label>
-            <input type="text" id="cnt-name-input" class="form-input" placeholder="Full Name" required />
-          </div>
-          <div>
-            <label class="form-label">WhatsApp Number</label>
-            <input type="text" id="cnt-phone-input" class="form-input" placeholder="94771234567" required />
-          </div>
-          <div>
-            <label class="form-label">Group Segment</label>
-            <select id="cnt-group-select" class="form-select">
-              <option value="All Customers">All Customers</option>
-              <option value="VIP Clients">VIP Clients</option>
-              <option value="New Inquiries">New Inquiries</option>
-              <option value="Wholesale Buyers">Wholesale Buyers</option>
-            </select>
-          </div>
-          <div>
-            <label class="form-label">Variable 1 (e.g. City or Product)</label>
-            <input type="text" id="cnt-var1-input" class="form-input" placeholder="Kandy" />
-          </div>
-          <div>
-            <label class="form-label">Variable 2 (e.g. Due Date or Code)</label>
-            <input type="text" id="cnt-var2-input" class="form-input" placeholder="VIP-2026" />
-          </div>
-          <div style="display:flex;gap:10px;margin-top:8px;">
-            <button type="submit" class="btn-primary" style="flex:1;">Save Contact</button>
-            <button type="button" class="btn-secondary" onclick="closeAddContactModal()">Cancel</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Modal Create Form -->
-    <div id="modal-create-form" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
-      <div style="background:#10121b;border:1px solid rgba(192,132,252,0.3);border-radius:18px;max-width:480px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
-        <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">📝 Create WhatsApp Interactive Form</h3>
-        <form id="form-create-interactive" onsubmit="submitCreateForm(event)" style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label class="form-label">Form Title</label>
-            <input type="text" id="form-name-input" class="form-input" placeholder="e.g. Wedding Photo Package Inquiry Form" required />
-          </div>
-          <div>
-            <label class="form-label">Trigger Keyword</label>
-            <input type="text" id="form-trigger-keyword" class="form-input" placeholder="e.g. order, book, form" required />
-          </div>
-          <div>
-            <label class="form-label">Form Fields</label>
-            <div id="form-fields-editor-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:8px;max-height:160px;overflow-y:auto;"></div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('text')" style="padding:4px 8px;font-size:0.75rem;">+ Text</button>
-              <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('phone')" style="padding:4px 8px;font-size:0.75rem;">+ Phone</button>
-              <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('dropdown')" style="padding:4px 8px;font-size:0.75rem;">+ Dropdown</button>
-              <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('date')" style="padding:4px 8px;font-size:0.75rem;">+ Date</button>
-            </div>
-          </div>
-          <div style="display:flex;gap:10px;margin-top:12px;">
-            <button type="submit" class="btn-primary" style="flex:1;">Save & Publish Form</button>
-            <button type="button" class="btn-secondary" onclick="closeCreateFormModal()">Cancel</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
   </main>
 </div>
 
@@ -5499,6 +5384,115 @@ table tr:hover td {
   </div>
 </div>
 
+<!-- Top-Level CRM Modals (untrapped outside .dashboard-container) -->
+<!-- Modal Add Deal -->
+<div id="modal-add-deal" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
+  <div style="background:#10121b;border:1px solid rgba(16, 185, 129,0.3);border-radius:18px;max-width:440px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
+    <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">➕ Add New Deal Opportunity</h3>
+    <form id="form-add-deal" onsubmit="submitAddDeal(event)" style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label class="form-label">Deal Title</label>
+        <input type="text" id="deal-title-input" class="form-input" placeholder="e.g. Wedding Photo Album Order" required />
+      </div>
+      <div>
+        <label class="form-label">Customer Name</label>
+        <input type="text" id="deal-contact-name" class="form-input" placeholder="Customer Full Name" required />
+      </div>
+      <div>
+        <label class="form-label">WhatsApp Number</label>
+        <input type="text" id="deal-contact-phone" class="form-input" placeholder="94771234567" required />
+      </div>
+      <div>
+        <label class="form-label">Deal Value (Rs.)</label>
+        <input type="number" id="deal-value-input" class="form-input" placeholder="15000" required />
+      </div>
+      <div>
+        <label class="form-label">Pipeline Stage</label>
+        <select id="deal-stage-select" class="form-select">
+          <option value="new">New Lead</option>
+          <option value="contacted">Contacted</option>
+          <option value="proposal">Proposal Sent</option>
+          <option value="won">Won / Paid</option>
+          <option value="lost">Lost</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:8px;">
+        <button type="submit" class="btn-primary" style="flex:1;">Save Deal</button>
+        <button type="button" class="btn-secondary" onclick="closeAddDealModal()">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Add Contact -->
+<div id="modal-add-contact" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
+  <div style="background:#10121b;border:1px solid rgba(56,189,248,0.3);border-radius:18px;max-width:440px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
+    <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">➕ Add Contact</h3>
+    <form id="form-add-contact" onsubmit="submitAddContact(event)" style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label class="form-label">Customer Name</label>
+        <input type="text" id="cnt-name-input" class="form-input" placeholder="Full Name" required />
+      </div>
+      <div>
+        <label class="form-label">WhatsApp Number</label>
+        <input type="text" id="cnt-phone-input" class="form-input" placeholder="94771234567" required />
+      </div>
+      <div>
+        <label class="form-label">Group Segment</label>
+        <select id="cnt-group-select" class="form-select">
+          <option value="All Customers">All Customers</option>
+          <option value="VIP Clients">VIP Clients</option>
+          <option value="New Inquiries">New Inquiries</option>
+          <option value="Wholesale Buyers">Wholesale Buyers</option>
+        </select>
+      </div>
+      <div>
+        <label class="form-label">Variable 1 (e.g. City or Product)</label>
+        <input type="text" id="cnt-var1-input" class="form-input" placeholder="Kandy" />
+      </div>
+      <div>
+        <label class="form-label">Variable 2 (e.g. Due Date or Code)</label>
+        <input type="text" id="cnt-var2-input" class="form-input" placeholder="VIP-2026" />
+      </div>
+      <div style="display:flex;gap:10px;margin-top:8px;">
+        <button type="submit" class="btn-primary" style="flex:1;">Save Contact</button>
+        <button type="button" class="btn-secondary" onclick="closeAddContactModal()">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Create Form -->
+<div id="modal-create-form" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
+  <div style="background:#10121b;border:1px solid rgba(192,132,252,0.3);border-radius:18px;max-width:480px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
+    <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">📝 Create WhatsApp Interactive Form</h3>
+    <form id="form-create-interactive" onsubmit="submitCreateForm(event)" style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label class="form-label">Form Title</label>
+        <input type="text" id="form-name-input" class="form-input" placeholder="e.g. Wedding Photo Package Inquiry Form" required />
+      </div>
+      <div>
+        <label class="form-label">Trigger Keyword</label>
+        <input type="text" id="form-trigger-keyword" class="form-input" placeholder="e.g. order, book, form" required />
+      </div>
+      <div>
+        <label class="form-label">Form Fields</label>
+        <div id="form-fields-editor-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:8px;max-height:160px;overflow-y:auto;"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('text')" style="padding:4px 8px;font-size:0.75rem;">+ Text</button>
+          <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('phone')" style="padding:4px 8px;font-size:0.75rem;">+ Phone</button>
+          <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('dropdown')" style="padding:4px 8px;font-size:0.75rem;">+ Dropdown</button>
+          <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('date')" style="padding:4px 8px;font-size:0.75rem;">+ Date</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:12px;">
+        <button type="submit" class="btn-primary" style="flex:1;">Save & Publish Form</button>
+        <button type="button" class="btn-secondary" onclick="closeCreateFormModal()">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 
 
 <script>
@@ -5719,6 +5713,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function checkSubscriptionStatus(sub) {
   if (sub && (sub.isExpired || !sub.active)) {
+    const titleEl = document.getElementById('trial-modal-title');
+    const descEl = document.getElementById('trial-modal-desc');
+    if (sub.isSuspended) {
+      if (titleEl) titleEl.textContent = '⛔ පැකේජය තාවකාලිකව නවතා ඇත (Package Stopped)';
+      if (descEl) descEl.textContent = 'පරිපාලක විසින් ඔබගේ Store පැකේජය තාවකාලිකව නවතා ඇත. නැවත සක්‍රීය කරගැනීමට කරුණාකර WhatsApp Support (076 210 7601) අමතන්න.';
+    }
     const expiredModal = document.getElementById('modal-trial-expired');
     if (expiredModal) {
       expiredModal.classList.remove('hidden');
@@ -5771,13 +5771,18 @@ async function fetchBusinesses() {
 
       const planEl = document.getElementById('portal-plan-text');
       if (planEl) {
+        const subPlanLabel = (data.license && data.license.plan) || (activeBiz && activeBiz.subscriptionPlan) || 'Enterprise';
+        const daysVal = data.license && data.license.daysLeft !== undefined ? data.license.daysLeft : (data.subscription && data.subscription.daysLeft);
+        const daysText = data.subscription?.isSuspended
+          ? '⛔ Stopped'
+          : (daysVal !== undefined ? `${daysVal}d left` : 'Active');
         if (data.isStaff && data.staffUser) {
-          planEl.textContent = data.staffUser.isPortalOwner
+          const rolePart = data.staffUser.isPortalOwner
             ? `🔐 Owner: ${data.staffUser.username}`
             : `👤 Staff: ${data.staffUser.name} (${data.staffUser.role})`;
-        } else if (data.license) {
-          const daysText = data.license.daysLeft !== undefined ? `${data.license.daysLeft}d left` : 'Active';
-          planEl.textContent = `${data.license.plan} (● ${daysText})`;
+          planEl.textContent = `${rolePart} · ${subPlanLabel} (${daysText})`;
+        } else {
+          planEl.textContent = `${subPlanLabel} (${daysText})`;
         }
       }
       const credsBadge = document.getElementById('portal-creds-status-badge');
@@ -5795,7 +5800,7 @@ async function fetchBusinesses() {
         checkSubscriptionStatus(data.subscription);
       }
     } else {
-      alert('License is expired or invalid. Please log in again.');
+      alert(data.error || 'License is expired or invalid. Please log in again.');
       portalLogout();
     }
   } catch (e) {
@@ -9672,7 +9677,7 @@ async function submitNewChat() {
   let phone = (phoneInput.value || '').replace(/\D/g, '');
   const name = nameInput.value.trim() || 'Customer';
   const text = msgInput.value.trim();
-  const accountId = lineSelect ? lineSelect.value : 'default';
+  const accountId = (lineSelect && lineSelect.value && lineSelect.value !== 'default') ? lineSelect.value : '';
 
   if (!phone) {
     alert('කරුණාකර වලංගු WhatsApp දුරකථන අංකයක් ඇතුළත් කරන්න.');
@@ -9711,6 +9716,9 @@ async function submitNewChat() {
       closeNewChatModal();
       await fetchInbox();
       selectChat(phone);
+      if (data.whatsappDelivered === false) {
+        alert('⚠️ Chat created in Web Inbox, but NOT delivered on WhatsApp: ' + (data.whatsappError || 'Please connect your store WhatsApp QR code first.'));
+      }
     } else {
       alert('Error: ' + (data.error || 'Failed to send message'));
     }
@@ -9756,10 +9764,10 @@ async function submitNewChat() {
     <div style="width:72px;height:72px;background:rgba(16, 185, 129,0.15);border:2px solid #10b981;border-radius:20px;display:flex;align-items:center;justify-content:center;margin:0 auto 16px auto;font-size:2rem;">
       🔒
     </div>
-    <h2 style="font-family:'Space Grotesk',sans-serif;font-size:1.6rem;font-weight:800;color:#ffffff;margin-bottom:8px;">
+    <h2 id="trial-modal-title" style="font-family:'Space Grotesk',sans-serif;font-size:1.6rem;font-weight:800;color:#ffffff;margin-bottom:8px;">
       දින 3ක Free Trial කාලය අවසන් වී ඇත!
     </h2>
-    <p style="font-size:0.88rem;color:#cbd5e1;line-height:1.6;margin-bottom:22px;">
+    <p id="trial-modal-desc" style="font-size:0.88rem;color:#cbd5e1;line-height:1.6;margin-bottom:22px;">
       ඔබගේ OmniSix AI WhatsApp Agent, සජීවී Voice Calls, සහ ස්වයංක්‍රීය පද්ධති සියල්ල තාවකාලිකව නවතා ඇත. සේවාව අඛණ්ඩව පවත්වා ගැනීමට කරුණාකර Paid Plan එකක් මිලදී ගන්න.
     </p>
 

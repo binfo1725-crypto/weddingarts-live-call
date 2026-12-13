@@ -1859,7 +1859,15 @@ app.get('/api/portal/store', (req, res) => {
   if (key) {
     lic = db.getLicenseByKey(key);
     if (!lic || lic.status !== 'Active') {
-      return res.status(401).json({ ok: false, error: 'Access Denied: License Key is invalid, expired or revoked.' });
+      const linkedBiz = lic && lic.businessId ? db.getBusiness(lic.businessId) : null;
+      const isSuspended = !!(linkedBiz && linkedBiz.isSuspended);
+      return res.status(401).json({
+        ok: false,
+        isSuspended,
+        error: isSuspended
+          ? 'ඔබගේ පැකේජය පරිපාලක විසින් තාවකාලිකව නවතා ඇත (Package Stopped by Admin — WhatsApp Support: 076 210 7601).'
+          : 'Access Denied: License Key is invalid, expired or revoked.'
+      });
     }
     tenantBizId = lic.businessId;
     if (!tenantBizId) {
@@ -2957,16 +2965,17 @@ app.post('/api/orders/send-invoice', requireSessionAuth, async (req, res) => {
       (customNote ? `${customNote}\n\n` : '') +
       `_Thank you for your business!_ 🙏✨`;
 
+    const isTenant = isTenantReq(req);
     const tenantAccounts = waEngine.getAccounts(bId);
-    let targetAccId = (tenantAccounts.find(a => a.connected) || tenantAccounts[0])?.id || null;
+    let targetAccId = (tenantAccounts.find(a => a.connected) || tenantAccounts[0])?.id || (isTenant && bId ? ('wa_' + bId) : null);
 
-    const result = await waEngine.sendTextMessage(customerPhone, invoiceText, targetAccId);
+    const result = await waEngine.sendTextMessage(customerPhone, invoiceText, targetAccId, { businessId: bId });
     if (result.ok) {
       db.addChatMessage(customerPhone, 'agent', `🧾 [Sent Official Invoice #${ord.id}]`, 'Agent', customerPhone, bId);
       // Attempt to send genuine PDF invoice attachment
       try {
         const pdfBuf = await generateInvoicePdf(ord, biz);
-        await waEngine.sendDocumentMessage(customerPhone, pdfBuf, `Invoice-${ord.id}.pdf`, `Official Invoice #${ord.id}`, targetAccId);
+        await waEngine.sendDocumentMessage(customerPhone, pdfBuf, `Invoice-${ord.id}.pdf`, `Official Invoice #${ord.id}`, targetAccId, { businessId: bId });
       } catch (pdfErr) {
         console.warn('[invoice-pdf] Failed to dispatch PDF document to WhatsApp:', pdfErr.message);
       }
@@ -3591,11 +3600,14 @@ app.post('/api/products/send-photo', requireSessionAuth, async (req, res) => {
       ? prod.images.filter(Boolean)
       : [prod.imageUrl].filter(Boolean);
 
+    const isTenant = isTenantReq(req);
     const existingChat = db.getChat(phone);
     const sendTarget = (existingChat && existingChat.remoteJid) ? existingChat.remoteJid : phone;
-    let targetAccId = accountId || (existingChat && existingChat.accountId) || null;
-    if (!targetAccId && req.tenantBusinessId) {
-      targetAccId = 'wa_' + req.tenantBusinessId;
+    const cleanReqAcc = (accountId && (!isTenant || accountId !== 'default')) ? accountId : '';
+    const chatAcc = (existingChat && existingChat.accountId && (!isTenant || existingChat.accountId !== 'default')) ? existingChat.accountId : '';
+    let targetAccId = cleanReqAcc || chatAcc || null;
+    if (!targetAccId && (isTenant || req.tenantBusinessId) && bId) {
+      targetAccId = 'wa_' + bId;
     }
 
     const bizSettings = db.getTenantSettings(bId) || db.getSettings();
@@ -3606,7 +3618,7 @@ app.post('/api/products/send-photo', requireSessionAuth, async (req, res) => {
       const caption = (i === 0)
         ? (customCaption || buildProductPhotoCaption(prod, i, allImgs.length, activeBiz, bizSettings, 'Sinhala'))
         : `📸 *${prod.name}* (${i + 1}/${allImgs.length})`;
-      lastResult = await waEngine.sendImageMessage(sendTarget, allImgs[i], targetAccId, caption);
+      lastResult = await waEngine.sendImageMessage(sendTarget, allImgs[i], targetAccId, caption, { businessId: bId });
       if (lastResult && lastResult.ok) sentCount++;
       if (i < allImgs.length - 1) await new Promise(r => setTimeout(r, 600));
     }
@@ -5461,19 +5473,35 @@ app.delete('/api/forms/:id', requireSessionAuth, (req, res) => {
 });
 
 // ─── 5. Developer REST API & Webhooks ────────────────────────────────────────
-app.get('/api/developer/keys', requireAdminAuth, (req, res) => {
+app.get('/api/developer/keys', requireSessionAuth, (req, res) => {
   const bId = resolveReqBusinessId(req);
-  res.json({ ok: true, keys: db.getApiKeys(bId) });
+  const all = db.getApiKeys(bId) || [];
+  const keys = isTenantReq(req) ? all.filter(k => k && k.businessId === bId) : all;
+  res.json({ ok: true, keys });
 });
 
-app.post('/api/developer/keys', requireAdminAuth, (req, res) => {
+app.post('/api/developer/keys', requireSessionAuth, (req, res) => {
+  if (req.staffUser && !req.staffUser.isPortalOwner && req.staffUser.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Forbidden: Store owner or admin role required.' });
+  }
   const bId = resolveReqBusinessId(req);
+  if (!bId) return res.status(400).json({ ok: false, error: 'Store businessId required' });
   const { label } = req.body;
   const key = db.createApiKey(bId, label || 'Production Key');
   res.json({ ok: true, key });
 });
 
-app.delete('/api/developer/keys/:id', requireAdminAuth, (req, res) => {
+app.delete('/api/developer/keys/:id', requireSessionAuth, (req, res) => {
+  if (req.staffUser && !req.staffUser.isPortalOwner && req.staffUser.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Forbidden: Store owner or admin role required.' });
+  }
+  const bId = resolveReqBusinessId(req);
+  if (isTenantReq(req)) {
+    const owned = (db.getApiKeys(bId) || []).some(k => k && k.id === req.params.id && k.businessId === bId);
+    if (!owned) {
+      return res.status(404).json({ ok: false, error: 'API key not found for this store.' });
+    }
+  }
   res.json(db.revokeApiKey(req.params.id));
 });
 

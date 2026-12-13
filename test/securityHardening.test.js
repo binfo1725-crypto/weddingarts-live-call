@@ -567,3 +567,112 @@ test('Security #10: Stores Hub modal HTML depth = 0 and /api/admin/store-package
     db.save = origSave;
   }
 });
+
+test('Security #11: Portal Developer API Keys tenant scoping & Portal CRM modal HTML depth = 0', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const getDivDepthBefore = (filePath, marker) => {
+    const h = fs.readFileSync(filePath, 'utf8');
+    const idx = h.indexOf(marker);
+    assert.ok(idx > 0, `Marker ${marker} must exist`);
+    const before = h.slice(0, idx);
+    const stack = [];
+    const re = /<div\b[^>]*>|<\/div>/g;
+    let m;
+    while ((m = re.exec(before))) {
+      if (m[0].startsWith('</')) stack.pop();
+      else stack.push(m[0].slice(0, 60));
+    }
+    return stack.length;
+  };
+
+  // 1. Portal CRM modals moved out of .dashboard-container -> depth = 0, warmer nav removed, JS compiles cleanly
+  const portalPath = path.join(SERVER_DIR, 'public', 'portal.html');
+  const portalHtml = fs.readFileSync(portalPath, 'utf8');
+  assert.equal(getDivDepthBefore(portalPath, 'id="modal-add-deal"'), 0);
+  assert.equal(getDivDepthBefore(portalPath, 'id="modal-add-contact"'), 0);
+  assert.equal(getDivDepthBefore(portalPath, 'id="modal-create-form"'), 0);
+  assert.equal(portalHtml.includes("onclick=\"showTab('warmer')\""), false, 'Portal must hide admin-only warmer nav button');
+  assert.ok(portalHtml.includes('id="trial-modal-title"'));
+  new vm.Script(extractHtmlInlineScripts(portalHtml), { filename: 'public/portal.html' });
+
+  // 2. Developer API Keys CRUD works for Portal tenant & blocks cross-tenant revoke
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevSnap = JSON.parse(JSON.stringify({
+    businesses: db.data.businesses || [],
+    staff: db.data.staff || [],
+    staffSessions: db.data.staffSessions || {},
+    apiKeys: db.data.apiKeys || []
+  }));
+
+  let srv;
+  try {
+    db.saveBusiness({ id: 'dev_biz_a', name: 'Dev Store A', subscriptionPlan: 'enterprise' });
+    db.saveBusiness({ id: 'dev_biz_b', name: 'Dev Store B', subscriptionPlan: 'enterprise' });
+    const staffUserA = 'dev_owner_a_' + String(Date.now()).slice(-4);
+    db.addStaff({
+      id: 'stf_dev_a',
+      name: 'Owner A',
+      username: staffUserA,
+      password: 'DevPassword1!',
+      role: 'admin',
+      businessId: 'dev_biz_a'
+    });
+    const otherKey = db.createApiKey('dev_biz_b', 'Other Store Secret Key');
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const loginRes = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.130' },
+      body: JSON.stringify({ username: staffUserA, password: 'DevPassword1!' })
+    });
+    assert.equal(loginRes.status, 200);
+    const { token } = await loginRes.json();
+
+    // Create own store API key -> 200
+    const createRes = await fetch(`${base}/api/developer/keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': token },
+      body: JSON.stringify({ label: 'Portal POS Integration' })
+    });
+    assert.equal(createRes.status, 200);
+    const createData = await createRes.json();
+    assert.equal(createData.ok, true);
+    assert.equal(createData.key.businessId, 'dev_biz_a');
+
+    // List only own store keys -> Store B key not leaked
+    const listRes = await fetch(`${base}/api/developer/keys`, {
+      headers: { 'x-staff-token': token }
+    });
+    assert.equal(listRes.status, 200);
+    const listData = await listRes.json();
+    assert.ok(listData.keys.some(k => k.id === createData.key.id));
+    assert.equal(listData.keys.some(k => k.id === otherKey.id), false);
+
+    // Cross-tenant delete attempt -> 404
+    const crossDelRes = await fetch(`${base}/api/developer/keys/${encodeURIComponent(otherKey.id)}`, {
+      method: 'DELETE',
+      headers: { 'x-staff-token': token }
+    });
+    assert.equal(crossDelRes.status, 404);
+
+    // Own key delete -> 200
+    const delRes = await fetch(`${base}/api/developer/keys/${encodeURIComponent(createData.key.id)}`, {
+      method: 'DELETE',
+      headers: { 'x-staff-token': token }
+    });
+    assert.equal(delRes.status, 200);
+  } finally {
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    db.data.businesses = prevSnap.businesses;
+    db.data.staff = prevSnap.staff;
+    db.data.staffSessions = prevSnap.staffSessions;
+    db.data.apiKeys = prevSnap.apiKeys;
+    db.save = origSave;
+  }
+});
