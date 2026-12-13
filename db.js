@@ -1794,6 +1794,16 @@ class Database {
     if (!biz) {
       return { active: false, planTier: 'none', isExpired: true, daysLeft: 0, reason: 'Business not found' };
     }
+    if (biz.isSuspended === true) {
+      return {
+        active: false,
+        planTier: biz.subscriptionPlan || 'none',
+        isExpired: false,
+        isSuspended: true,
+        daysLeft: 0,
+        reason: 'Store package stopped/suspended by Administrator'
+      };
+    }
 
     const licenses = this.getLicenses().filter(l => l.businessId === businessId);
     const activeLic = licenses.find(l => l.status === 'Active' && !l.isExpired);
@@ -2083,6 +2093,115 @@ class Database {
     this.data.licenses = (this.data.licenses || []).filter(l => (l.key || '').toUpperCase() !== (key || '').trim().toUpperCase());
     this.save();
     return this.data.licenses.length < prevLen;
+  }
+
+  manageStorePackage(businessId, { action, days, planTier } = {}) {
+    const biz = this.getBusiness(businessId);
+    if (!biz) return { ok: false, error: 'Store not found' };
+
+    const storeLics = (this.data.licenses || [])
+      .filter(l => l.businessId === businessId)
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+    const planKeyFromTier = (t) => (t === 'enterprise' ? '1M_ENTERPRISE' : (t === 'pro' ? '1M_PRO' : '1M_STARTER'));
+    const cleanAction = String(action || '').trim().toLowerCase();
+
+    if (cleanAction === 'stop') {
+      if (businessId === 'weddingarts') {
+        return { ok: false, error: 'Cannot stop root system store' };
+      }
+      biz.isSuspended = true;
+      storeLics.forEach(l => { l.isActive = false; });
+      this.save();
+      return {
+        ok: true,
+        action: 'stop',
+        business: biz,
+        license: storeLics[0] ? this.getLicenseByKey(storeLics[0].key) : null
+      };
+    }
+
+    if (cleanAction === 'resume') {
+      const resumeDays = Math.max(1, Math.min(3650, parseInt(days, 10) || 30));
+      biz.isSuspended = false;
+      let lic = storeLics[0] || null;
+      if (lic) {
+        lic.isActive = true;
+        if (!lic.expiresAt || new Date(lic.expiresAt) <= new Date()) {
+          lic.expiresAt = new Date(Date.now() + (resumeDays * 24 * 60 * 60 * 1000)).toISOString();
+        }
+      } else {
+        lic = this.generateLicense({
+          plan: planKeyFromTier(planTier || biz.subscriptionPlan || 'starter'),
+          clientName: biz.name,
+          clientPhone: biz.phone || biz.whatsappPhone || '',
+          notes: 'Auto-issued from Stores Hub',
+          businessId
+        });
+        if (days !== undefined && days !== null && String(days).trim() !== '') {
+          lic.expiresAt = new Date(Date.now() + (resumeDays * 24 * 60 * 60 * 1000)).toISOString();
+        }
+      }
+      this.save();
+      return {
+        ok: true,
+        action: 'resume',
+        business: biz,
+        license: lic ? this.getLicenseByKey(lic.key) : null
+      };
+    }
+
+    if (cleanAction === 'extend') {
+      const addDays = Math.max(1, Math.min(3650, parseInt(days, 10) || 30));
+      biz.isSuspended = false;
+      let lic = storeLics[0] || null;
+      if (lic) {
+        lic = this.extendLicense(lic.key, addDays);
+      } else {
+        lic = this.generateLicense({
+          plan: planKeyFromTier(planTier || biz.subscriptionPlan || 'starter'),
+          clientName: biz.name,
+          clientPhone: biz.phone || biz.whatsappPhone || '',
+          notes: 'Auto-issued from Stores Hub',
+          businessId
+        });
+        lic.expiresAt = new Date(Date.now() + (addDays * 24 * 60 * 60 * 1000)).toISOString();
+      }
+      this.save();
+      return {
+        ok: true,
+        action: 'extend',
+        daysAdded: addDays,
+        business: biz,
+        license: lic ? this.getLicenseByKey(lic.key) : null
+      };
+    }
+
+    if (cleanAction === 'change_plan') {
+      const cleanTier = String(planTier || '').trim().toLowerCase();
+      if (!['starter', 'pro', 'enterprise'].includes(cleanTier)) {
+        return { ok: false, error: 'Invalid subscription plan tier' };
+      }
+      this.updateBusinessPlan(businessId, cleanTier);
+      const tierMeta = SUBSCRIPTION_PLANS[cleanTier] || SUBSCRIPTION_PLANS.starter;
+      storeLics.forEach(l => {
+        l.planTier = cleanTier;
+        if (!String(l.plan || '').toUpperCase().includes('TRIAL')) {
+          l.plan = planKeyFromTier(cleanTier);
+        }
+        l.planLabel = tierMeta.name;
+        l.limits = tierMeta.limits;
+      });
+      this.save();
+      return {
+        ok: true,
+        action: 'change_plan',
+        business: this.getBusiness(businessId),
+        license: storeLics[0] ? this.getLicenseByKey(storeLics[0].key) : null
+      };
+    }
+
+    return { ok: false, error: 'Unsupported package action (use stop, resume, extend, or change_plan)' };
   }
 
   // ─── Real Production Analytics (Zero Fake Figures) ───────────────────────────

@@ -1594,6 +1594,34 @@ app.post('/api/admin/delete-key', requireAdminAuth, (req, res) => {
   }
 });
 
+app.post('/api/admin/store-package', requireAdminAuth, (req, res) => {
+  try {
+    const { businessId, action, days, planTier } = req.body || {};
+    if (!businessId || !action) {
+      return res.status(400).json({ ok: false, error: 'businessId and action are required' });
+    }
+    const result = db.manageStorePackage(String(businessId).trim(), { action, days, planTier });
+    if (!result.ok) {
+      return res.status(result.error === 'Store not found' ? 404 : 400).json(result);
+    }
+    db.logAuditEvent({
+      type: 'STORE_PACKAGE_UPDATED',
+      businessId: String(businessId).trim(),
+      actor: 'Super Admin',
+      ip: req.ip || '',
+      status: 'SUCCESS',
+      details: { action, days: result.daysAdded || days || null, planTier: planTier || null }
+    });
+    res.json({
+      ...result,
+      businesses: db.getAllBusinesses(),
+      licenses: db.getLicenses()
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // ─── Super Admin Database Backup & Restore APIs ──────────────────────────────
 app.get('/api/admin/db/export', requireAdminAuth, (req, res) => {
   const data = db.exportDatabase();
@@ -2075,9 +2103,19 @@ app.post('/api/business/update', requireAdminAuth, (req, res) => {
     if (req.body.logoUrl !== undefined) {
       existing.logoUrl = String(req.body.logoUrl || '').trim();
     }
-    if (subscriptionPlan) {
+    if (subscriptionPlan && ['starter', 'pro', 'enterprise'].includes(subscriptionPlan)) {
       existing.subscriptionPlan = subscriptionPlan;
       db.updateBusinessPlan(id, subscriptionPlan);
+      const tierMeta = db.SUBSCRIPTION_PLANS[subscriptionPlan] || db.SUBSCRIPTION_PLANS.starter;
+      const planKey = subscriptionPlan === 'enterprise' ? '1M_ENTERPRISE' : (subscriptionPlan === 'pro' ? '1M_PRO' : '1M_STARTER');
+      (db.data.licenses || []).forEach(l => {
+        if (l.businessId === id) {
+          l.planTier = subscriptionPlan;
+          if (!String(l.plan || '').toUpperCase().includes('TRIAL')) l.plan = planKey;
+          l.planLabel = tierMeta.name;
+          l.limits = tierMeta.limits;
+        }
+      });
     }
     const updated = db.saveBusiness(existing);
     if (dataset !== undefined) {

@@ -433,3 +433,137 @@ test('Security #9: Tenant isolation on /api/business/select & /save, persistent 
     db.save = origSave;
   }
 });
+
+test('Security #10: Stores Hub modal HTML depth = 0 and /api/admin/store-package stop/resume/extend/change_plan', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const getDivDepthBefore = (filePath, marker) => {
+    const h = fs.readFileSync(filePath, 'utf8');
+    const idx = h.indexOf(marker);
+    assert.ok(idx > 0, `Marker ${marker} must exist in ${path.basename(filePath)}`);
+    const before = h.slice(0, idx);
+    const stack = [];
+    const re = /<div\b[^>]*>|<\/div>/g;
+    let m;
+    while ((m = re.exec(before))) {
+      if (m[0].startsWith('</')) stack.pop();
+      else stack.push(m[0].slice(0, 60));
+    }
+    return stack.length;
+  };
+
+  // 1. Verify #modal-invoice no longer traps downstream modals inside display:none parents
+  assert.equal(getDivDepthBefore(path.join(SERVER_DIR, 'public', 'admin.html'), 'id="modal-edit-store"'), 0);
+  assert.equal(getDivDepthBefore(path.join(SERVER_DIR, 'public', 'portal.html'), 'id="modal-add-flow"'), 0);
+
+  const adminHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'admin.html'), 'utf8');
+  assert.ok(adminHtml.includes('manageStorePackage'));
+  assert.ok(adminHtml.includes('quickExtendStorePackage'));
+  assert.ok(adminHtml.includes('quickToggleStorePackage'));
+  new vm.Script(extractHtmlInlineScripts(adminHtml), { filename: 'public/admin.html' });
+
+  // 2. API tests for /api/admin/store-package & /api/business/update license sync
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevSnap = JSON.parse(JSON.stringify({
+    businesses: db.data.businesses || [],
+    licenses: db.data.licenses || [],
+    staff: db.data.staff || [],
+    staffSessions: db.data.staffSessions || {},
+    auditLogs: db.data.auditLogs || []
+  }));
+
+  let srv;
+  try {
+    const lic = db.generateLicense({
+      plan: '1M_STARTER',
+      clientName: 'Pkg Control Shop',
+      clientPhone: '0775551234'
+    });
+    const bizId = lic.businessId;
+    db.addStaff({
+      id: 'stf_pkg_tenant',
+      name: 'Tenant Owner',
+      username: 'pkg_tenant_' + String(Date.now()).slice(-4),
+      password: 'TenantPassword1!',
+      role: 'admin',
+      businessId: bizId
+    });
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const staffLogin = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.101' },
+      body: JSON.stringify({ username: db.data.staff.find(s => s.id === 'stf_pkg_tenant').username, password: 'TenantPassword1!' })
+    });
+    const { token: tenantToken } = await staffLogin.json();
+
+    const adminLogin = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.102' },
+      body: JSON.stringify({ password: process.env.ADMIN_PASSWORD })
+    });
+    const { token: adminToken } = await adminLogin.json();
+
+    // Non-admin blocked
+    const forbiddenRes = await fetch(`${base}/api/admin/store-package`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': tenantToken },
+      body: JSON.stringify({ businessId: bizId, action: 'extend', days: 30 })
+    });
+    assert.ok(forbiddenRes.status === 401 || forbiddenRes.status === 403);
+
+    // Stop package -> isBusinessSubscriptionActive must report active: false & isSuspended: true
+    const stopRes = await fetch(`${base}/api/admin/store-package`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+      body: JSON.stringify({ businessId: bizId, action: 'stop' })
+    });
+    assert.equal(stopRes.status, 200);
+    const subAfterStop = db.isBusinessSubscriptionActive(bizId);
+    assert.equal(subAfterStop.active, false);
+    assert.equal(subAfterStop.isSuspended, true);
+
+    // Resume package -> active: true
+    const resumeRes = await fetch(`${base}/api/admin/store-package`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+      body: JSON.stringify({ businessId: bizId, action: 'resume' })
+    });
+    assert.equal(resumeRes.status, 200);
+    assert.equal(db.isBusinessSubscriptionActive(bizId).active, true);
+
+    // Extend package by 30 days -> daysLeft increases (~60 days)
+    const beforeDays = db.getLicenseByKey(lic.key).daysLeft;
+    const extRes = await fetch(`${base}/api/admin/store-package`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+      body: JSON.stringify({ businessId: bizId, action: 'extend', days: 30 })
+    });
+    assert.equal(extRes.status, 200);
+    const afterDays = db.getLicenseByKey(lic.key).daysLeft;
+    assert.ok(afterDays >= beforeDays + 29, `Expected extended days >= ${beforeDays + 29}, got ${afterDays}`);
+
+    // Change plan / /api/business/update syncs license planTier
+    const planRes = await fetch(`${base}/api/business/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+      body: JSON.stringify({ id: bizId, name: 'Pkg Control Shop VIP', subscriptionPlan: 'enterprise' })
+    });
+    assert.equal(planRes.status, 200);
+    assert.equal(db.getBusiness(bizId).subscriptionPlan, 'enterprise');
+    assert.equal(db.getLicenseByKey(lic.key).planTier, 'enterprise');
+  } finally {
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    db.data.businesses = prevSnap.businesses;
+    db.data.licenses = prevSnap.licenses;
+    db.data.staff = prevSnap.staff;
+    db.data.staffSessions = prevSnap.staffSessions;
+    db.data.auditLogs = prevSnap.auditLogs;
+    db.save = origSave;
+  }
+});

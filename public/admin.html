@@ -7034,6 +7034,7 @@ table tr:hover td {
           </tr>
         </tbody>
       </table>
+      </div>
 
       <!-- Totals & Bank Account Details -->
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:16px;">
@@ -7235,13 +7236,16 @@ table tr:hover td {
         <div class="form-group">
           <label class="form-label">Business Category *</label>
           <select id="edit-store-category" class="form-select">
+            <option value="software">Software & Tech</option>
             <option value="retail">Retail / Clothing</option>
+            <option value="fashion">Fashion & Clothing</option>
             <option value="electronics">Electronics & Mobile</option>
             <option value="studio">Photography & Studio</option>
             <option value="salon">Salon & Spa</option>
             <option value="food">Restaurant & Food</option>
             <option value="hotel">Hotel & Travel</option>
             <option value="grocery">Grocery & Supermarket</option>
+            <option value="services">Professional Services</option>
             <option value="other">Other / Custom Services</option>
           </select>
         </div>
@@ -7271,6 +7275,27 @@ table tr:hover td {
       <div class="form-group">
         <label class="form-label">Delivery Policy & Pricing</label>
         <input type="text" id="edit-store-delivery" class="form-input" placeholder="Islandwide delivery available within 2-3 days">
+      </div>
+      <div id="edit-store-pkg-box" style="margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(15,23,42,0.75);border:1px solid var(--card-border);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <div style="font-size:0.84rem;font-weight:700;color:var(--text-primary);">📦 Package & Subscription Controls</div>
+          <div id="edit-store-pkg-status" style="font-size:0.78rem;color:var(--text-muted);">Loading package status...</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+          <span style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">Quick Extend:</span>
+          <button type="button" class="btn-secondary" style="padding:4px 9px;font-size:0.74rem;" onclick="manageStorePackageFromModal('extend', 3)">+3d</button>
+          <button type="button" class="btn-secondary" style="padding:4px 9px;font-size:0.74rem;" onclick="manageStorePackageFromModal('extend', 7)">+7d</button>
+          <button type="button" class="btn-secondary" style="padding:4px 9px;font-size:0.74rem;" onclick="manageStorePackageFromModal('extend', 30)">+30d</button>
+          <button type="button" class="btn-secondary" style="padding:4px 9px;font-size:0.74rem;" onclick="manageStorePackageFromModal('extend', 90)">+90d</button>
+          <button type="button" class="btn-secondary" style="padding:4px 9px;font-size:0.74rem;" onclick="manageStorePackageFromModal('extend', 365)">+365d</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="number" id="edit-store-custom-days" class="form-input" value="30" min="1" max="3650" style="width:82px;padding:6px 8px;font-size:0.8rem;" aria-label="Days to extend">
+            <button type="button" class="btn-secondary" style="padding:6px 11px;font-size:0.78rem;" onclick="manageStorePackageFromModal('extend')">⏳ Extend Days</button>
+          </div>
+          <button type="button" id="btn-edit-store-toggle-pkg" class="btn-secondary" style="padding:6px 12px;font-size:0.78rem;font-weight:700;" onclick="toggleStorePackageFromModal()">⏸️ Stop Package</button>
+        </div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
         <button type="button" class="btn-secondary" onclick="closeEditStoreModal()">Cancel</button>
@@ -8877,18 +8902,126 @@ async function openClientPortalInNewTab(storeId) {
   }
 }
 
+function refreshEditStorePackageUI(storeId) {
+  const b = allBusinesses.find(x => x.id === storeId);
+  const licenses = Array.isArray(window._storesHubLicenses) ? window._storesHubLicenses : [];
+  const lic = licenses.find(l => l.businessId === storeId && l.status === 'Active') || licenses.find(l => l.businessId === storeId);
+  const statusEl = document.getElementById('edit-store-pkg-status');
+  const toggleBtn = document.getElementById('btn-edit-store-toggle-pkg');
+  const pkgBox = document.getElementById('edit-store-pkg-box');
+  if (!b || !statusEl || !toggleBtn || !pkgBox) return;
+
+  if (storeId === 'weddingarts') {
+    pkgBox.style.opacity = '0.7';
+    statusEl.innerHTML = '<span style="color:#10b981;font-weight:700;">● Root System Store (Always Active)</span>';
+    toggleBtn.disabled = true;
+    toggleBtn.textContent = '🔒 Root Active';
+    return;
+  }
+
+  pkgBox.style.opacity = '1';
+  toggleBtn.disabled = false;
+  const isStopped = !!(b.isSuspended || (lic && lic.status === 'Revoked'));
+  const keyText = lic ? escapeHtml(lic.key) : 'No key issued';
+  const daysText = lic ? `${lic.daysLeft || 0}d left` : '3d Trial';
+
+  if (isStopped) {
+    statusEl.innerHTML = `<span style="font-family:'JetBrains Mono',monospace;color:var(--accent-purple);">${keyText}</span> · <span style="color:#ef4444;font-weight:700;">⛔ Stopped</span>`;
+    toggleBtn.textContent = '▶️ Resume Package';
+    toggleBtn.style.color = '#10b981';
+    toggleBtn.style.borderColor = '#059669';
+    toggleBtn.dataset.nextAction = 'resume';
+  } else if (lic && lic.status === 'Expired') {
+    statusEl.innerHTML = `<span style="font-family:'JetBrains Mono',monospace;color:var(--accent-purple);">${keyText}</span> · <span style="color:#f59e0b;font-weight:700;">⚠️ Expired (0d)</span>`;
+    toggleBtn.textContent = '⏸️ Stop Package';
+    toggleBtn.style.color = '#ef4444';
+    toggleBtn.style.borderColor = '#dc2626';
+    toggleBtn.dataset.nextAction = 'stop';
+  } else {
+    statusEl.innerHTML = `<span style="font-family:'JetBrains Mono',monospace;color:var(--accent-purple);">${keyText}</span> · <span style="color:#10b981;font-weight:700;">● Active (${daysText})</span>`;
+    toggleBtn.textContent = '⏸️ Stop Package';
+    toggleBtn.style.color = '#ef4444';
+    toggleBtn.style.borderColor = '#dc2626';
+    toggleBtn.dataset.nextAction = 'stop';
+  }
+}
+
 function openEditStoreModal(storeId) {
   const b = allBusinesses.find(x => x.id === storeId);
-  if (!b) return alert('Store not found');
+  if (!b) return alert('Store not found. Please refresh Stores Hub.');
   document.getElementById('edit-store-id').value = b.id;
   document.getElementById('edit-store-name').value = b.name || '';
-  document.getElementById('edit-store-category').value = b.category || 'other';
-  document.getElementById('edit-store-plan').value = b.subscriptionPlan || 'starter';
+  const catEl = document.getElementById('edit-store-category');
+  const rawCat = String(b.category || 'other').toLowerCase();
+  const hasCat = Array.from(catEl.options).some(o => o.value === rawCat);
+  catEl.value = hasCat ? rawCat : 'other';
+  document.getElementById('edit-store-plan').value = ['starter', 'pro', 'enterprise'].includes(b.subscriptionPlan) ? b.subscriptionPlan : 'starter';
   document.getElementById('edit-store-owner').value = b.ownerName || '';
   document.getElementById('edit-store-phone').value = b.phone || b.whatsappPhone || '';
   document.getElementById('edit-store-bank').value = b.bankDetails || '';
   document.getElementById('edit-store-delivery').value = b.deliveryPolicy || '';
+  refreshEditStorePackageUI(storeId);
   document.getElementById('modal-edit-store').classList.remove('hidden');
+}
+
+async function manageStorePackage(storeId, action, days) {
+  try {
+    const res = await fetch('/api/admin/store-package', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ businessId: storeId, action, days })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      alert('⚠️ ' + (data.error || 'Could not update store package'));
+      return;
+    }
+    if (Array.isArray(data.businesses)) allBusinesses = data.businesses;
+    if (Array.isArray(data.licenses)) window._storesHubLicenses = data.licenses;
+    const labelMap = {
+      stop: '⛔ Store package stopped successfully.',
+      resume: '▶️ Store package resumed and activated.',
+      extend: `⏳ Extended store package by ${data.daysAdded || days || 30} day(s)!`
+    };
+    refreshEditStorePackageUI(storeId);
+    if (currentTab === 'stores') await renderStoresHub();
+    alert(labelMap[action] || '✅ Store package updated!');
+  } catch (err) {
+    alert('Failed to update package: ' + err.message);
+  }
+}
+
+function manageStorePackageFromModal(action, presetDays) {
+  const storeId = document.getElementById('edit-store-id').value;
+  if (!storeId) return;
+  const customInput = document.getElementById('edit-store-custom-days');
+  const days = presetDays || Math.max(1, parseInt(customInput?.value || '30', 10) || 30);
+  if (action === 'stop' && !confirm('Stop/suspend this store package? AI replies & Portal access will pause until resumed.')) return;
+  manageStorePackage(storeId, action, days);
+}
+
+function toggleStorePackageFromModal() {
+  const storeId = document.getElementById('edit-store-id').value;
+  const btn = document.getElementById('btn-edit-store-toggle-pkg');
+  const nextAction = btn?.dataset?.nextAction || 'stop';
+  manageStorePackageFromModal(nextAction);
+}
+
+function quickExtendStorePackage(storeId, days) {
+  const b = allBusinesses.find(x => x.id === storeId);
+  const storeLabel = b ? b.name : storeId;
+  if (!confirm(`Extend "${storeLabel}" package by +${days} days?`)) return;
+  manageStorePackage(storeId, 'extend', days);
+}
+
+function quickToggleStorePackage(storeId, action) {
+  const b = allBusinesses.find(x => x.id === storeId);
+  const storeLabel = b ? b.name : storeId;
+  const msg = action === 'stop'
+    ? `Stop/suspend "${storeLabel}" package? AI replies & Portal access will pause immediately.`
+    : `Resume/activate "${storeLabel}" package now?`;
+  if (!confirm(msg)) return;
+  manageStorePackage(storeId, action, 30);
 }
 
 function closeEditStoreModal() {
@@ -8991,9 +9124,11 @@ async function renderStoresHub() {
     const ordersData = ordersRes.ok ? await ordersRes.json() : { ok: true, orders: allOrders };
 
     const rawBusinesses = bizData.businesses || allBusinesses;
+    allBusinesses = rawBusinesses;
     const demoIdsList = ['urbanstyle', 'royalcakes', 'techzone', 'glamour_salon', 'test_starter_store', 'test_pro_store', 'test_ent_store', 'boutique', 'salon', 'restaurant'];
     const businesses = rawBusinesses.filter(b => b && !demoIdsList.includes(b.id) && !b.id.startsWith('test_') && !String(b.name || '').toLowerCase().startsWith('test '));
     const licenses = licData.licenses || [];
+    window._storesHubLicenses = licenses;
     const orders = ordersData.orders || allOrders;
 
     const totalStoresEl = document.getElementById('stores-metric-total');
@@ -9012,6 +9147,7 @@ async function renderStoresHub() {
     businesses.forEach(b => {
       const isCurrent = activeBiz && activeBiz.id === b.id;
       const lic = licenses.find(l => l.businessId === b.id && l.status === 'Active') || licenses.find(l => l.businessId === b.id);
+      const isStopped = !!(b.isSuspended || (lic && lic.status === 'Revoked'));
       const storeOrders = orders.filter(o => o.businessId === b.id || (!o.businessId && b.id === 'default'));
       const storeRev = storeOrders.reduce((sum, o) => sum + (parseInt(String(o.amount || '0').replace(/\D/g, '')) || 0), 0);
 
@@ -9043,8 +9179,12 @@ async function renderStoresHub() {
         <td>
           ${lic ? `
             <div style="font-family:\'JetBrains Mono\',monospace;font-size:0.78rem;font-weight:700;color:var(--accent-purple);">${escapeHtml(lic.key)}</div>
-            <div style="font-size:0.72rem;color:${lic.status === 'Active' ? '#059669' : '#dc2626'};font-weight:600;">● ${escapeHtml(lic.status)} (${lic.daysLeft || 0}d left)</div>
-          ` : '<span style="font-size:0.76rem;color:var(--text-muted);">No key issued</span>'}
+            <div style="font-size:0.72rem;color:${isStopped ? '#ef4444' : (lic.status === 'Active' ? '#059669' : '#f59e0b')};font-weight:700;">
+              ${isStopped ? '⛔ Stopped' : `● ${escapeHtml(lic.status)} (${lic.daysLeft || 0}d left)`}
+            </div>
+          ` : (isStopped
+            ? '<span style="font-size:0.76rem;color:#ef4444;font-weight:700;">⛔ Stopped</span>'
+            : '<span style="font-size:0.76rem;color:var(--text-muted);">No key issued</span>')}
         </td>
         <td>
           <div style="font-weight:700;font-size:0.86rem;color:var(--accent-emerald);">Rs. ${storeRev.toLocaleString()}</div>
@@ -9056,6 +9196,10 @@ async function renderStoresHub() {
             <button class="btn-secondary" style="padding:4px 9px;font-size:0.76rem;background:#eff6ff;color:#1e40af;border-color:#bfdbfe;" onclick="openStoreInNewTab(\'${escapeHtml(b.id)}\')">🌐 Open</button>
             <button class="btn-secondary" style="padding:4px 9px;font-size:0.76rem;" onclick="openClientPortalInNewTab(\'${escapeHtml(b.id)}\')">📱 Portal</button>
             <button class="btn-secondary" style="padding:4px 9px;font-size:0.76rem;" onclick="openEditStoreModal(\'${escapeHtml(b.id)}\')">✏️ Edit</button>
+            ${b.id !== 'weddingarts' ? `
+              <button class="btn-secondary" style="padding:4px 9px;font-size:0.76rem;color:#38bdf8;border-color:rgba(56,189,248,0.4);" onclick="quickExtendStorePackage(\'${escapeHtml(b.id)}\', 30)" title="Extend package by 30 days">⏳ +30d</button>
+              <button class="btn-secondary" style="padding:4px 9px;font-size:0.76rem;color:${isStopped ? '#10b981' : '#f59e0b'};border-color:${isStopped ? 'rgba(16,185,129,0.45)' : 'rgba(245,158,11,0.45)'};" onclick="quickToggleStorePackage(\'${escapeHtml(b.id)}\', \'${isStopped ? 'resume' : 'stop'}\')">${isStopped ? '▶️ Resume' : '⏸️ Stop'}</button>
+            ` : ''}
             <button class="btn-secondary" style="padding:4px 9px;font-size:0.76rem;color:#dc2626;border-color:#fecaca;" onclick="deleteSpecificStore(\'${escapeHtml(b.id)}\')">🗑️</button>
           </div>
         </td>
