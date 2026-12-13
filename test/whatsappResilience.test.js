@@ -1038,3 +1038,51 @@ test('WhatsApp Resilience #14: Uppercase audio/L16;codec=pcm;rate=24000 transcod
   assert.equal(out.buffer.slice(0, 4).toString('ascii'), 'OggS');
   assert.ok(out.buffer.length > 100);
 });
+
+test('WhatsApp Resilience #15: Fast-boot WA version dedup+timeout, parallel boot, isReconnecting status, and parallel Portal overview', async () => {
+  const vm = require('node:vm');
+  const waManager = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const { WhatsAppAccountSession, resolveLiveWaVersion } = waManager;
+
+  // 1. Single-flight + timeout falls back swiftly when upstream stalls
+  let fetchCalls = 0;
+  const stallingFetcher = () => {
+    fetchCalls += 1;
+    return new Promise(() => {}); // never resolves
+  };
+  const [v1, v2] = await Promise.all([
+    resolveLiveWaVersion(true, stallingFetcher, 60),
+    resolveLiveWaVersion(false, stallingFetcher, 60)
+  ]);
+  assert.equal(fetchCalls, 1, 'Concurrent resolveLiveWaVersion calls must share one in-flight lookup');
+  assert.ok(Array.isArray(v1) && v1.length === 3);
+  assert.deepEqual(v1, v2);
+
+  // 2. getStatus() exposes isReconnecting accurately
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-reconn-flag-'));
+  const sess = new WhatsAppAccountSession('wa_reconn_flag_test', 'Reconn Line', tmpDir, waManager, null);
+  try {
+    assert.equal(sess.getStatus().isReconnecting, false);
+    fs.writeFileSync(path.join(tmpDir, 'creds.json'), JSON.stringify({ me: { id: '94762107803:1@s.whatsapp.net' } }));
+    assert.equal(sess.getStatus().isReconnecting, true, 'Offline session with paired creds must expose isReconnecting=true');
+    sess.connected = true;
+    assert.equal(sess.getStatus().isReconnecting, false);
+  } finally {
+    sess.isDestroyed = true;
+    sess.destroyCachesAndTimers();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. Parallel boot & Portal overview/Reconnecting UI compile cleanly
+  const waSrc = fs.readFileSync(path.join(SERVER_DIR, 'whatsapp.js'), 'utf8');
+  assert.ok(waSrc.includes('await Promise.allSettled(startJobs)'), 'waEngine.start() must boot all accounts in parallel');
+
+  const portalHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'portal.html'), 'utf8');
+  const scripts = [];
+  const regex = /<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = regex.exec(portalHtml)) !== null) scripts.push(match[1]);
+  assert.doesNotThrow(() => new vm.Script(scripts.join('\n;\n')), 'portal.html must compile cleanly');
+  assert.ok(portalHtml.includes("fetch('/api/analytics')") && portalHtml.includes('Promise.all(['), 'Portal fetchOverview must fetch in parallel');
+  assert.ok(portalHtml.includes('🔄 Reconnecting...'), 'Portal must show Reconnecting indicator while WA line reconnects');
+});

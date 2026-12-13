@@ -5900,9 +5900,13 @@ async function fetchOverview() {
   if (_overviewFetching) return;
   _overviewFetching = true;
   try {
-    const res = await fetch('/api/analytics');
-    const data = await res.json();
-    if (data.ok) {
+    const [data, waData, ordData] = await Promise.all([
+      fetch('/api/analytics').then(r => r.json()).catch(() => ({})),
+      fetch('/api/whatsapp/accounts').then(r => r.json()).catch(() => ({})),
+      fetch('/api/orders').then(r => r.json()).catch(() => ({}))
+    ]);
+
+    if (data && data.ok) {
       const a = data.analytics;
       document.getElementById('metric-revenue').textContent = a.revenueLKR || '0';
       document.getElementById('metric-orders').textContent = a.totalOrders || '0';
@@ -5911,7 +5915,7 @@ async function fetchOverview() {
       document.getElementById('metric-store-name').textContent = a.activeBusiness || activeBiz?.name || 'STORE';
     }
 
-    if (data.roi) {
+    if (data && data.roi) {
       const r = data.roi;
       const chatsEl = document.getElementById('roi-weekly-chats');
       if (chatsEl) chatsEl.textContent = r.weeklyConversations;
@@ -5982,33 +5986,30 @@ async function fetchOverview() {
 
     let waConnectedForOnboarding = false;
     // Update WhatsApp Cloud Engine Card in Overview
-    try {
-      const waRes = await fetch('/api/whatsapp/accounts');
-      const waData = await waRes.json();
-      if (waData.ok && waData.accounts && waData.accounts.length > 0) {
-        waConnectedForOnboarding = waData.accounts.some(x => x && x.connected);
-        const acc = waData.accounts[0];
-        const phoneEl = document.getElementById('overview-wa-phone');
-        const badgeEl = document.getElementById('overview-wa-badge');
-        const botEl = document.getElementById('overview-wa-bot');
-        if (phoneEl) phoneEl.textContent = acc.phoneNumber ? `+${acc.phoneNumber}` : 'Primary Account (Scan to link)';
-        if (badgeEl) {
-          badgeEl.textContent = acc.connected ? '🟢 Active Cloud' : (acc.hasQr ? '🟡 Ready to Scan' : '🔴 Disconnected');
-          badgeEl.style.background = acc.connected ? '#ecfdf5' : '#fffbeb';
-          badgeEl.style.color = acc.connected ? '#047857' : '#b45309';
-          badgeEl.style.borderColor = acc.connected ? '#a7f3d0' : '#fde68a';
-        }
-        if (botEl) botEl.textContent = acc.botActive !== false ? 'Active 24/7' : 'Paused';
+    if (waData && waData.ok && waData.accounts && waData.accounts.length > 0) {
+      waConnectedForOnboarding = waData.accounts.some(x => x && x.connected);
+      const acc = waData.accounts[0];
+      const isReconnecting = !acc.connected && !acc.hasQr && (acc.isReconnecting || /reconnect|init|restor|overlap/i.test(acc.statusText || ''));
+      const phoneEl = document.getElementById('overview-wa-phone');
+      const badgeEl = document.getElementById('overview-wa-badge');
+      const botEl = document.getElementById('overview-wa-bot');
+      if (phoneEl) phoneEl.textContent = acc.phoneNumber ? `+${acc.phoneNumber}` : 'Primary Account (Scan to link)';
+      if (badgeEl) {
+        badgeEl.textContent = acc.connected
+          ? '🟢 Active Cloud'
+          : (acc.hasQr ? '🟡 Ready to Scan' : (isReconnecting ? '🔄 Reconnecting...' : '🔴 Disconnected'));
+        badgeEl.style.background = acc.connected ? '#ecfdf5' : (acc.hasQr || isReconnecting ? '#fffbeb' : '#fef2f2');
+        badgeEl.style.color = acc.connected ? '#047857' : (acc.hasQr || isReconnecting ? '#b45309' : '#b91c1c');
+        badgeEl.style.borderColor = acc.connected ? '#a7f3d0' : (acc.hasQr || isReconnecting ? '#fde68a' : '#fecaca');
       }
-    } catch (e) { /* ignore */ }
+      if (botEl) botEl.textContent = acc.botActive !== false ? 'Active 24/7' : 'Paused';
+    }
 
     if (typeof updatePortalOnboardingChecklist === 'function') {
       updatePortalOnboardingChecklist(waConnectedForOnboarding);
     }
 
-    const ordRes = await fetch('/api/orders');
-    const ordData = await ordRes.json();
-    if (ordData.ok) {
+    if (ordData && ordData.ok) {
       allOrders = ordData.orders || [];
       renderOrdersOverview(allOrders.slice(0, 5));
       renderOrdersFull(allOrders);
@@ -8483,16 +8484,17 @@ async function fetchWhatsAppStatus() {
       return;
     }
 
-    const accountsHash = JSON.stringify(data.accounts.map(a => ({ id: a.id, connected: a.connected, phone: a.phoneNumber, botActive: a.botActive, hasQr: !!a.qrDataUrl, code: a.pairingCode })));
+    const accountsHash = JSON.stringify(data.accounts.map(a => ({ id: a.id, connected: a.connected, isReconnecting: !!a.isReconnecting, statusText: a.statusText || '', phone: a.phoneNumber, botActive: a.botActive, hasQr: !!a.qrDataUrl, code: a.pairingCode })));
 
     if (accountsHash !== lastWaAccountsHash || grid.children.length === 0) {
       lastWaAccountsHash = accountsHash;
       grid.innerHTML = data.accounts.map(acc => {
         const isConn = acc.connected;
-        const statusColor = isConn ? '#047857' : (acc.hasQr ? '#b45309' : '#b91c1c');
-        const statusBg = isConn ? 'var(--accent-emerald-light)' : (acc.hasQr ? 'var(--accent-amber-light)' : 'var(--accent-rose-light)');
-        const statusBorder = isConn ? 'var(--accent-emerald-border)' : (acc.hasQr ? '#fde68a' : '#fecaca');
-        const statusLabel = isConn ? `🟢 Connected (+${acc.phoneNumber || ''})` : (acc.hasQr ? '🟡 Ready to Scan' : '🔴 Disconnected');
+        const isReconnecting = !isConn && !acc.hasQr && (acc.isReconnecting || /reconnect|init|restor|overlap/i.test(acc.statusText || ''));
+        const statusColor = isConn ? '#047857' : ((acc.hasQr || isReconnecting) ? '#b45309' : '#b91c1c');
+        const statusBg = isConn ? 'var(--accent-emerald-light)' : ((acc.hasQr || isReconnecting) ? 'var(--accent-amber-light)' : 'var(--accent-rose-light)');
+        const statusBorder = isConn ? 'var(--accent-emerald-border)' : ((acc.hasQr || isReconnecting) ? '#fde68a' : '#fecaca');
+        const statusLabel = isConn ? `🟢 Connected (+${acc.phoneNumber || ''})` : (acc.hasQr ? '🟡 Ready to Scan' : (isReconnecting ? '🔄 Reconnecting...' : '🔴 Disconnected'));
 
         return `
           <div style="background: #10121b;border:1px solid ${statusBorder};border-radius:16px;padding:20px;position:relative;box-shadow:var(--shadow-sm);">

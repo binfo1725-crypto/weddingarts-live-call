@@ -145,32 +145,50 @@ if (!fs.existsSync(MULTI_AUTH_DIR)) {
 const FALLBACK_WA_VERSION = [2, 3000, 1057578925];
 let _cachedWaVersion = null;
 let _cachedWaVersionAt = 0;
+let _waVersionPromise = null;
 
-async function resolveLiveWaVersion(forceRefresh = false) {
+async function resolveLiveWaVersion(forceRefresh = false, fetcher = fetchLatestWaWebVersion, timeoutMs = 4000) {
   const now = Date.now();
   if (!forceRefresh && _cachedWaVersion && (now - _cachedWaVersionAt) < 30 * 60 * 1000) {
     return _cachedWaVersion;
   }
-  try {
-    const live = await fetchLatestWaWebVersion({
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
-        'Accept': '*/*'
-      }
-    });
-    if (live && Array.isArray(live.version) && live.version.length === 3 && live.isLatest) {
-      _cachedWaVersion = live.version;
-      _cachedWaVersionAt = now;
-      console.log(`[whatsapp] Resolved live WA Web version: [${live.version.join(', ')}]`);
-      return live.version;
-    }
-  } catch (e) {
-    console.warn('[whatsapp] fetchLatestWaWebVersion warning:', e.message);
+  if (!forceRefresh && _waVersionPromise) {
+    return _waVersionPromise;
   }
-  console.warn(`[whatsapp] Using verified fallback WA Web version: [${FALLBACK_WA_VERSION.join(', ')}]`);
-  _cachedWaVersion = FALLBACK_WA_VERSION;
-  _cachedWaVersionAt = now;
-  return FALLBACK_WA_VERSION;
+
+  _waVersionPromise = (async () => {
+    let timer = null;
+    try {
+      const fetchPromise = fetcher({
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+          'Accept': '*/*'
+        }
+      });
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`WA Web version lookup timed out after ${timeoutMs}ms`)), timeoutMs);
+        if (timer && timer.unref) timer.unref();
+      });
+      const live = await Promise.race([fetchPromise, timeoutPromise]);
+      if (live && Array.isArray(live.version) && live.version.length === 3 && live.isLatest) {
+        _cachedWaVersion = live.version;
+        _cachedWaVersionAt = Date.now();
+        console.log(`[whatsapp] Resolved live WA Web version: [${live.version.join(', ')}]`);
+        return live.version;
+      }
+    } catch (e) {
+      console.warn('[whatsapp] fetchLatestWaWebVersion warning:', e.message);
+    } finally {
+      if (timer) clearTimeout(timer);
+      _waVersionPromise = null;
+    }
+    console.warn(`[whatsapp] Using verified fallback WA Web version: [${FALLBACK_WA_VERSION.join(', ')}]`);
+    _cachedWaVersion = _cachedWaVersion || FALLBACK_WA_VERSION;
+    _cachedWaVersionAt = Date.now();
+    return _cachedWaVersion;
+  })();
+
+  return _waVersionPromise;
 }
 
 // ─── Individual WhatsApp Account Session ─────────────────────────────────────
@@ -472,8 +490,10 @@ class WhatsAppAccountSession {
           if (isReplaced) {
             if (this.replacedRetries < 6) {
               this.replacedRetries += 1;
-              const waitReplacedMs = Math.min(45000, 12000 * this.replacedRetries);
-              this.statusText = `Connection overlap detected — auto-reconnecting in ${Math.round(waitReplacedMs / 1000)}s (${this.replacedRetries}/6)...`;
+              const waitReplacedMs = (this.replacedRetries === 1 && process.uptime() < 120)
+                ? 3500
+                : Math.min(45000, 12000 * this.replacedRetries);
+              this.statusText = `Connection overlap detected — auto-reconnecting in ${Math.max(1, Math.round(waitReplacedMs / 1000))}s (${this.replacedRetries}/6)...`;
               this.syncDb();
               this._scheduleReconnect(waitReplacedMs, `connectionReplaced-${this.replacedRetries}`);
               return;
@@ -1875,11 +1895,13 @@ class WhatsAppAccountSession {
 
 
   getStatus() {
+    const isReconnecting = Boolean(!this.connected && !this._manualLogout && (this.isStarting || this._reconnectTimer || this._hasSavedCreds()));
     return {
       id: this.id,
       label: this.label,
       businessId: this.businessId,
       connected: this.connected,
+      isReconnecting,
       phoneNumber: this.phoneNumber,
       botActive: this.botActive,
       statusText: this.statusText,
@@ -1958,15 +1980,20 @@ class MultiAccountWhatsAppManager {
     console.log('[whatsapp-manager] Starting Multi-Account WhatsApp Engine...');
     this.initWarmer();
 
+    // Pre-warm live WA Web version once (capped at 4s) so all sessions boot in parallel immediately
+    await resolveLiveWaVersion().catch(() => FALLBACK_WA_VERSION);
+
+    const startJobs = [];
+
     // 1. Primary Account (default) — Super Admin line
     if (!this.sessions.has('default')) {
       const primaryBiz = db.getActiveBusiness();
       const primarySession = new WhatsAppAccountSession('default', 'Primary Business Line', DEFAULT_AUTH_DIR, this, primaryBiz.id);
       this.sessions.set('default', primarySession);
-      await primarySession.start();
+      startJobs.push(primarySession.start());
     }
 
-    // 2. Load any extra registered accounts from DB
+    // 2. Load any extra registered accounts from DB and start concurrently
     const savedAccounts = db.getWhatsAppAccounts();
     for (const acc of savedAccounts) {
       if (acc.id !== 'default' && !this.sessions.has(acc.id)) {
@@ -1975,8 +2002,12 @@ class MultiAccountWhatsAppManager {
         session.phoneNumber = acc.phoneNumber || null;
         session.botActive = acc.botActive !== false;
         this.sessions.set(acc.id, session);
-        session.start();
+        startJobs.push(session.start());
       }
+    }
+
+    if (startJobs.length > 0) {
+      await Promise.allSettled(startJobs);
     }
   }
 
@@ -2917,4 +2948,5 @@ const waManager = new MultiAccountWhatsAppManager();
 waManager.WhatsAppAccountSession = WhatsAppAccountSession;
 waManager.SimpleTtlCache = SimpleTtlCache;
 waManager.AsyncSemaphore = AsyncSemaphore;
+waManager.resolveLiveWaVersion = resolveLiveWaVersion;
 module.exports = waManager;
