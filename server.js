@@ -204,9 +204,9 @@ const GEMINI_TEXT_MODELS = [
 ];
 const modelUnavailableUntil = new Map(); // model -> epoch ms (skip 404 models for 30m)
 const GEMINI_TTS_MODELS = [
+  'gemini-2.5-flash-preview-tts',
   'gemini-3.8-flash-tts',
-  'gemini-3.8-flash-lite-tts',
-  'gemini-2.5-flash-preview-tts'
+  'gemini-3.8-flash-lite-tts'
 ];
 const VOICE_NAME = 'Leda'; // Exact soft, youthful, warm female voice profile from the app
 
@@ -4262,7 +4262,8 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
     const cleanReqAcc = (accountId && (!isTenant || accountId !== 'default')) ? accountId : '';
     const existingAcc = (existing && existing.accountId && (!isTenant || existing.accountId !== 'default')) ? existing.accountId : '';
     const targetAccId = cleanReqAcc || existingAcc || (isTenant && bId ? ('wa_' + bId) : 'default');
-    const targetJid = (existing && existing.remoteJid) || (chatId.includes('@') ? chatId : (chatId.length > 13 ? (chatId + '@lid') : chatId));
+    const chatIdStr = String(chatId || '');
+    const targetJid = (existing && existing.remoteJid) || (chatIdStr.includes('@') ? chatIdStr : (chatIdStr.length > 13 ? (chatIdStr + '@lid') : chatIdStr));
 
     const match = /^data:([^;]+);base64,(.+)$/s.exec(String(base64Data));
     const cleanMime = (mimeType || (match && match[1]) || (mediaType === 'audio' ? 'audio/ogg; codecs=opus' : 'image/jpeg')).trim();
@@ -4272,24 +4273,35 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Media payload must be between 1 byte and 6MB.' });
     }
 
+    const mediaBizId = bId || existing?.businessId || null;
     let sendRes = { ok: false, error: 'WhatsApp engine unavailable' };
     if (waEngine) {
       if (mediaType === 'image') {
-        sendRes = await waEngine.sendImageMessage(targetJid, mediaBuf, targetAccId, caption || '');
+        sendRes = await waEngine.sendImageMessage(targetJid, mediaBuf, targetAccId, caption || '', { businessId: mediaBizId });
       } else if (mediaType === 'audio') {
-        sendRes = await waEngine.sendVoiceMessage(targetJid, mediaBuf, targetAccId, true, cleanMime, (existing && existing.remoteJidAlt) || null);
+        sendRes = await waEngine.sendVoiceMessage(targetJid, mediaBuf, targetAccId, true, cleanMime, (existing && existing.remoteJidAlt) || null, { businessId: mediaBizId });
       } else {
         return res.status(400).json({ ok: false, error: 'Unsupported mediaType' });
       }
     }
 
-    const savedCloud = await mediaStore.saveMedia(mediaBuf, cleanMime, {
+    const storedBuf = (mediaType === 'audio' && sendRes && Buffer.isBuffer(sendRes.preparedBuffer) && sendRes.preparedBuffer.length > 0)
+      ? sendRes.preparedBuffer
+      : mediaBuf;
+    const storedMime = (mediaType === 'audio' && sendRes && sendRes.mimeType)
+      ? sendRes.mimeType
+      : cleanMime;
+    const storedB64 = storedBuf === mediaBuf ? rawB64 : storedBuf.toString('base64');
+
+    const savedCloud = await mediaStore.saveMedia(storedBuf, storedMime, {
       businessId: bId,
       chatId,
       mediaType,
       sender: 'agent'
     });
 
+    const whatsappDelivered = Boolean(sendRes && sendRes.ok);
+    const whatsappError = !whatsappDelivered ? (sendRes?.error || 'WhatsApp delivery failed') : undefined;
     const displayMsg = mediaType === 'image'
       ? (caption ? `📷 ${caption}` : '📷 [Agent Sent Image]')
       : '🎤 [Agent Sent Voice Note]';
@@ -4302,27 +4314,31 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
       bId,
       mediaType === 'image'
         ? {
-            accountId: targetAccId,
-            remoteJid: targetJid,
+            accountId: sendRes?.accountId || targetAccId,
+            remoteJid: sendRes?.jid || targetJid,
             mediaUrl: savedCloud.ok ? savedCloud.url : null,
-            imageBase64: rawB64.length <= 250000 ? rawB64 : null,
-            imageMimeType: cleanMime
+            imageBase64: storedB64.length <= 250000 ? storedB64 : null,
+            imageMimeType: storedMime,
+            whatsappDelivered,
+            whatsappError
           }
         : {
-            accountId: targetAccId,
-            remoteJid: targetJid,
+            accountId: sendRes?.accountId || targetAccId,
+            remoteJid: sendRes?.jid || targetJid,
             mediaUrl: savedCloud.ok ? savedCloud.url : null,
-            audioBase64: rawB64.length <= 250000 ? rawB64 : null,
-            mimeType: cleanMime
+            audioBase64: storedB64.length <= 250000 ? storedB64 : null,
+            mimeType: storedMime,
+            whatsappDelivered,
+            whatsappError
           }
     );
 
     res.json({
       ok: true,
-      delivered: !!(sendRes && sendRes.ok),
-      whatsappDelivered: !!(sendRes && sendRes.ok),
-      whatsappError: !(sendRes && sendRes.ok) ? (sendRes?.error || 'WhatsApp delivery failed') : undefined,
-      deliveryError: (sendRes && !sendRes.ok) ? sendRes.error : null,
+      delivered: whatsappDelivered,
+      whatsappDelivered,
+      whatsappError,
+      deliveryError: !whatsappDelivered ? whatsappError : null,
       ...result
     });
   } catch (e) {
@@ -6646,7 +6662,7 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
               modelUnavailableUntil.set(model, Date.now() + 2 * 60 * 1000);
               break;
             }
-            if (data.error.code === 401 || data.error.code === 403) {
+            if (data.error.code === 401 || data.error.code === 403 || data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED') {
               markKeyCooldown(key, 15 * 60 * 1000);
             }
             continue;
@@ -6678,11 +6694,13 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
               finalBase64 = Buffer.concat([wavHeader, rawBuf]).toString('base64');
               finalMime = 'audio/wav';
             }
-            if (cacheEnabled && cacheKey) {
-              const oggForCache = await transcodeToWhatsAppOggOpus(Buffer.from(finalBase64, 'base64'), finalMime).catch(() => null);
-              if (oggForCache && oggForCache.ptt && oggForCache.buffer) {
+            const oggForCache = await transcodeToWhatsAppOggOpus(Buffer.from(finalBase64, 'base64'), finalMime).catch(() => null);
+            if (oggForCache && oggForCache.ptt && oggForCache.buffer) {
+              if (cacheEnabled && cacheKey) {
                 setCachedTtsOgg(cacheKey, oggForCache.buffer);
               }
+              finalBase64 = oggForCache.buffer.toString('base64');
+              finalMime = 'audio/ogg; codecs=opus';
             }
             recordAiLog({
               category: 'tts',

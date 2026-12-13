@@ -7415,7 +7415,7 @@ async function toggleInboxVoiceRecording() {
 
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mimePref = ['audio/ogg; codecs=opus', 'audio/webm; codecs=opus', 'audio/webm'].find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
+    const mimePref = ['audio/ogg; codecs=opus', 'audio/webm; codecs=opus', 'audio/webm', 'audio/mp4'].find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
     inboxAudioChunks = [];
     inboxMediaRecorder = mimePref ? new MediaRecorder(stream, { mimeType: mimePref }) : new MediaRecorder(stream);
 
@@ -7443,6 +7443,10 @@ async function toggleInboxVoiceRecording() {
         btn.textContent = '🎤 Voice';
       }
       const blob = new Blob(inboxAudioChunks, { type: inboxMediaRecorder.mimeType || 'audio/webm' });
+      if (!inboxAudioChunks.length || blob.size < 200) {
+        alert('Voice note too short. Please hold/record for at least 1 second.');
+        return;
+      }
       const activeChat = (allChats || []).find(c => c.id === activeChatId);
       const reader = new FileReader();
       reader.onload = async (ev) => {
@@ -7452,7 +7456,7 @@ async function toggleInboxVoiceRecording() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               chatId: activeChatId,
-              accountId: activeChat?.accountId || undefined,
+              accountId: activeChat?.accountId || '',
               mediaType: 'audio',
               base64Data: ev.target.result,
               mimeType: blob.type || 'audio/ogg; codecs=opus'

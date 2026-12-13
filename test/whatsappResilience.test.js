@@ -555,3 +555,140 @@ test('WhatsApp Resilience #8: Auto-reply recovers from AI error and clears compo
     db.save = origSave;
   }
 });
+
+test('WhatsApp Resilience #9: Scoped media (voice/image/doc) never leaks across stores & /api/chats/send-media persists delivery status', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const waManager = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevDataSnapshot = JSON.parse(JSON.stringify(db.data));
+
+  const prevDefault = waManager.sessions.get('default');
+  const prevStoreB = waManager.sessions.get('wa_store_b_iso');
+  const prevStoreA2 = waManager.sessions.get('acc_store_a_2');
+  const createdMediaIds = [];
+  let srv;
+
+  try {
+    let defaultCalls = 0;
+    let storeBCalls = 0;
+    let storeA2Calls = 0;
+
+    waManager.sessions.set('default', {
+      id: 'default',
+      businessId: 'weddingarts',
+      connected: true,
+      sendVoiceMessage: async () => { defaultCalls += 1; return { ok: true }; },
+      sendImageMessage: async () => { defaultCalls += 1; return { ok: true }; },
+      sendDocumentMessage: async () => { defaultCalls += 1; return { ok: true }; }
+    });
+    waManager.sessions.set('wa_store_b_iso', {
+      id: 'wa_store_b_iso',
+      businessId: 'store_b_iso',
+      connected: true,
+      sendVoiceMessage: async () => { storeBCalls += 1; return { ok: true }; },
+      sendImageMessage: async () => { storeBCalls += 1; return { ok: true }; },
+      sendDocumentMessage: async () => { storeBCalls += 1; return { ok: true }; }
+    });
+
+    const dummyBuf = Buffer.from('OggS_fake_opus_payload');
+
+    // 1. Store A has NO connected session -> MUST NOT leak to default or store_b_iso!
+    const vFail = await waManager.sendVoiceMessage('94770001122', dummyBuf, 'wa_store_a_iso', true, 'audio/ogg; codecs=opus', null, { businessId: 'store_a_iso' });
+    const iFail = await waManager.sendImageMessage('94770001122', dummyBuf, 'wa_store_a_iso', 'hi', { businessId: 'store_a_iso' });
+    const dFail = await waManager.sendDocumentMessage('94770001122', dummyBuf, 'inv.pdf', '', 'wa_store_a_iso', { businessId: 'store_a_iso' });
+    assert.equal(vFail.ok, false);
+    assert.equal(iFail.ok, false);
+    assert.equal(dFail.ok, false);
+    assert.equal(defaultCalls, 0, 'Must NEVER leak media to default line');
+    assert.equal(storeBCalls, 0, 'Must NEVER leak media to another store line');
+
+    // 2. When Store A has secondary connected session acc_store_a_2 -> fails over to Store A line cleanly!
+    waManager.sessions.set('acc_store_a_2', {
+      id: 'acc_store_a_2',
+      businessId: 'store_a_iso',
+      connected: true,
+      sendVoiceMessage: async () => {
+        storeA2Calls += 1;
+        return { ok: true, id: 'v_a2', mimeType: 'audio/ogg; codecs=opus', preparedBuffer: dummyBuf };
+      },
+      sendImageMessage: async () => { storeA2Calls += 1; return { ok: true, id: 'i_a2' }; },
+      sendDocumentMessage: async () => { storeA2Calls += 1; return { ok: true, id: 'd_a2' }; }
+    });
+
+    const vOk = await waManager.sendVoiceMessage('94770001122', dummyBuf, 'wa_store_a_iso', true, 'audio/ogg; codecs=opus', null, { businessId: 'store_a_iso' });
+    const iOk = await waManager.sendImageMessage('94770001122', dummyBuf, 'wa_store_a_iso', 'hi', { businessId: 'store_a_iso' });
+    const dOk = await waManager.sendDocumentMessage('94770001122', dummyBuf, 'inv.pdf', '', 'wa_store_a_iso', { businessId: 'store_a_iso' });
+    assert.equal(vOk.ok, true);
+    assert.equal(iOk.ok, true);
+    assert.equal(dOk.ok, true);
+    assert.equal(storeA2Calls, 3);
+    assert.equal(defaultCalls, 0);
+
+    // 3. HTTP /api/chats/send-media persists whatsappDelivered & whatsappError cleanly
+    db.saveBusiness({ id: 'store_a_iso', name: 'Store A Voice', subscriptionPlan: 'enterprise' });
+    const staffUsername = 'voice_iso_owner_' + String(Date.now()).slice(-4);
+    db.addStaff({
+      id: 'stf_voice_iso',
+      name: 'Voice Owner',
+      username: staffUsername,
+      password: 'VoicePassword123!',
+      role: 'admin',
+      businessId: 'store_a_iso'
+    });
+    db.addChatMessage('94778889900', 'customer', 'Send voice', 'Voice Cust', '94778889900', 'store_a_iso', { accountId: 'default' });
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const loginRes = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.120' },
+      body: JSON.stringify({ username: staffUsername, password: 'VoicePassword123!' })
+    });
+    const { token } = await loginRes.json();
+
+    const mediaRes = await fetch(`${base}/api/chats/send-media`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': token },
+      body: JSON.stringify({
+        chatId: '94778889900',
+        accountId: 'default',
+        mediaType: 'audio',
+        base64Data: 'data:audio/webm;base64,' + dummyBuf.toString('base64'),
+        mimeType: 'audio/webm'
+      })
+    });
+    assert.equal(mediaRes.status, 200);
+    const mediaData = await mediaRes.json();
+    assert.equal(mediaData.ok, true);
+    assert.equal(mediaData.whatsappDelivered, true);
+
+    const savedChat = db.getChat('94778889900');
+    const lastMsg = savedChat.messages[savedChat.messages.length - 1];
+    assert.equal(lastMsg.whatsappDelivered, true);
+    assert.equal(lastMsg.mimeType, 'audio/ogg; codecs=opus');
+    if (lastMsg.mediaUrl && lastMsg.mediaUrl.startsWith('/api/media/')) {
+      createdMediaIds.push(lastMsg.mediaUrl.split('/').pop());
+    }
+  } finally {
+    if (prevDefault) waManager.sessions.set('default', prevDefault);
+    else waManager.sessions.delete('default');
+    if (prevStoreB) waManager.sessions.set('wa_store_b_iso', prevStoreB);
+    else waManager.sessions.delete('wa_store_b_iso');
+    if (prevStoreA2) waManager.sessions.set('acc_store_a_2', prevStoreA2);
+    else waManager.sessions.delete('acc_store_a_2');
+    for (const id of createdMediaIds) {
+      for (const ext of ['.bin', '.json']) {
+        try { fs.unlinkSync(path.join(SERVER_DIR, 'data', 'media', `${id}${ext}`)); } catch (_) {}
+      }
+    }
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    for (const k of Object.keys(db.data)) delete db.data[k];
+    Object.assign(db.data, prevDataSnapshot);
+    db.save = origSave;
+  }
+});

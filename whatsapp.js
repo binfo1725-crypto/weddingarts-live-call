@@ -1231,6 +1231,7 @@ class WhatsAppAccountSession {
               if (voiceAudioBase64) {
                 let voiceSendRes = { ok: false, error: 'Voice send failed' };
                 try {
+                  await this._waitForConnectionReady(5500);
                   try {
                     await this.sock.sendPresenceUpdate('recording', remoteJid);
                     await delay(400);
@@ -1258,13 +1259,14 @@ class WhatsAppAccountSession {
                     businessId: activeBiz.id,
                     phone: senderPhone
                   }).catch(() => null);
+                  const hasSavedVoice = Boolean(savedAiVoice && savedAiVoice.ok && savedAiVoice.url);
                   const outVoiceB64 = preparedVoice.buffer.toString('base64');
-                  const inlineAiVoiceB64 = (!savedAiVoice || preparedVoice.buffer.length <= 250000) ? outVoiceB64 : null;
+                  const inlineAiVoiceB64 = (!hasSavedVoice || preparedVoice.buffer.length <= 250000) ? outVoiceB64 : null;
                   const anyDelivered = Boolean((voiceSendRes && voiceSendRes.ok) || (textFallbackRes && textFallbackRes.ok));
 
                   db.addChatMessage(senderPhone, 'ai', `🎙️ ${aiReply}`, senderName, senderPhone, activeBiz.id, {
                     accountId: this.id, accountPhone: this.phoneNumber || '', accountLabel: this.label || '', remoteJid: remoteJid, ...(remoteJidAlt ? { remoteJidAlt } : {}), channel: 'whatsapp',
-                    ...(savedAiVoice ? { mediaUrl: savedAiVoice.url } : {}),
+                    ...(hasSavedVoice ? { mediaUrl: savedAiVoice.url } : {}),
                     ...(inlineAiVoiceB64 ? { audioBase64: inlineAiVoiceB64 } : {}),
                     mimeType: preparedVoice.mimeType,
                     whatsappDelivered: anyDelivered,
@@ -1552,7 +1554,8 @@ class WhatsAppAccountSession {
   }
 
   async sendVoiceMessage(toPhone, audioBuffer, ptt = true, mimeType = 'audio/ogg; codecs=opus', fallbackJid = null) {
-    if (!this.sock || !this.connected) {
+    const isReady = await this._waitForConnectionReady(4500);
+    if (!this.sock || !isReady) {
       return { ok: false, error: `Account ${this.id} not connected` };
     }
     const jid = this.resolveJid(toPhone);
@@ -1575,7 +1578,7 @@ class WhatsAppAccountSession {
       } else {
         console.error(`[whatsapp-acc:${this.id}] Send voice failed to ${res.jid}:`, res.error);
       }
-      return { ...res, transcoded: prepared.transcoded, mimeType: prepared.mimeType };
+      return { ...res, transcoded: prepared.transcoded, mimeType: prepared.mimeType, preparedBuffer: prepared.buffer };
     } catch (e) {
       return { ok: false, error: e.message };
     }
@@ -2291,32 +2294,50 @@ class MultiAccountWhatsAppManager {
     }
   }
 
-  async sendVoiceMessage(toPhone, audioBuffer, accountId = null, ptt = true, mimeType = 'audio/ogg; codecs=opus', fallbackJid = null) {
-    let session = accountId ? this.sessions.get(accountId) : null;
-    if (!session) {
-      for (const [, s] of this.sessions.entries()) {
-        if (s.connected) {
-          session = s;
-          break;
+  _resolveScopedMediaSession(accountId = null, targetBizId = null) {
+    if (accountId) {
+      const direct = this.sessions.get(accountId);
+      const canUseDirect = direct && (!targetBizId || accountId !== 'default' || direct.businessId === targetBizId);
+      if (canUseDirect && direct.connected) return direct;
+      if (targetBizId) {
+        for (const [, s] of this.sessions.entries()) {
+          if (s && s.businessId === targetBizId && s.connected) return s;
         }
+        return null;
       }
+      return canUseDirect ? direct : null;
     }
+    if (targetBizId) {
+      for (const [, s] of this.sessions.entries()) {
+        if (s && s.businessId === targetBizId && s.connected) return s;
+      }
+      return null;
+    }
+    const defaultSess = this.sessions.get('default');
+    if (defaultSess && defaultSess.connected) return defaultSess;
+    for (const [, s] of this.sessions.entries()) {
+      if (s && s.connected) return s;
+    }
+    return null;
+  }
+
+  async sendVoiceMessage(toPhone, audioBuffer, accountId = null, ptt = true, mimeType = 'audio/ogg; codecs=opus', fallbackJid = null, opts = {}) {
+    const targetBizId = opts && opts.businessId ? String(opts.businessId) : null;
+    const session = this._resolveScopedMediaSession(accountId, targetBizId);
     if (!session || !session.connected) {
-      return { ok: false, error: 'No connected WhatsApp account available' };
+      return {
+        ok: false,
+        error: targetBizId
+          ? 'No connected WhatsApp line found for this store.'
+          : (accountId ? `Requested WhatsApp line (${accountId}) is not connected.` : 'No connected WhatsApp account available')
+      };
     }
     return await session.sendVoiceMessage(toPhone, audioBuffer, ptt, mimeType, fallbackJid);
   }
 
-  async sendImageMessage(toPhone, imageInput, accountId = null, caption = '') {
-    let session = accountId ? this.sessions.get(accountId) : null;
-    if (!session) {
-      for (const [, s] of this.sessions.entries()) {
-        if (s.connected) {
-          session = s;
-          break;
-        }
-      }
-    }
+  async sendImageMessage(toPhone, imageInput, accountId = null, caption = '', opts = {}) {
+    const targetBizId = opts && opts.businessId ? String(opts.businessId) : null;
+    const session = this._resolveScopedMediaSession(accountId, targetBizId);
     let sendRes = { ok: false };
     if (session && session.connected) {
       sendRes = await session.sendImageMessage(toPhone, imageInput, caption);
@@ -2325,7 +2346,7 @@ class MultiAccountWhatsAppManager {
     }
 
     try {
-      const metaCfg = this._resolveMetaCfg(accountId);
+      const metaCfg = this._resolveMetaCfg(targetBizId ? ('wa_' + targetBizId) : accountId);
       if (metaCfg && metaCfg.enabled && metaCfg.phoneNumberId && metaCfg.token) {
         console.log('[whatsapp-manager] Triggering Meta Cloud API image fallback for ' + toPhone);
         return await this.sendMetaCloudImage(toPhone, imageInput, caption, metaCfg);
@@ -2334,22 +2355,20 @@ class MultiAccountWhatsAppManager {
       console.error('[whatsapp-manager] Meta Cloud image fallback error:', e.message);
     }
 
-    return sendRes.error ? sendRes : { ok: false, error: 'No connected WhatsApp account or Meta Cloud API available' };
+    return sendRes.error
+      ? sendRes
+      : { ok: false, error: targetBizId ? 'Store WhatsApp line and Meta Cloud API are not connected.' : 'No connected WhatsApp account or Meta Cloud API available' };
   }
 
-  // Send PDF document (with optional accountId target or round-robin)
-  async sendDocumentMessage(toPhone, docInput, fileName = 'Document.pdf', caption = '', accountId = null) {
-    let session = accountId ? this.sessions.get(accountId) : null;
-    if (!session) {
-      for (const [, s] of this.sessions.entries()) {
-        if (s.connected) {
-          session = s;
-          break;
-        }
-      }
-    }
+  // Send PDF document (with optional scoped store failover or system default)
+  async sendDocumentMessage(toPhone, docInput, fileName = 'Document.pdf', caption = '', accountId = null, opts = {}) {
+    const targetBizId = opts && opts.businessId ? String(opts.businessId) : null;
+    const session = this._resolveScopedMediaSession(accountId, targetBizId);
     if (!session || !session.connected) {
-      return { ok: false, error: 'No connected WhatsApp account available' };
+      return {
+        ok: false,
+        error: targetBizId ? 'No connected WhatsApp line found for this store.' : 'No connected WhatsApp account available'
+      };
     }
     return await session.sendDocumentMessage(toPhone, docInput, fileName, caption);
   }
