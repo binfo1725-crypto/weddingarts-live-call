@@ -1123,13 +1123,14 @@ class WhatsAppAccountSession {
                   (voiceModePre === 'auto' && isVoiceNote)
                 );
                   const resolvedStoreKeys = resolveStoreGeminiKeys(bizSettings, activeBiz);
+                  const isDirectAudioVoiceNote = Boolean(isVoiceNote && !isVoiceTranscribed && voiceWavBase64);
                   const tempSess = {
                   storeName: activeBiz.name,
                   businessId: activeBiz.id,
                   business: activeBiz,
                   customerName: senderName,
                   customerPhone: senderPhone,
-                  customerLang: quickLang,
+                  customerLang: isDirectAudioVoiceNote ? null : quickLang,
                   apiKey: resolvedStoreKeys[0] || '',
                   apiKeys: resolvedStoreKeys,
                   dataset: activeBiz.dataset,
@@ -1137,6 +1138,7 @@ class WhatsAppAccountSession {
                   isVoiceCall: false,
                   isCustomerImage: isImage,
                   isCustomerVoiceNote: isVoiceNote,
+                  isDirectAudioVoiceNote,
                   willReplyWithVoice,
                   customerAudioBase64: voiceWavBase64 || null,
                   customerAudioMime: voiceWavBase64 ? 'audio/wav' : null,
@@ -1661,7 +1663,7 @@ class WhatsAppAccountSession {
     return res;
   }
 
-  async sendVoiceMessage(toPhone, audioBuffer, ptt = true, mimeType = 'audio/ogg; codecs=opus', fallbackJid = null) {
+  async sendVoiceMessage(toPhone, audioBuffer, ptt = true, mimeType = 'audio/ogg; codecs=opus', fallbackJid = null, opts = {}) {
     const isReady = await this._waitForConnectionReady(4500);
     if (!this.sock || !isReady) {
       return { ok: false, error: `Account ${this.id} not connected` };
@@ -1676,11 +1678,14 @@ class WhatsAppAccountSession {
 
       const rawBuf = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer, 'base64');
       const prepared = await transcodeToWhatsAppOggOpus(rawBuf, mimeType);
+      if (!prepared.ptt && /webm/i.test(prepared.mimeType || '')) {
+        return { ok: false, error: 'Failed to transcode browser WebM audio to WhatsApp OGG/Opus format' };
+      }
       const res = await this.sendWithJidFallback(toPhone, async () => ({
         audio: prepared.buffer,
         mimetype: prepared.mimeType,
         ptt: ptt ? prepared.ptt : false
-      }), fallbackJid);
+      }), fallbackJid, { customerPhone: (opts && opts.customerPhone) || '' });
       if (res.ok) {
         console.log(`[whatsapp-acc:${this.id}] 🎙️ Sent voice message to ${res.jid} (${prepared.mimeType}, ptt=${ptt ? prepared.ptt : false}, transcoded=${prepared.transcoded}, bytes=${prepared.buffer.length})`);
       } else {
@@ -2438,7 +2443,7 @@ class MultiAccountWhatsAppManager {
           : (accountId ? `Requested WhatsApp line (${accountId}) is not connected.` : 'No connected WhatsApp account available')
       };
     }
-    return await session.sendVoiceMessage(toPhone, audioBuffer, ptt, mimeType, fallbackJid);
+    return await session.sendVoiceMessage(toPhone, audioBuffer, ptt, mimeType, fallbackJid, opts);
   }
 
   async sendImageMessage(toPhone, imageInput, accountId = null, caption = '', opts = {}) {

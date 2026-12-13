@@ -913,3 +913,112 @@ test('WhatsApp Resilience #12: Direct-audio voice note fallback resolves TTS lan
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('WhatsApp Resilience #13: Signed private voice URLs play in Portal, sendVoiceMessage forwards customerPhone, and STT/AudioMatch use Sinhala-safe models', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const mediaStore = require(path.join(SERVER_DIR, 'mediaStore.js'));
+  const waManager = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const { WhatsAppAccountSession } = waManager;
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevState = {
+    businesses: JSON.parse(JSON.stringify(db.data.businesses || [])),
+    licenses: JSON.parse(JSON.stringify(db.data.licenses || [])),
+    chats: JSON.parse(JSON.stringify(db.data.chats || []))
+  };
+
+  let srv;
+  let savedMediaId = null;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-signed-voice-'));
+  const sess = new WhatsAppAccountSession('wa_voice_dlv_test', 'Voice Dlv', tmpDir, waManager, 'voice_sign_biz');
+
+  try {
+    // 1. Private audio media returned in GET /api/chats?scope=store must be signed so <audio> plays without custom headers
+    db.data.businesses = [
+      ...(db.data.businesses || []),
+      { id: 'voice_sign_biz', name: 'Voice Sign Store', subscriptionPlan: 'enterprise', createdAt: new Date().toISOString() }
+    ];
+    db.data.licenses = [
+      ...(db.data.licenses || []),
+      {
+        key: 'KEY-VOICE-SIGN-1',
+        businessId: 'voice_sign_biz',
+        isActive: true,
+        expiresAt: new Date(Date.now() + 86400000 * 30).toISOString(),
+        plan: 'ENTERPRISE',
+        clientName: 'Voice Sign Store'
+      }
+    ];
+    const oggSample = Buffer.from('OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00OpusHead');
+    const saved = await mediaStore.saveMedia(oggSample, 'audio/ogg; codecs=opus', {
+      source: 'wa_voice_out',
+      businessId: 'voice_sign_biz',
+      sender: 'agent'
+    });
+    assert.equal(saved.ok, true);
+    savedMediaId = saved.id;
+
+    db.addChatMessage('94774445566', 'ai', '🎙️ ආයුබෝවන්!', 'Nimal', '94774445566', 'voice_sign_biz', {
+      accountId: 'wa_voice_sign_biz',
+      mediaUrl: saved.url,
+      audioBase64: oggSample.toString('base64'),
+      mimeType: 'audio/ogg; codecs=opus'
+    });
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const chatsRes = await fetch(`${base}/api/chats?scope=store`, {
+      headers: { 'x-license-key': 'KEY-VOICE-SIGN-1' }
+    });
+    assert.equal(chatsRes.status, 200);
+    const chatsJson = await chatsRes.json();
+    const voiceMsg = chatsJson.chats[0]?.messages?.[0];
+    assert.ok(voiceMsg && typeof voiceMsg.mediaUrl === 'string');
+    assert.ok(voiceMsg.mediaUrl.includes('?sig=') && voiceMsg.mediaUrl.includes('&exp='), 'Private mediaUrl must be HMAC-signed for <audio> playback');
+
+    // Unsigned fetch without headers fails 401, signed fetch succeeds 200
+    const unsignedRes = await fetch(`${base}${saved.url}`);
+    assert.equal(unsignedRes.status, 401);
+    const signedRes = await fetch(`${base}${voiceMsg.mediaUrl}`);
+    assert.equal(signedRes.status, 200);
+
+    // 2. sendVoiceMessage forwards { customerPhone } to sendWithJidFallback for @lid -> @s.whatsapp.net safety
+    sess.connected = true;
+    sess.sock = { sendPresenceUpdate: async () => {} };
+    let capturedOpts = null;
+    sess.sendWithJidFallback = async (toPhone, _factory, _alt, opts) => {
+      capturedOpts = opts;
+      return { ok: true, jid: toPhone };
+    };
+    const sendRes = await sess.sendVoiceMessage('123456789012345@lid', oggSample, true, 'audio/ogg; codecs=opus', null, {
+      customerPhone: '94774445566'
+    });
+    assert.equal(sendRes.ok, true);
+    assert.deepEqual(capturedOpts, { customerPhone: '94774445566' });
+
+    // 3. STT uses real Gemini 2.5 Flash first & getGeminiReply uses AudioMatch (never English placeholder)
+    const srvSrc = fs.readFileSync(path.join(SERVER_DIR, 'server.js'), 'utf8');
+    assert.ok(srvSrc.includes("const sttModels = Array.from(new Set(['gemini-2.5-flash', 'gemini-2.0-flash'"));
+    assert.ok(!srvSrc.includes('gemini-3.5-transcribe'));
+    assert.ok(srvSrc.includes("detectedLang === 'AudioMatch'"));
+  } finally {
+    sess.isDestroyed = true;
+    sess.destroyCachesAndTimers();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    db.data.businesses = prevState.businesses;
+    db.data.licenses = prevState.licenses;
+    db.data.chats = prevState.chats;
+    db.save = origSave;
+    if (savedMediaId) {
+      for (const ext of ['.bin', '.json']) {
+        const fp = path.join(SERVER_DIR, 'data', 'media', `${savedMediaId}${ext}`);
+        try { if (fs.existsSync(fp)) fs.unlinkSync(fp); } catch (_) {}
+      }
+    }
+  }
+});

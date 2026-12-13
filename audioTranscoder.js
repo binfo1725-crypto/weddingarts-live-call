@@ -34,7 +34,7 @@ function releaseFfmpegSlot() {
   }
 }
 
-async function runFfmpeg(inputBuffer, args, timeoutMs = 12000) {
+async function runFfmpeg(inputBuffer, args, timeoutMs = 25000) {
   if (!inputBuffer || !Buffer.isBuffer(inputBuffer) || inputBuffer.length === 0) {
     return null;
   }
@@ -112,8 +112,10 @@ async function transcodeToWhatsAppOggOpus(inputBuffer, inputMime = '') {
   const outBuf = await runFfmpeg(buf, [
     '-hide_banner',
     '-loglevel', 'error',
+    '-fflags', '+genpts',
     '-i', 'pipe:0',
     '-vn',
+    '-threads', '1',
     '-c:a', 'libopus',
     '-b:a', '32k',
     '-ar', '48000',
@@ -125,6 +127,27 @@ async function transcodeToWhatsAppOggOpus(inputBuffer, inputMime = '') {
 
   if (outBuf && outBuf.length > 4 && outBuf.slice(0, 4).toString('ascii') === 'OggS') {
     return { buffer: outBuf, mimeType: 'audio/ogg; codecs=opus', ptt: true, transcoded: true };
+  }
+
+  // Fallback to clean MP3 when WebM/WAV -> Opus fails (WhatsApp rejects raw audio/webm)
+  if (/(webm|wav|matroska)/i.test(inputMime || '')) {
+    const mp3Buf = await runFfmpeg(buf, [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-fflags', '+genpts',
+      '-i', 'pipe:0',
+      '-vn',
+      '-threads', '1',
+      '-c:a', 'libmp3lame',
+      '-b:a', '64k',
+      '-ar', '44100',
+      '-ac', '1',
+      '-f', 'mp3',
+      'pipe:1'
+    ]);
+    if (mp3Buf && mp3Buf.length > 64) {
+      return { buffer: mp3Buf, mimeType: 'audio/mpeg', ptt: false, transcoded: true };
+    }
   }
 
   return {

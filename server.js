@@ -114,6 +114,7 @@ const {
   maskSettingsForClient,
   resolveSafeMediaHeaders,
   isPrivateMediaMeta,
+  signMediaToken,
   verifyMediaToken,
   generateTotpSecret,
   buildTotpOtpAuthUri,
@@ -4264,9 +4265,19 @@ app.get('/api/chats', requireSessionAuth, (req, res) => {
       c.customerMemory = mem;
 
       if (Array.isArray(rawChat.messages)) {
+        const mediaBiz = c.businessId || bId || '';
         c.messages = rawChat.messages.map(m => {
-          if (!m || !m.mediaUrl || (!m.audioBase64 && !m.imageBase64)) return m;
+          if (!m) return m;
+          let signedUrl = m.mediaUrl;
+          const mediaMatch = typeof signedUrl === 'string' && /^\/api\/media\/(med_[a-zA-Z0-9_-]+)$/.exec(signedUrl.split('?')[0]);
+          if (mediaMatch) {
+            const { sig, exp } = signMediaToken(mediaMatch[1], mediaBiz, 3600);
+            signedUrl = `/api/media/${mediaMatch[1]}?sig=${sig}&exp=${exp}`;
+          }
+          if (!m.mediaUrl && !m.audioBase64 && !m.imageBase64) return m;
+          if (!m.mediaUrl) return m;
           const { audioBase64: _a, imageBase64: _i, ...leanMsg } = m;
+          leanMsg.mediaUrl = signedUrl;
           return leanMsg;
         });
       }
@@ -4418,7 +4429,7 @@ app.post('/api/chats/send-media', requireSessionAuth, async (req, res) => {
       if (mediaType === 'image') {
         sendRes = await waEngine.sendImageMessage(targetJid, mediaBuf, targetAccId, caption || '', { businessId: mediaBizId });
       } else if (mediaType === 'audio') {
-        sendRes = await waEngine.sendVoiceMessage(targetJid, mediaBuf, targetAccId, true, cleanMime, (existing && existing.remoteJidAlt) || null, { businessId: mediaBizId });
+        sendRes = await waEngine.sendVoiceMessage(targetJid, mediaBuf, targetAccId, true, cleanMime, (existing && existing.remoteJidAlt) || null, { businessId: mediaBizId, customerPhone: chatIdStr });
       } else {
         return res.status(400).json({ ok: false, error: 'Unsupported mediaType' });
       }
@@ -6304,11 +6315,14 @@ async function getGeminiReply(userMessage, sess, userLang) {
   const langProbeText = sess.isCustomerImage
     ? (sess.rawCaption || LanguageDetectionEngine.resolveLanguageFromHistory(sess.history || []) ? (sess.rawCaption || '') : '')
     : userMessage;
+  const isDirectAudioFallback = Boolean(sess && sess.isDirectAudioVoiceNote && (settings.languageReplyMode || 'smart_match') === 'smart_match');
   const detectedLang = (userLang === 'en-US')
     ? 'English'
-    : (sess && sess.customerLang
-      ? sess.customerLang
-      : LanguageDetectionEngine.detectLanguage(langProbeText, sess.history || []));
+    : (isDirectAudioFallback
+      ? 'AudioMatch'
+      : (sess && sess.customerLang
+        ? sess.customerLang
+        : LanguageDetectionEngine.detectLanguage(langProbeText, sess.history || [])));
 
   console.log(`[ai-engine] Detected Language: "${detectedLang}" (session mode: ${sess.isVoiceCall ? 'Voice' : 'WhatsApp/Text'}) for: "${(userMessage || '').substring(0, 50)}"`);
 
@@ -6418,6 +6432,13 @@ async function getGeminiReply(userMessage, sess, userLang) {
     if (langMode === 'english_only' || (langMode === 'smart_match' && detectedLang === 'English')) {
       turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Your reply will be sent as a WhatsApp voice note! Listen carefully to any attached customer audio and answer their EXACT spoken question using accurate details & prices from the OFFICIAL MASTER DATASET in fluent, natural spoken English. Keep it warm and concise (2–3 short spoken sentences, <= 55 words). Do NOT use markdown (*, \`, •), bullet lists, URLs, or generic greetings if they asked a specific question!]`;
       initialModelAck = `Understood. I represent ${storeName} and will answer the customer's exact spoken question concisely in natural spoken English with 100% accurate dataset details and no markdown.`;
+    } else if (langMode === 'smart_match' && detectedLang === 'AudioMatch') {
+      turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Carefully listen to the attached customer audio recording and identify what language the customer is speaking in! CRITICAL LANGUAGE RULE:
+- If the customer speaks Sinhala (සිංහල), you MUST reply strictly in natural spoken Sinhala Unicode script (සිංහල අකුරින් පමණි — NEVER reply in English or Latin Singlish)!
+- If the customer speaks Tamil (தமிழ்), you MUST reply strictly in natural spoken Tamil Unicode script (தமிழ் எழுத்துகளில் மட்டுமே)!
+- Reply in English ONLY if the customer actually spoke English in the audio!
+Keep your spoken answer warm, accurate to the OFFICIAL MASTER DATASET, and concise (2-3 short spoken sentences, <= 55 words, no markdown *, \`, •, URLs, or bullet lists).]`;
+      initialModelAck = `තේරුණා. මම හඬ පටයට හොඳින් සවන් දී පාරිභෝගිකයා කතා කළ භාෂාවෙන්ම (සිංහලෙන් කතා කළේ නම් සිංහල අකුරින්ම, දෙමළ නම් දෙමළෙන්ම, English නම් English වලින්ම) නිල Dataset විස්තර මත පදනම්ව කෙටියෙන් පිළිතුරු දෙන්නම්.`;
     } else if (langMode === 'tamil_only' || (langMode === 'smart_match' && (detectedLang === 'Tamil' || detectedLang === 'Tanglish'))) {
       turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Your reply will be sent as a WhatsApp voice note! Listen carefully to any attached customer audio and answer their EXACT spoken question using accurate details & prices from the OFFICIAL MASTER DATASET strictly in natural Tamil Unicode script (தமிழ் எழுத்துகளில் — NEVER Tanglish). Keep it warm and concise (2–3 short spoken sentences, <= 55 words). Do NOT use markdown (*, \`, •), bullet lists, URLs, or generic greetings if they asked a specific question!]`;
       initialModelAck = `புரிந்தது. உத்தியோகபூர்வ Dataset விபரங்களின்படி வாடிக்கையாளரின் கேள்விக்கு சுருக்கமாகவும் இயல்பாகவும் தமிழ் எழுத்துகளில் மட்டுமே பதிலளிப்பேன்.`;
@@ -7304,7 +7325,7 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
   const keysToTry = getOrderedKeys(mergedVoiceKeys);
   if (keysToTry.length === 0) return '';
 
-  const sttModels = Array.from(new Set(['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.5-transcribe', ...GEMINI_TEXT_MODELS]));
+  const sttModels = Array.from(new Set(['gemini-2.5-flash', 'gemini-2.0-flash', ...GEMINI_TEXT_MODELS]));
   for (const model of sttModels) {
     if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
     for (const key of keysToTry) {
