@@ -676,3 +676,157 @@ test('Security #11: Portal Developer API Keys tenant scoping & Portal CRM modal 
     db.save = origSave;
   }
 });
+
+test('Security #12: IDOR guards (orders/contacts/deals/forms), scoped blacklist/notes, non-admin staff RBAC, and Admin modal HTML depth = 0', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const getDivDepthBefore = (filePath, marker) => {
+    const h = fs.readFileSync(filePath, 'utf8');
+    const idx = h.indexOf(marker);
+    assert.ok(idx > 0, `Marker ${marker} must exist`);
+    const before = h.slice(0, idx);
+    const stack = [];
+    const re = /<div\b[^>]*>|<\/div>/g;
+    let m;
+    while ((m = re.exec(before))) {
+      if (m[0].startsWith('</')) stack.pop();
+      else stack.push(m[0].slice(0, 60));
+    }
+    return stack.length;
+  };
+
+  // 1. Admin CRM modals untrapped (depth = 0) & Portal/Admin scripts compile cleanly
+  const adminPath = path.join(SERVER_DIR, 'public', 'admin.html');
+  const adminHtml = fs.readFileSync(adminPath, 'utf8');
+  assert.equal(getDivDepthBefore(adminPath, 'id="modal-add-deal"'), 0);
+  assert.equal(getDivDepthBefore(adminPath, 'id="modal-add-contact"'), 0);
+  assert.equal(getDivDepthBefore(adminPath, 'id="modal-create-form"'), 0);
+  new vm.Script(extractHtmlInlineScripts(adminHtml), { filename: 'public/admin.html' });
+
+  const portalHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'portal.html'), 'utf8');
+  new vm.Script(extractHtmlInlineScripts(portalHtml), { filename: 'public/portal.html' });
+
+  // 2. IDOR, Scoped Blacklist/Notes, and Staff RBAC
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevSnap = JSON.parse(JSON.stringify({
+    businesses: db.data.businesses || [],
+    staff: db.data.staff || [],
+    staffSessions: db.data.staffSessions || {},
+    orders: db.data.orders || [],
+    contacts: db.data.contacts || [],
+    kanbanDeals: db.data.kanbanDeals || [],
+    forms: db.data.forms || [],
+    blacklist: db.data.blacklist || [],
+    customerNotes: db.data.customerNotes || {}
+  }));
+
+  let srv;
+  try {
+    db.saveBusiness({ id: 'sec12_biz_a', name: 'Store A12', subscriptionPlan: 'enterprise' });
+    db.saveBusiness({ id: 'sec12_biz_b', name: 'Store B12', subscriptionPlan: 'enterprise' });
+    const admA = 'sec12_adm_' + String(Date.now()).slice(-4);
+    const supA = 'sec12_sup_' + String(Date.now()).slice(-4);
+    db.addStaff({ id: 'stf_s12_adm', name: 'Adm A', username: admA, password: 'Password12!', role: 'admin', businessId: 'sec12_biz_a' });
+    db.addStaff({ id: 'stf_s12_sup', name: 'Sup A', username: supA, password: 'Password12!', role: 'support', businessId: 'sec12_biz_a' });
+
+    const bOrder = db.addOrder({ id: 'ord_s12_b', businessId: 'sec12_biz_b', customerName: 'Vic', customerPhone: '94771110099', item: 'Item B', amount: '1000', status: 'Pending' });
+    const bContact = db.saveContact({ id: 'cnt_s12_b', businessId: 'sec12_biz_b', name: 'Vic Contact', phone: '94771110099' });
+    const bDeal = db.saveKanbanDeal({ id: 'deal_s12_b', businessId: 'sec12_biz_b', title: 'Vic Deal', phone: '94771110099', value: 5000, stage: 'new' });
+    const bForm = db.saveForm({ id: 'form_s12_b', businessId: 'sec12_biz_b', title: 'Vic Form', keyword: 'vicform' });
+
+    // Seed Store B blacklist & private note for same phone number
+    db.toggleBlacklist('94775558899', 'B-only reason', 'sec12_biz_b');
+    db.addCustomerNote('94775558899', 'Secret Store B Note', 'Owner B', 'sec12_biz_b');
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const admLogin = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.141' },
+      body: JSON.stringify({ username: admA, password: 'Password12!' })
+    });
+    const { token: tokAdmA } = await admLogin.json();
+
+    const supLogin = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.142' },
+      body: JSON.stringify({ username: supA, password: 'Password12!' })
+    });
+    const { token: tokSupA } = await supLogin.json();
+
+    // Cross-tenant IDOR checks -> all must return 403
+    const delOrd = await fetch(`${base}/api/orders/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': tokAdmA },
+      body: JSON.stringify({ id: bOrder.id })
+    });
+    assert.equal(delOrd.status, 403);
+
+    const delCnt = await fetch(`${base}/api/contacts/${encodeURIComponent(bContact.id)}`, {
+      method: 'DELETE',
+      headers: { 'x-staff-token': tokAdmA }
+    });
+    assert.equal(delCnt.status, 403);
+
+    const updDeal = await fetch(`${base}/api/kanban/deals/${encodeURIComponent(bDeal.id)}/stage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': tokAdmA },
+      body: JSON.stringify({ stage: 'won' })
+    });
+    assert.equal(updDeal.status, 403);
+
+    const delDeal = await fetch(`${base}/api/kanban/deals/${encodeURIComponent(bDeal.id)}`, {
+      method: 'DELETE',
+      headers: { 'x-staff-token': tokAdmA }
+    });
+    assert.equal(delDeal.status, 403);
+
+    const delForm = await fetch(`${base}/api/forms/${encodeURIComponent(bForm.id)}`, {
+      method: 'DELETE',
+      headers: { 'x-staff-token': tokAdmA }
+    });
+    assert.equal(delForm.status, 403);
+
+    // Tenant A cannot see Store B blacklist or private notes
+    const blRes = await fetch(`${base}/api/blacklist`, { headers: { 'x-staff-token': tokAdmA } });
+    const blData = await blRes.json();
+    assert.equal(blData.blacklist.some(x => x.phone === '94775558899'), false);
+    assert.equal(db.isBlacklisted('94775558899', 'sec12_biz_a'), false);
+    assert.equal(db.isBlacklisted('94775558899', 'sec12_biz_b'), true);
+
+    const notesRes = await fetch(`${base}/api/notes/94775558899`, { headers: { 'x-staff-token': tokAdmA } });
+    const notesData = await notesRes.json();
+    assert.equal(notesData.notes.length, 0);
+
+    // Non-admin support staff cannot create admin or delete staff -> 403
+    const escCreate = await fetch(`${base}/api/staff/create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': tokSupA },
+      body: JSON.stringify({ name: 'Hacker', username: 'hack_adm_1', password: 'Password12!', role: 'admin' })
+    });
+    assert.equal(escCreate.status, 403);
+
+    const escDel = await fetch(`${base}/api/staff/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': tokSupA },
+      body: JSON.stringify({ id: 'stf_s12_adm' })
+    });
+    assert.equal(escDel.status, 403);
+  } finally {
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    db.data.businesses = prevSnap.businesses;
+    db.data.staff = prevSnap.staff;
+    db.data.staffSessions = prevSnap.staffSessions;
+    db.data.orders = prevSnap.orders;
+    db.data.contacts = prevSnap.contacts;
+    db.data.kanbanDeals = prevSnap.kanbanDeals;
+    db.data.forms = prevSnap.forms;
+    db.data.blacklist = prevSnap.blacklist;
+    db.data.customerNotes = prevSnap.customerNotes;
+    db.save = origSave;
+  }
+});

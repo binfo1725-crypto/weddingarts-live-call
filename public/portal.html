@@ -8658,30 +8658,12 @@ async function deleteFormItem(id) {
 }
 
 async function loadWarmer() {
-  try {
-    const res = await fetch('/api/warmer');
-    const data = await res.json();
-    const w = data.warmer || data || {};
-    const pill = document.getElementById('warmer-status-pill');
-    const cb = document.getElementById('warmer-toggle-checkbox');
-    if (cb) cb.checked = !!w.running;
-    if (pill) pill.textContent = w.running ? '🔥 RUNNING' : '⏸️ STOPPED';
-    const tbody = document.getElementById('warmer-scripts-list');
-    if (tbody) {
-      const scripts = Array.isArray(w.scripts) ? w.scripts : [];
-      tbody.innerHTML = scripts.length ? scripts.map((s, i) => `
-        <tr><td>${i + 1}</td><td><strong>Q:</strong> ${escapeHtml(s.q || s.question || '')}<br><strong>A:</strong> ${escapeHtml(s.a || s.answer || '')}</td><td><button class="btn-secondary" style="padding:2px 6px;font-size:0.7rem;color:#f43f5e;" onclick="deleteWarmerScript('${escapeHtml(s.id)}')">✕</button></td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center;padding:12px;color:var(--text-muted);">No dialogue scripts yet.</td></tr>';
-    }
-    const term = document.getElementById('warmer-terminal-logs');
-    if (term && Array.isArray(w.logs)) {
-      term.innerHTML = w.logs.length ? w.logs.slice(-30).map(l => `<div style="font-size:0.75rem;margin-bottom:4px;">${escapeHtml(typeof l === 'string' ? l : (l.message || JSON.stringify(l)))}</div>`).join('') : '<div style="color:#64748b;font-size:0.78rem;">Waiting for warmer activity...</div>';
-    }
-  } catch (e) { console.error('loadWarmer error:', e); }
+  // WhatsApp Warmer is restricted to Super Admin console
+  return;
 }
 
-async function deleteWarmerScript(id) {
-  await fetch(`/api/warmer/scripts/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  loadWarmer();
+async function deleteWarmerScript() {
+  return;
 }
 
 async function loadDeveloperTab() {

@@ -6170,115 +6170,6 @@ table tr:hover td {
       </div>
     </section>
 
-    <!-- MODALS FOR OmniSix AI -->
-    <!-- Modal Add Deal -->
-    <div id="modal-add-deal" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
-      <div style="background:#10121b;border:1px solid rgba(16, 185, 129,0.3);border-radius:18px;max-width:440px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
-        <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">➕ Add New Deal Opportunity</h3>
-        <form id="form-add-deal" onsubmit="submitAddDeal(event)" style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label class="form-label">Deal Title</label>
-            <input type="text" id="deal-title-input" class="form-input" placeholder="e.g. Wedding Photo Album Order" required />
-          </div>
-          <div>
-            <label class="form-label">Customer Name</label>
-            <input type="text" id="deal-contact-name" class="form-input" placeholder="Customer Full Name" required />
-          </div>
-          <div>
-            <label class="form-label">WhatsApp Number</label>
-            <input type="text" id="deal-contact-phone" class="form-input" placeholder="94771234567" required />
-          </div>
-          <div>
-            <label class="form-label">Deal Value (Rs.)</label>
-            <input type="number" id="deal-value-input" class="form-input" placeholder="15000" required />
-          </div>
-          <div>
-            <label class="form-label">Pipeline Stage</label>
-            <select id="deal-stage-select" class="form-select">
-              <option value="new">New Lead</option>
-              <option value="contacted">Contacted</option>
-              <option value="proposal">Proposal Sent</option>
-              <option value="won">Won / Paid</option>
-              <option value="lost">Lost</option>
-            </select>
-          </div>
-          <div style="display:flex;gap:10px;margin-top:8px;">
-            <button type="submit" class="btn-primary" style="flex:1;">Save Deal</button>
-            <button type="button" class="btn-secondary" onclick="closeAddDealModal()">Cancel</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Modal Add Contact -->
-    <div id="modal-add-contact" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
-      <div style="background:#10121b;border:1px solid rgba(56,189,248,0.3);border-radius:18px;max-width:440px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
-        <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">➕ Add Contact</h3>
-        <form id="form-add-contact" onsubmit="submitAddContact(event)" style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label class="form-label">Customer Name</label>
-            <input type="text" id="cnt-name-input" class="form-input" placeholder="Full Name" required />
-          </div>
-          <div>
-            <label class="form-label">WhatsApp Number</label>
-            <input type="text" id="cnt-phone-input" class="form-input" placeholder="94771234567" required />
-          </div>
-          <div>
-            <label class="form-label">Group Segment</label>
-            <select id="cnt-group-select" class="form-select">
-              <option value="All Customers">All Customers</option>
-              <option value="VIP Clients">VIP Clients</option>
-              <option value="New Inquiries">New Inquiries</option>
-              <option value="Wholesale Buyers">Wholesale Buyers</option>
-            </select>
-          </div>
-          <div>
-            <label class="form-label">Variable 1 (e.g. City or Product)</label>
-            <input type="text" id="cnt-var1-input" class="form-input" placeholder="Kandy" />
-          </div>
-          <div>
-            <label class="form-label">Variable 2 (e.g. Due Date or Code)</label>
-            <input type="text" id="cnt-var2-input" class="form-input" placeholder="VIP-2026" />
-          </div>
-          <div style="display:flex;gap:10px;margin-top:8px;">
-            <button type="submit" class="btn-primary" style="flex:1;">Save Contact</button>
-            <button type="button" class="btn-secondary" onclick="closeAddContactModal()">Cancel</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Modal Create Form -->
-    <div id="modal-create-form" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
-      <div style="background:#10121b;border:1px solid rgba(192,132,252,0.3);border-radius:18px;max-width:480px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
-        <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">📝 Create WhatsApp Interactive Form</h3>
-        <form id="form-create-interactive" onsubmit="submitCreateForm(event)" style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label class="form-label">Form Title</label>
-            <input type="text" id="form-name-input" class="form-input" placeholder="e.g. Wedding Photo Package Inquiry Form" required />
-          </div>
-          <div>
-            <label class="form-label">Trigger Keyword</label>
-            <input type="text" id="form-trigger-keyword" class="form-input" placeholder="e.g. order, book, form" required />
-          </div>
-          <div>
-            <label class="form-label">Form Fields</label>
-            <div id="form-fields-editor-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:8px;max-height:160px;overflow-y:auto;"></div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('text')" style="padding:4px 8px;font-size:0.75rem;">+ Text</button>
-              <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('phone')" style="padding:4px 8px;font-size:0.75rem;">+ Phone</button>
-              <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('dropdown')" style="padding:4px 8px;font-size:0.75rem;">+ Dropdown</button>
-              <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('date')" style="padding:4px 8px;font-size:0.75rem;">+ Date</button>
-            </div>
-          </div>
-          <div style="display:flex;gap:10px;margin-top:12px;">
-            <button type="submit" class="btn-primary" style="flex:1;">Save & Publish Form</button>
-            <button type="button" class="btn-secondary" onclick="closeCreateFormModal()">Cancel</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
     <!-- WHITE-LABEL AGENCY & SUB-RESELLER PANEL -->
     <section id="tab-agency" class="glass-card hidden" style="padding:24px;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;margin-bottom:20px;">
@@ -7300,6 +7191,115 @@ table tr:hover td {
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
         <button type="button" class="btn-secondary" onclick="closeEditStoreModal()">Cancel</button>
         <button type="submit" class="btn-primary">💾 Save Store Details</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Top-Level CRM Modals (untrapped outside #admin-dashboard-container) -->
+<!-- Modal Add Deal -->
+<div id="modal-add-deal" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
+  <div style="background:#10121b;border:1px solid rgba(16, 185, 129,0.3);border-radius:18px;max-width:440px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
+    <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">➕ Add New Deal Opportunity</h3>
+    <form id="form-add-deal" onsubmit="submitAddDeal(event)" style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label class="form-label">Deal Title</label>
+        <input type="text" id="deal-title-input" class="form-input" placeholder="e.g. Wedding Photo Album Order" required />
+      </div>
+      <div>
+        <label class="form-label">Customer Name</label>
+        <input type="text" id="deal-contact-name" class="form-input" placeholder="Customer Full Name" required />
+      </div>
+      <div>
+        <label class="form-label">WhatsApp Number</label>
+        <input type="text" id="deal-contact-phone" class="form-input" placeholder="94771234567" required />
+      </div>
+      <div>
+        <label class="form-label">Deal Value (Rs.)</label>
+        <input type="number" id="deal-value-input" class="form-input" placeholder="15000" required />
+      </div>
+      <div>
+        <label class="form-label">Pipeline Stage</label>
+        <select id="deal-stage-select" class="form-select">
+          <option value="new">New Lead</option>
+          <option value="contacted">Contacted</option>
+          <option value="proposal">Proposal Sent</option>
+          <option value="won">Won / Paid</option>
+          <option value="lost">Lost</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:8px;">
+        <button type="submit" class="btn-primary" style="flex:1;">Save Deal</button>
+        <button type="button" class="btn-secondary" onclick="closeAddDealModal()">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Add Contact -->
+<div id="modal-add-contact" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
+  <div style="background:#10121b;border:1px solid rgba(56,189,248,0.3);border-radius:18px;max-width:440px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
+    <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">➕ Add Contact</h3>
+    <form id="form-add-contact" onsubmit="submitAddContact(event)" style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label class="form-label">Customer Name</label>
+        <input type="text" id="cnt-name-input" class="form-input" placeholder="Full Name" required />
+      </div>
+      <div>
+        <label class="form-label">WhatsApp Number</label>
+        <input type="text" id="cnt-phone-input" class="form-input" placeholder="94771234567" required />
+      </div>
+      <div>
+        <label class="form-label">Group Segment</label>
+        <select id="cnt-group-select" class="form-select">
+          <option value="All Customers">All Customers</option>
+          <option value="VIP Clients">VIP Clients</option>
+          <option value="New Inquiries">New Inquiries</option>
+          <option value="Wholesale Buyers">Wholesale Buyers</option>
+        </select>
+      </div>
+      <div>
+        <label class="form-label">Variable 1 (e.g. City or Product)</label>
+        <input type="text" id="cnt-var1-input" class="form-input" placeholder="Kandy" />
+      </div>
+      <div>
+        <label class="form-label">Variable 2 (e.g. Due Date or Code)</label>
+        <input type="text" id="cnt-var2-input" class="form-input" placeholder="VIP-2026" />
+      </div>
+      <div style="display:flex;gap:10px;margin-top:8px;">
+        <button type="submit" class="btn-primary" style="flex:1;">Save Contact</button>
+        <button type="button" class="btn-secondary" onclick="closeAddContactModal()">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Create Form -->
+<div id="modal-create-form" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);align-items:center;justify-content:center;padding:20px;">
+  <div style="background:#10121b;border:1px solid rgba(192,132,252,0.3);border-radius:18px;max-width:480px;width:100%;padding:24px;box-shadow:0 15px 40px rgba(0,0,0,0.8);">
+    <h3 style="color:#fff;margin:0 0 16px 0;font-size:1.15rem;">📝 Create WhatsApp Interactive Form</h3>
+    <form id="form-create-interactive" onsubmit="submitCreateForm(event)" style="display:flex;flex-direction:column;gap:12px;">
+      <div>
+        <label class="form-label">Form Title</label>
+        <input type="text" id="form-name-input" class="form-input" placeholder="e.g. Wedding Photo Package Inquiry Form" required />
+      </div>
+      <div>
+        <label class="form-label">Trigger Keyword</label>
+        <input type="text" id="form-trigger-keyword" class="form-input" placeholder="e.g. order, book, form" required />
+      </div>
+      <div>
+        <label class="form-label">Form Fields</label>
+        <div id="form-fields-editor-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:8px;max-height:160px;overflow-y:auto;"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('text')" style="padding:4px 8px;font-size:0.75rem;">+ Text</button>
+          <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('phone')" style="padding:4px 8px;font-size:0.75rem;">+ Phone</button>
+          <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('dropdown')" style="padding:4px 8px;font-size:0.75rem;">+ Dropdown</button>
+          <button type="button" class="btn-secondary" onclick="addFieldToActiveForm('date')" style="padding:4px 8px;font-size:0.75rem;">+ Date</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:12px;">
+        <button type="submit" class="btn-primary" style="flex:1;">Save & Publish Form</button>
+        <button type="button" class="btn-secondary" onclick="closeCreateFormModal()">Cancel</button>
       </div>
     </form>
   </div>

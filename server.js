@@ -970,6 +970,7 @@ function hashRecoveryOtp(phone, otp) {
 }
 
 app.post('/api/auth/forgot-license/request', licenseRecoveryRequestLimiter, async (req, res) => {
+  try {
   const { phone } = req.body || {};
   const cleanPhone = normalizeTrialPhone(phone);
   if (!cleanPhone || cleanPhone.length < 9) {
@@ -1069,9 +1070,13 @@ app.post('/api/auth/forgot-license/request', licenseRecoveryRequestLimiter, asyn
     cooldownSeconds: 60,
     message: '✅ රහස් කේතය (OTP) ඔබේ WhatsApp අංකයට යවන ලදී!'
   });
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ ok: false, error: err && err.message ? err.message : 'Internal server error' });
+  }
 });
 
 app.post('/api/auth/forgot-license/verify', licenseRecoveryVerifyLimiter, async (req, res) => {
+  try {
   const { phone, otp } = req.body || {};
   const cleanPhone = normalizeTrialPhone(phone);
   const cleanOtp = String(otp || '').replace(/\D/g, '');
@@ -1168,6 +1173,9 @@ app.post('/api/auth/forgot-license/verify', licenseRecoveryVerifyLimiter, async 
     ok: true,
     licenses: recoveredList
   });
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ ok: false, error: err && err.message ? err.message : 'Internal server error' });
+  }
 });
 
 app.post('/api/auth/forgot-license/by-credentials', licenseRecoveryCredsLimiter, (req, res) => {
@@ -2299,7 +2307,12 @@ app.post('/api/orders/create', requireSessionAuth, (req, res) => {
 });
 
 app.post('/api/orders/delete', requireSessionAuth, (req, res) => {
-  const { id } = req.body;
+  const { id } = req.body || {};
+  if (!id) return res.status(400).json({ ok: false, error: 'Order id is required' });
+  const existing = (db.data.orders || []).find(o => o.id === id);
+  if (existing && !isOwnedByCaller(req, existing)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant order delete denied.' });
+  }
   db.deleteOrder(id);
   res.json({ ok: true });
 });
@@ -3098,31 +3111,36 @@ app.get('/api/export/backup.json', requireAdminAuth, (req, res) => {
 
 // ─── 🛡️ Customer Blacklist Engine (Feature 6) ─────────────────────────────────
 app.get('/api/blacklist', requireSessionAuth, (req, res) => {
-  res.json({ ok: true, blacklist: db.getBlacklist() });
+  const bId = resolveReqBusinessId(req);
+  res.json({ ok: true, blacklist: db.getBlacklist(bId) });
 });
 
 app.post('/api/blacklist/toggle', requireSessionAuth, (req, res) => {
-  const { phone, reason } = req.body;
+  const bId = resolveReqBusinessId(req);
+  const { phone, reason } = req.body || {};
   if (!phone) return res.status(400).json({ ok: false, error: 'Phone is required' });
-  const result = db.toggleBlacklist(phone, reason);
+  const result = db.toggleBlacklist(phone, reason, bId);
   res.json({ ok: true, ...result });
 });
 
 // ─── 📝 Private Staff Notes (Feature 10) ─────────────────────────────────────
 app.get('/api/notes/:phone', requireSessionAuth, (req, res) => {
-  const notes = db.getCustomerNotes(req.params.phone);
+  const bId = resolveReqBusinessId(req);
+  const notes = db.getCustomerNotes(req.params.phone, bId);
   res.json({ ok: true, notes });
 });
 
 app.post('/api/notes/:phone', requireSessionAuth, (req, res) => {
-  const { text, author } = req.body;
+  const bId = resolveReqBusinessId(req);
+  const { text, author } = req.body || {};
   if (!text) return res.status(400).json({ ok: false, error: 'Note text required' });
-  const note = db.addCustomerNote(req.params.phone, text, author);
+  const note = db.addCustomerNote(req.params.phone, text, author, bId);
   res.json({ ok: true, note });
 });
 
 app.delete('/api/notes/:phone/:noteId', requireSessionAuth, (req, res) => {
-  const success = db.deleteCustomerNote(req.params.phone, req.params.noteId);
+  const bId = resolveReqBusinessId(req);
+  const success = db.deleteCustomerNote(req.params.phone, req.params.noteId, bId);
   res.json({ ok: success });
 });
 
@@ -3967,6 +3985,7 @@ app.get('/api/gemini/keys', requireSessionAuth, (req, res) => {
 
 // Add one or multiple Gemini API Keys (with optional live verification)
 app.post('/api/gemini/keys', requireSessionAuth, geminiVerifyLimiter, async (req, res) => {
+  try {
   if (!isStaffAllowedToManageKeys(req, res)) return;
   const { apiKey, apiKeys, rawKeys, verify } = req.body || {};
   const shouldVerify = verify !== false;
@@ -4039,10 +4058,14 @@ app.post('/api/gemini/keys', requireSessionAuth, geminiVerifyLimiter, async (req
     error: !ok ? (results[0]?.error || 'No valid Gemini API keys were added.') : undefined,
     ...formatMaskedKeyPoolResponse(updated)
   });
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ ok: false, error: err && err.message ? err.message : 'Internal server error' });
+  }
 });
 
 // Live-verify an already saved key by id
 app.post('/api/gemini/keys/:keyId/test', requireSessionAuth, geminiVerifyLimiter, async (req, res) => {
+  try {
   const keyId = String(req.params.keyId || '').trim();
   const { keys } = getScopedGeminiKeysForReq(req);
   const found = keys.find(k => makeGeminiKeyId(k) === keyId);
@@ -4062,6 +4085,9 @@ app.post('/api/gemini/keys/:keyId/test', requireSessionAuth, geminiVerifyLimiter
     error: check.error || undefined,
     ...formatMaskedKeyPoolResponse(keys)
   });
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ ok: false, error: err && err.message ? err.message : 'Internal server error' });
+  }
 });
 
 // Remove a key from the store's pool
@@ -4086,6 +4112,7 @@ app.delete('/api/gemini/keys/:keyId', requireSessionAuth, (req, res) => {
 
 // Legacy single-key verification endpoint (now safely merges into store pool!)
 app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
+  try {
   const { apiKey } = req.body || {};
   const keyToTest = (apiKey || '').trim();
   if (!keyToTest || keyToTest.length < 15) {
@@ -4111,6 +4138,9 @@ app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
     keyPrefix: keyToTest.slice(0, 8) + '...',
     totalKeys: updated.length
   });
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ ok: false, error: err && err.message ? err.message : 'Internal server error' });
+  }
 });
 
 // Live Chat Inbox & Human Takeover (Strict Multi-Tenant Scoped with Multi-Account WhatsApp Routing)
@@ -4370,7 +4400,8 @@ app.post('/api/chats/mute', requireSessionAuth, (req, res) => {
 
 // WhatsApp Simulated / Webhook Incoming Message
 app.post('/api/whatsapp/incoming', requireSessionAuth, async (req, res) => {
-  const { chatId, customerName, text } = req.body;
+  try {
+  const { chatId, customerName, text } = req.body || {};
   const id = chatId || ('9477' + Math.floor(1000000 + Math.random() * 9000000));
   const name = customerName || 'Customer';
   const incomingText = text || '';
@@ -4404,12 +4435,15 @@ app.post('/api/whatsapp/incoming', requireSessionAuth, async (req, res) => {
   try {
     const aiReply = await getGeminiReply(incomingText, tempSess);
     checkForOrderTag(aiReply, tempSess, id);
-    db.addChatMessage(id, 'ai', aiReply, name);
+    db.addChatMessage(id, 'ai', aiReply, name, id, activeBiz.id);
     res.json({ ok: true, reply: aiReply });
   } catch (err) {
     const fallback = `${activeBiz.name} වෙතින් ස්තූතියි! ඔබේ පණිවිඩය අප වෙත ලැබුණා. අපේ නියෝජිතයෙක් ඉක්මනින් සම්බන්ධ වනු ඇත.`;
-    db.addChatMessage(id, 'ai', fallback, name);
+    db.addChatMessage(id, 'ai', fallback, name, id, activeBiz.id);
     res.json({ ok: true, reply: fallback });
+  }
+  } catch (outerErr) {
+    if (!res.headersSent) res.status(500).json({ ok: false, error: outerErr && outerErr.message ? outerErr.message : 'Internal server error' });
   }
 });
 
@@ -4526,6 +4560,7 @@ app.get('/api/broadcasts', requireSessionAuth, (req, res) => {
 });
 
 app.post('/api/broadcasts', requireSessionAuth, async (req, res) => {
+  try {
   const isTenant = isTenantReq(req);
   const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
   const targetBiz = db.getBusiness(bId) || db.getActiveBusiness();
@@ -4558,6 +4593,9 @@ app.post('/api/broadcasts', requireSessionAuth, async (req, res) => {
   }
 
   res.json({ ok: true, broadcast });
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ ok: false, error: err && err.message ? err.message : 'Internal server error' });
+  }
 });
 
 // ─── 🧪 A/B Testing for Auto-Replies ────────────────────────────────────────────
@@ -5005,8 +5043,13 @@ app.get('/api/staff', requireSessionAuth, (req, res) => {
 
 app.post('/api/staff/create', requireSessionAuth, (req, res) => {
   try {
+    if (req.staffUser && !req.staffUser.isPortalOwner && req.staffUser.role !== 'admin') {
+      return res.status(403).json({ ok: false, error: 'Forbidden: Store owner or admin role required.' });
+    }
     const bId = resolveReqBusinessId(req);
-    const member = db.addStaff({ ...req.body, businessId: bId });
+    const { businessId: _ignored, ...safeBody } = req.body || {};
+    const assignedBiz = isTenantReq(req) ? bId : (req.body?.businessId || bId);
+    const member = db.addStaff({ ...safeBody, businessId: assignedBiz });
     const { password, ...safeMember } = member;
     res.json({ ok: true, member: safeMember });
   } catch (e) {
@@ -5016,7 +5059,10 @@ app.post('/api/staff/create', requireSessionAuth, (req, res) => {
 
 app.post('/api/staff/delete', requireSessionAuth, (req, res) => {
   try {
-    const { id } = req.body;
+    if (req.staffUser && !req.staffUser.isPortalOwner && req.staffUser.role !== 'admin') {
+      return res.status(403).json({ ok: false, error: 'Forbidden: Store owner or admin role required.' });
+    }
+    const { id } = req.body || {};
     const bId = resolveReqBusinessId(req);
     const existing = (db.data.staff || []).find(s => s.id === id);
     if (existing && isTenantReq(req) && existing.businessId !== bId) {
@@ -5110,6 +5156,7 @@ app.get('/api/whatsapp/status', requireSessionAuth, (req, res) => {
 });
 
 app.get('/api/whatsapp/accounts', requireSessionAuth, async (req, res) => {
+  try {
   if (isTenantReq(req)) {
     const bId = resolveReqBusinessId(req);
     const biz = db.getBusiness(bId) || db.getAllBusinesses().find(b => b.id === bId);
@@ -5137,6 +5184,9 @@ app.get('/api/whatsapp/accounts', requireSessionAuth, async (req, res) => {
     ok: true,
     accounts: allAccounts
   });
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ ok: false, error: err && err.message ? err.message : 'Internal server error' });
+  }
 });
 
 app.post('/api/whatsapp/accounts/add', requireSessionAuth, async (req, res) => {
@@ -5425,6 +5475,10 @@ app.post('/api/contacts/bulk', requireSessionAuth, (req, res) => {
 });
 
 app.delete('/api/contacts/:id', requireSessionAuth, (req, res) => {
+  const existing = (db.data.contacts || []).find(c => c.id === req.params.id);
+  if (existing && !isOwnedByCaller(req, existing)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant contact delete denied.' });
+  }
   res.json(db.deleteContact(req.params.id));
 });
 
@@ -5446,6 +5500,10 @@ app.post('/api/kanban/deals', requireSessionAuth, (req, res) => {
 });
 
 app.post('/api/kanban/deals/:id/stage', requireSessionAuth, (req, res) => {
+  const existing = (db.data.kanbanDeals || []).find(d => d.id === req.params.id);
+  if (existing && !isOwnedByCaller(req, existing)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant deal update denied.' });
+  }
   const { stage } = req.body;
   const deal = db.updateDealStage(req.params.id, stage);
   if (deal) res.json({ ok: true, deal });
@@ -5453,6 +5511,10 @@ app.post('/api/kanban/deals/:id/stage', requireSessionAuth, (req, res) => {
 });
 
 app.delete('/api/kanban/deals/:id', requireSessionAuth, (req, res) => {
+  const existing = (db.data.kanbanDeals || []).find(d => d.id === req.params.id);
+  if (existing && !isOwnedByCaller(req, existing)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant deal delete denied.' });
+  }
   res.json(db.deleteKanbanDeal(req.params.id));
 });
 
@@ -5469,6 +5531,10 @@ app.post('/api/forms', requireSessionAuth, (req, res) => {
 });
 
 app.delete('/api/forms/:id', requireSessionAuth, (req, res) => {
+  const existing = (db.data.forms || []).find(f => f.id === req.params.id);
+  if (existing && !isOwnedByCaller(req, existing)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant form delete denied.' });
+  }
   res.json(db.deleteForm(req.params.id));
 });
 

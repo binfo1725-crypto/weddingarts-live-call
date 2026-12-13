@@ -2376,7 +2376,7 @@ class Database {
       if (lead.businessId !== bId || lead.isConfirmed) return false;
 
       // Safety Guard 1: Blacklist
-      if (typeof this.isBlacklisted === 'function' && this.isBlacklisted(lead.customerPhone)) return false;
+      if (typeof this.isBlacklisted === 'function' && this.isBlacklisted(lead.customerPhone, bId)) return false;
 
       // Safety Guard 2: Chat status & Silence Check
       const chat = (this.data.chats || []).find(c => c.businessId === bId && (c.customerPhone || '').replace(/\D/g, '') === lead.customerPhone);
@@ -3517,51 +3517,75 @@ class Database {
 
 
   // ─── 🛡️ Blacklist Engine & Private Staff Sticky Notes ─────────────────────────
-  getCustomerNotes(phone) {
+  getCustomerNotes(phone, businessId = null) {
     this.initDefaults();
     if (!this.data.customerNotes) this.data.customerNotes = {};
     const cleanPhone = String(phone || '').replace(/\D/g, '');
+    if (businessId && businessId !== 'all') {
+      const scopedKey = `${businessId}:${cleanPhone}`;
+      if (Array.isArray(this.data.customerNotes[scopedKey])) {
+        return this.data.customerNotes[scopedKey];
+      }
+      return businessId === 'weddingarts' ? (this.data.customerNotes[cleanPhone] || []) : [];
+    }
     return this.data.customerNotes[cleanPhone] || [];
   }
 
-  addCustomerNote(phone, text, author = 'Staff') {
+  addCustomerNote(phone, text, author = 'Staff', businessId = null) {
     this.initDefaults();
     if (!this.data.customerNotes) this.data.customerNotes = {};
     const cleanPhone = String(phone || '').replace(/\D/g, '');
-    if (!this.data.customerNotes[cleanPhone]) this.data.customerNotes[cleanPhone] = [];
+    const key = (businessId && businessId !== 'all') ? `${businessId}:${cleanPhone}` : cleanPhone;
+    if (!this.data.customerNotes[key]) this.data.customerNotes[key] = [];
     const note = {
       id: 'note_' + Date.now(),
+      businessId: (businessId && businessId !== 'all') ? businessId : null,
       text: String(text || '').trim(),
       author: String(author || 'Staff'),
       timestamp: new Date().toISOString()
     };
-    this.data.customerNotes[cleanPhone].unshift(note);
+    this.data.customerNotes[key].unshift(note);
     this.save();
     return note;
   }
 
-  deleteCustomerNote(phone, noteId) {
+  deleteCustomerNote(phone, noteId, businessId = null) {
     this.initDefaults();
     if (!this.data.customerNotes) return false;
     const cleanPhone = String(phone || '').replace(/\D/g, '');
-    if (!this.data.customerNotes[cleanPhone]) return false;
-    this.data.customerNotes[cleanPhone] = this.data.customerNotes[cleanPhone].filter(n => n.id !== noteId);
-    this.save();
-    return true;
+    const key = (businessId && businessId !== 'all') ? `${businessId}:${cleanPhone}` : cleanPhone;
+    if (this.data.customerNotes[key]) {
+      this.data.customerNotes[key] = this.data.customerNotes[key].filter(n => n.id !== noteId);
+      this.save();
+      return true;
+    }
+    if ((!businessId || businessId === 'weddingarts') && this.data.customerNotes[cleanPhone]) {
+      this.data.customerNotes[cleanPhone] = this.data.customerNotes[cleanPhone].filter(n => n.id !== noteId);
+      this.save();
+      return true;
+    }
+    return false;
   }
 
-  isBlacklisted(phone) {
+  isBlacklisted(phone, businessId = null) {
     this.initDefaults();
     if (!this.data.blacklist) this.data.blacklist = [];
     const cleanPhone = String(phone || '').replace(/\D/g, '');
-    return this.data.blacklist.some(b => String(b.phone || '').replace(/\D/g, '') === cleanPhone);
+    return this.data.blacklist.some(b => {
+      if (String(b.phone || '').replace(/\D/g, '') !== cleanPhone) return false;
+      if (!businessId || businessId === 'all') return true;
+      return !b.businessId || b.businessId === businessId;
+    });
   }
 
-  toggleBlacklist(phone, reason = 'Suspected Fake Orders / Returns') {
+  toggleBlacklist(phone, reason = 'Suspected Fake Orders / Returns', businessId = null) {
     this.initDefaults();
     if (!this.data.blacklist) this.data.blacklist = [];
     const cleanPhone = String(phone || '').replace(/\D/g, '');
-    const idx = this.data.blacklist.findIndex(b => String(b.phone || '').replace(/\D/g, '') === cleanPhone);
+    const targetBiz = (businessId && businessId !== 'all') ? businessId : null;
+    const idx = this.data.blacklist.findIndex(b =>
+      String(b.phone || '').replace(/\D/g, '') === cleanPhone && (b.businessId || null) === targetBiz
+    );
     let blacklisted = false;
     if (idx !== -1) {
       this.data.blacklist.splice(idx, 1);
@@ -3569,18 +3593,21 @@ class Database {
     } else {
       this.data.blacklist.push({
         phone: cleanPhone,
+        businessId: targetBiz,
         reason,
         timestamp: new Date().toISOString()
       });
       blacklisted = true;
     }
     this.save();
-    return { blacklisted, phone: cleanPhone, reason };
+    return { blacklisted, phone: cleanPhone, businessId: targetBiz, reason };
   }
 
-  getBlacklist() {
+  getBlacklist(businessId = null) {
     this.initDefaults();
-    return this.data.blacklist || [];
+    const list = this.data.blacklist || [];
+    if (!businessId || businessId === 'all') return list;
+    return list.filter(b => b.businessId === businessId || (businessId === 'weddingarts' && !b.businessId));
   }
 
   updateBusinessPlan(businessId, planId) {
