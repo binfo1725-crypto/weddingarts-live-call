@@ -787,3 +787,68 @@ test('WhatsApp Resilience #10: Customer-language matching propagates to AI & TTS
     db.save = origSave;
   }
 });
+
+test('WhatsApp Resilience #11: Always-on reconnect scheduler, 405 cred preservation, 440 auto-recovery & stale socket guard', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const waManager = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const { WhatsAppAccountSession } = waManager;
+
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-always-on-'));
+  const sess = new WhatsAppAccountSession('wa_always_on_test', 'Always On Line', tmpDir, waManager, null);
+
+  try {
+    // 1. _hasSavedCreds detects valid paired creds.json cleanly
+    assert.equal(sess._hasSavedCreds(), false);
+    fs.writeFileSync(path.join(tmpDir, 'creds.json'), JSON.stringify({ me: { id: '94762107803:1@s.whatsapp.net' } }));
+    assert.equal(sess._hasSavedCreds(), true);
+
+    // 2. _scheduleReconnect enforces single-flight deduplication and triggers reconnect cleanly
+    let startCalls = 0;
+    const origStart = sess.start.bind(sess);
+    sess.start = async () => {
+      startCalls += 1;
+    };
+    sess._scheduleReconnect(50000, 'dup-1');
+    const firstTimer = sess._reconnectTimer;
+    assert.ok(firstTimer);
+    sess._scheduleReconnect(50000, 'dup-2');
+    const secondTimer = sess._reconnectTimer;
+    assert.ok(secondTimer);
+    assert.notEqual(secondTimer, firstTimer, 'Second reconnect call must cancel previous overlapping timer');
+
+    // Trigger short reconnect and verify start() fires once
+    sess._scheduleReconnect(260, 'fast-check');
+    await new Promise(r => setTimeout(r, 420));
+    assert.equal(startCalls, 1, 'Single-flight reconnect timer must invoke start() once');
+    assert.equal(sess._reconnectTimer, null);
+
+    // 3. cleanupSocket cancels any pending reconnect timer and preserves socket teardown safety
+    sess._scheduleReconnect(50000, 'cancel-check');
+    assert.ok(sess._reconnectTimer);
+    sess.cleanupSocket();
+    assert.equal(sess._reconnectTimer, null);
+
+    // 4. Restore origStart cleanly without triggering network socket
+    sess.start = origStart;
+    sess._manualLogout = true;
+    sess.replacedRetries = 4;
+    sess.cleanupSocket();
+    assert.equal(sess._manualLogout, true);
+
+    // 5. Verify 24/7 persistence & resilience invariants in whatsapp.js
+    const waSrc = fs.readFileSync(path.join(SERVER_DIR, 'whatsapp.js'), 'utf8');
+    assert.ok(waSrc.includes('if (this.sock !== currentSock) return;'), 'Stale socket events must be ignored');
+    assert.ok(waSrc.includes('if (this.replacedRetries < 6)'), '440 connectionReplaced must auto-recover regardless of uptime');
+    assert.ok(waSrc.includes('statusCode === 405 && !this._hasSavedCreds()'), '405 errors must never wipe paired credentials');
+    assert.ok(waSrc.includes("this._scheduleReconnect(retryMs, 'start-error')"), 'Startup exceptions must schedule reconnect retry');
+    assert.ok(waSrc.includes("this._scheduleReconnect(2000, 'watchdog-revive')"), 'Watchdog must revive offline paired sessions');
+    assert.ok(waSrc.includes('45 * 1000'), 'Health watchdog must run every 45 seconds');
+  } finally {
+    sess.isDestroyed = true;
+    sess.destroyCachesAndTimers();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    db.save = origSave;
+  }
+});

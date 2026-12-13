@@ -203,6 +203,54 @@ class WhatsAppAccountSession {
     this._lastOutboundSentAt = 0;
     this._healthTimer = null;
     this._cloudBackupFirstQueuedAt = 0;
+    this._reconnectTimer = null;
+    this._stableResetTimer = null;
+    this._lastConnectedAt = 0;
+    this._lastPreKeyCheckAt = 0;
+    this._lastKeepAliveAt = 0;
+    this._hasRestoredFromCloud = false;
+    this._manualLogout = false;
+  }
+
+  _hasSavedCreds() {
+    try {
+      const credsPath = path.join(this.authDir, 'creds.json');
+      if (!fs.existsSync(credsPath)) return false;
+      const stat = fs.statSync(credsPath);
+      if (!stat || stat.size < 20) return false;
+      const raw = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
+      return Boolean(raw && raw.me && raw.me.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  _cancelReconnectTimer() {
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    if (this._stableResetTimer) {
+      clearTimeout(this._stableResetTimer);
+      this._stableResetTimer = null;
+    }
+  }
+
+  _scheduleReconnect(delayMs = 2000, reason = '') {
+    if (this.isDestroyed) return false;
+    this._cancelReconnectTimer();
+    const safeDelay = Math.max(250, Number(delayMs) || 2000);
+    if (reason) {
+      console.log(`[whatsapp-acc:${this.id}] 🔁 Scheduling reconnect in ${safeDelay}ms (${reason})`);
+    }
+    this._reconnectTimer = setTimeout(() => {
+      this._reconnectTimer = null;
+      if (this.isDestroyed) return;
+      this.isStarting = false;
+      this.start().catch(() => {});
+    }, safeDelay);
+    if (this._reconnectTimer.unref) this._reconnectTimer.unref();
+    return true;
   }
 
   _rememberMessage(key, message) {
@@ -228,37 +276,58 @@ class WhatsAppAccountSession {
     if (this._healthTimer) return;
     this._healthTimer = setInterval(async () => {
       if (this.isDestroyed) return;
+      const now = Date.now();
       try {
         // Recover stuck startup lock (> 90s)
-        if (this.isStarting && this.isStartingSince && (Date.now() - this.isStartingSince) > 90000) {
+        if (this.isStarting && this.isStartingSince && (now - this.isStartingSince) > 90000) {
           console.warn(`[whatsapp-acc:${this.id}] ⚠️ Startup lock exceeded 90s — resetting & reconnecting...`);
           this.isStarting = false;
-          this.start().catch(() => {});
+          this._scheduleReconnect(1000, 'stuck-startup');
           return;
         }
-        // Detect silent zombie socket (marked connected, but underlying WS closed)
+        // Monitor connected socket health, keep-alive, and Signal pre-keys
         if (this.connected) {
-          const isWsOpen = Boolean(this.sock && this.sock.ws && this.sock.ws.isOpen);
+          const ws = this.sock && this.sock.ws;
+          const isWsOpen = Boolean(ws && (ws.isOpen || ws.readyState === 1));
           if (!isWsOpen) {
             console.warn(`[whatsapp-acc:${this.id}] ⚠️ Silent zombie socket detected — reconnecting cleanly...`);
             this.connected = false;
             this.statusText = 'Reconnecting session...';
             this.syncDb();
             this.isStarting = false;
-            this.start().catch(() => {});
+            this._scheduleReconnect(1500, 'zombie-socket');
             return;
           }
-          // Proactively top up Signal Pre-Keys so new contacts NEVER stall after hours of runtime
-          if (this.sock && typeof this.sock.uploadPreKeysToServerIfRequired === 'function') {
-            await this.sock.uploadPreKeysToServerIfRequired().catch(() => {});
+          // Non-intrusive 5-minute presence keep-alive so cloud/NAT firewalls do not drop idle sockets
+          if ((now - (this._lastKeepAliveAt || 0)) >= 5 * 60 * 1000) {
+            this._lastKeepAliveAt = now;
+            if (this.sock && typeof this.sock.sendPresenceUpdate === 'function') {
+              await this.sock.sendPresenceUpdate('unavailable').catch(() => {});
+            }
+          }
+          // Proactively top up Signal Pre-Keys every 10 mins so new contacts NEVER stall after hours of runtime
+          if ((now - (this._lastPreKeyCheckAt || 0)) >= 10 * 60 * 1000) {
+            this._lastPreKeyCheckAt = now;
+            if (this.sock && typeof this.sock.uploadPreKeysToServerIfRequired === 'function') {
+              await this.sock.uploadPreKeysToServerIfRequired().catch(() => {});
+            }
+          }
+          return;
+        }
+        // Self-heal disconnected paired sessions that have saved credentials on disk
+        if (!this.connected && !this.isStarting && !this._reconnectTimer && !this._manualLogout && !this.qrDataUrl && this._hasSavedCreds()) {
+          if (this.replacedRetries < 6) {
+            console.warn(`[whatsapp-acc:${this.id}] 🛠️ Paired session offline — auto-reviving via watchdog...`);
+            this._scheduleReconnect(2000, 'watchdog-revive');
           }
         }
       } catch (_) {}
-    }, 10 * 60 * 1000);
+    }, 45 * 1000);
     if (this._healthTimer.unref) this._healthTimer.unref();
   }
 
   cleanupSocket() {
+    this._cancelReconnectTimer();
     if (this.sock) {
       try {
         if (this.sock.ev) {
@@ -274,6 +343,7 @@ class WhatsAppAccountSession {
   }
 
   destroyCachesAndTimers() {
+    this._cancelReconnectTimer();
     if (this._healthTimer) {
       clearInterval(this._healthTimer);
       this._healthTimer = null;
@@ -292,6 +362,7 @@ class WhatsAppAccountSession {
     if (this.isStarting) return;
     this.isStarting = true;
     this.isStartingSince = Date.now();
+    this._cancelReconnectTimer();
     this._startHealthWatchdog();
 
     // Clean up any existing socket and listeners before creating a new connection
@@ -302,11 +373,14 @@ class WhatsAppAccountSession {
         fs.mkdirSync(this.authDir, { recursive: true });
       }
 
-      // 1. Restore persistent Baileys credentials from MongoDB Atlas cloud if available
-      try {
-        await db.restoreBaileysAuthFromMongo(this.id, this.authDir);
-      } catch (restErr) {
-        console.warn(`[whatsapp-acc:${this.id}] Cloud auth restore warning:`, restErr.message);
+      // 1. Restore persistent Baileys credentials from MongoDB Atlas cloud if missing or first startup
+      if (!this._hasRestoredFromCloud || !this._hasSavedCreds()) {
+        try {
+          await db.restoreBaileysAuthFromMongo(this.id, this.authDir);
+          this._hasRestoredFromCloud = true;
+        } catch (restErr) {
+          console.warn(`[whatsapp-acc:${this.id}] Cloud auth restore warning:`, restErr.message);
+        }
       }
 
       console.log(`[whatsapp-acc:${this.id}] Initializing session in: ${this.authDir}`);
@@ -320,7 +394,7 @@ class WhatsAppAccountSession {
 
       const version = await resolveLiveWaVersion();
 
-      this.sock = makeWASocket({
+      const currentSock = makeWASocket({
         version,
         auth: this.state,
         printQRInTerminal: false,
@@ -330,21 +404,26 @@ class WhatsAppAccountSession {
         markOnlineOnConnect: false,
         generateHighQualityLinkPreview: false,
         connectTimeoutMs: 60000,
-        keepAliveIntervalMs: 25000,
+        defaultQueryTimeoutMs: 60000,
+        keepAliveIntervalMs: 20000,
+        retryRequestDelayMs: 2000,
         emitOwnEvents: false,
         msgRetryCounterCache: this.msgRetryCounterCache,
         userDevicesCache: this.userDevicesCache,
         getMessage: async (key) => this._getStoredMessage(key)
       });
+      this.sock = currentSock;
 
-      this.sock.ev.on('creds.update', async () => {
+      currentSock.ev.on('creds.update', async () => {
+        if (this.sock !== currentSock) return;
         try {
           await this.saveCreds();
         } catch (e) {}
         this.scheduleCloudAuthBackup();
       });
 
-      this.sock.ev.on('connection.update', async (update) => {
+      currentSock.ev.on('connection.update', async (update) => {
+        if (this.sock !== currentSock) return;
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
@@ -373,22 +452,18 @@ class WhatsAppAccountSession {
           if (statusCode === 405) {
             _cachedWaVersion = null; // Force fresh WA Web version fetch on HTTP 405
           }
-          const isLoggedOut = statusCode === DisconnectReason.loggedOut;
-          const isReplaced = statusCode === DisconnectReason.connectionReplaced;
+          const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
+          const isReplaced = statusCode === DisconnectReason.connectionReplaced || statusCode === 440;
           const shouldReconnect = !isLoggedOut && !isReplaced;
           console.warn(`[whatsapp-acc:${this.id}] Connection closed (${statusCode}). Reconnecting: ${shouldReconnect}`);
 
           if (isReplaced) {
-            if (process.uptime() < 180 && this.replacedRetries < 3) {
+            if (this.replacedRetries < 6) {
               this.replacedRetries += 1;
-              this.statusText = 'Rolling deploy overlap detected — reconnecting automatically in 12s...';
+              const waitReplacedMs = Math.min(45000, 12000 * this.replacedRetries);
+              this.statusText = `Connection overlap detected — auto-reconnecting in ${Math.round(waitReplacedMs / 1000)}s (${this.replacedRetries}/6)...`;
               this.syncDb();
-              const t = setTimeout(() => {
-                if (this.isDestroyed) return;
-                this.isStarting = false;
-                this.start();
-              }, 12000);
-              if (t && t.unref) t.unref();
+              this._scheduleReconnect(waitReplacedMs, `connectionReplaced-${this.replacedRetries}`);
               return;
             }
             this.statusText = 'Session replaced by another device. Click Refresh Barcode to reconnect.';
@@ -397,32 +472,29 @@ class WhatsAppAccountSession {
           }
 
           this.statusText = shouldReconnect
-            ? `Disconnected (code ${statusCode || 'network'}). Reconnecting for fresh QR...`
+            ? `Disconnected (code ${statusCode || 'network'}). Reconnecting automatically...`
             : 'Logged out. Generating new QR code...';
 
           this.syncDb();
 
           if (shouldReconnect) {
-            if (statusCode === 405 && this.reconnectAttempts >= 2) {
+            if (statusCode === 405 && !this._hasSavedCreds() && this.reconnectAttempts >= 3) {
+              await resolveLiveWaVersion(true).catch(() => {});
               this.clearAuth();
             }
-            const waitMs = Math.min(10000, 2000 * Math.pow(1.5, this.reconnectAttempts++));
-            setTimeout(() => {
-              if (this.isDestroyed) return;
-              this.isStarting = false;
-              this.start();
-            }, waitMs);
+            const baseWaitMs = statusCode === 515
+              ? 1000
+              : Math.min(30000, 2000 * Math.pow(1.5, this.reconnectAttempts++));
+            const jitterMs = statusCode === 515 ? 0 : Math.floor(Math.random() * 1000);
+            this._scheduleReconnect(baseWaitMs + jitterMs, `close-${statusCode || 'net'}`);
           } else {
             this.clearAuth();
-            setTimeout(() => {
-              if (this.isDestroyed) return;
-              this.isStarting = false;
-              this.start();
-            }, 3000);
+            this._scheduleReconnect(3000, 'logged-out');
           }
         } else if (connection === 'open') {
           this.isStarting = false;
-          const userJid = this.sock.user?.id || '';
+          this._manualLogout = false;
+          const userJid = currentSock.user?.id || '';
           const connectedPhone = userJid.split(':')[0] || userJid.split('@')[0];
 
           const normalizePhone = (raw) => {
@@ -446,7 +518,7 @@ class WhatsAppAccountSession {
               this.qrDataUrl = null;
               this.rawQr = null;
               this.statusText = `Blocked: Trial සඳහා ලියාපදිංචි වූ (+${expectedTrialPhone}) අංකය පමණක් link කළ හැක.`;
-              try { await this.sock.logout(); } catch (_) {}
+              try { await currentSock.logout(); } catch (_) {}
               this.clearAuth();
               this.syncDb();
               return;
@@ -455,21 +527,33 @@ class WhatsAppAccountSession {
 
           this.connected = true;
           this.reconnectAttempts = 0;
-          this.replacedRetries = 0;
+          this._lastConnectedAt = Date.now();
+          this._lastKeepAliveAt = Date.now();
           this.qrDataUrl = null;
           this.rawQr = null;
+
+          if (this._stableResetTimer) clearTimeout(this._stableResetTimer);
+          this._stableResetTimer = setTimeout(() => {
+            this._stableResetTimer = null;
+            if (this.connected && !this.isDestroyed) {
+              this.replacedRetries = 0;
+            }
+          }, 2 * 60 * 1000);
+          if (this._stableResetTimer.unref) this._stableResetTimer.unref();
 
           this.phoneNumber = connectedPhone;
           this.statusText = `Connected as +${this.phoneNumber}`;
 
           console.log(`[whatsapp-acc:${this.id}] 🚀 Connected successfully as +${this.phoneNumber}!`);
           this.syncDb();
+          db.backupBaileysAuthToMongo(this.id, this.authDir).catch(() => {});
           this.scheduleCloudAuthBackup();
         }
       });
 
       // ─── Incoming Messages & Routing ─────────────────────────────────────────
-      this.sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      currentSock.ev.on('messages.upsert', async ({ messages, type }) => {
+        if (this.sock !== currentSock) return;
         if (!messages || messages.length === 0) return;
 
         // Ignore historical sync bursts unless recent (< 5 mins)
@@ -490,7 +574,8 @@ class WhatsAppAccountSession {
       });
 
       // Handle decrypted Placeholder / Retry (PDO) message updates (critical for new contacts!)
-      this.sock.ev.on('messages.update', (updates) => {
+      currentSock.ev.on('messages.update', (updates) => {
+        if (this.sock !== currentSock) return;
         if (!Array.isArray(updates) || updates.length === 0) return;
         for (const u of updates) {
           if (!u || !u.key || u.key.fromMe || !u.update || !u.update.message) continue;
@@ -509,7 +594,12 @@ class WhatsAppAccountSession {
 
     } catch (err) {
       console.error(`[whatsapp-acc:${this.id}] Failed to start session:`, err.message);
-      this.statusText = 'Init error: ' + err.message;
+      this.statusText = 'Init error: ' + err.message + ' — retrying...';
+      this.syncDb();
+      if (!this.isDestroyed) {
+        const retryMs = Math.min(30000, 3000 * Math.pow(1.5, this.reconnectAttempts++));
+        this._scheduleReconnect(retryMs, 'start-error');
+      }
     } finally {
       this.isStarting = false;
     }
@@ -1648,6 +1738,7 @@ class WhatsAppAccountSession {
   }
 
   async logout() {
+    this._manualLogout = true;
     try {
       if (this.sock) await this.sock.logout();
     } catch (e) {}
@@ -1661,12 +1752,7 @@ class WhatsAppAccountSession {
     this.statusText = 'Logged out. Ready to connect.';
     this.syncDb();
     if (!this.isDestroyed) {
-      setTimeout(() => {
-        if (!this.isDestroyed) {
-          this.isStarting = false;
-          this.start();
-        }
-      }, 2000);
+      this._scheduleReconnect(2000, 'post-logout');
     }
     return { ok: true };
   }
@@ -1706,9 +1792,11 @@ class WhatsAppAccountSession {
 
   async restart() {
     console.log(`[whatsapp-acc:${this.id}] Restarting session and requesting new QR code...`);
+    this._manualLogout = false;
     this.cleanupSocket();
     this.isStarting = false;
     this.reconnectAttempts = 0;
+    this.replacedRetries = 0;
     if (!this.connected) {
       // Clear stale/corrupted Baileys auth state so WhatsApp always emits a fresh QR
       this.clearAuth();
