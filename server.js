@@ -222,6 +222,10 @@ if (DEFAULT_GEMINI_API_KEY && !POOLED_GEMINI_API_KEYS.includes(DEFAULT_GEMINI_AP
 
 const keyCooldowns = new Map(); // key -> cooldown until epoch ms
 function markKeyCooldown(key, durationMs = 15 * 60 * 1000) {
+  if (!keyCooldowns.has(key) && keyCooldowns.size >= 1000) {
+    const oldest = keyCooldowns.keys().next().value;
+    if (oldest) keyCooldowns.delete(oldest);
+  }
   keyCooldowns.set(key, Date.now() + durationMs);
 }
 
@@ -482,7 +486,15 @@ const staffLoginLimiter = createRateLimiter({
   maxRequests: 8,
   message: 'Too many staff login attempts. Please wait 15 minutes before trying again.'
 });
-const staffFailureTracker = new Map(); // username -> { count, lockedUntil }
+const staffFailureTracker = new Map(); // username -> { count, lockedUntil, lastAttempt }
+function recordStaffFailure(cleanUser, count, lockedUntil) {
+  if (!cleanUser) return;
+  if (!staffFailureTracker.has(cleanUser) && staffFailureTracker.size >= 5000) {
+    const oldest = staffFailureTracker.keys().next().value;
+    if (oldest) staffFailureTracker.delete(oldest);
+  }
+  staffFailureTracker.set(cleanUser, { count, lockedUntil, lastAttempt: Date.now() });
+}
 
 const licenseRecoveryRequestLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
@@ -500,6 +512,40 @@ const licenseRecoveryCredsLimiter = createRateLimiter({
   message: 'Too many credential recovery attempts. Please wait 15 minutes before trying again.'
 });
 const licenseRecoveryOtps = new Map(); // normalizedPhone -> { otpHash, expiresAt, cooldownUntil, attempts, keys }
+
+function evictOverflowEntries(map, maxSize) {
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+const securityMapSweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of staffFailureTracker.entries()) {
+    if (!v || (v.lockedUntil <= now && (v.lastAttempt || 0) < now - 30 * 60 * 1000)) {
+      staffFailureTracker.delete(k);
+    }
+  }
+  evictOverflowEntries(staffFailureTracker, 5000);
+
+  for (const [k, v] of licenseRecoveryOtps.entries()) {
+    if (!v || v.expiresAt <= now) licenseRecoveryOtps.delete(k);
+  }
+  evictOverflowEntries(licenseRecoveryOtps, 5000);
+
+  for (const [k, until] of modelUnavailableUntil.entries()) {
+    if (!until || until <= now) modelUnavailableUntil.delete(k);
+  }
+  evictOverflowEntries(modelUnavailableUntil, 200);
+
+  for (const [k, until] of keyCooldowns.entries()) {
+    if (!until || until <= now) keyCooldowns.delete(k);
+  }
+  evictOverflowEntries(keyCooldowns, 1000);
+}, 10 * 60 * 1000);
+if (securityMapSweepTimer.unref) securityMapSweepTimer.unref();
 
 const datasetUploadLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000,
@@ -801,7 +847,7 @@ app.post('/api/portal/login', staffLoginLimiter, (req, res) => {
     const isExpiredLock = failInfo && failInfo.lockedUntil > 0 && failInfo.lockedUntil <= Date.now();
     const nextCount = (isExpiredLock ? 0 : (failInfo?.count || 0)) + 1;
     const lockedUntil = nextCount >= 5 ? Date.now() + 10 * 60 * 1000 : 0;
-    staffFailureTracker.set(cleanUser, { count: nextCount, lockedUntil });
+    recordStaffFailure(cleanUser, nextCount, lockedUntil);
     db.logAuditEvent({
       type: 'PORTAL_LOGIN_FAILED',
       actor: cleanUser,
@@ -1148,7 +1194,7 @@ app.post('/api/auth/forgot-license/by-credentials', licenseRecoveryCredsLimiter,
     const isExpiredLock = failInfo && failInfo.lockedUntil > 0 && failInfo.lockedUntil <= Date.now();
     const nextCount = (isExpiredLock ? 0 : (failInfo?.count || 0)) + 1;
     const lockedUntil = nextCount >= 5 ? Date.now() + 10 * 60 * 1000 : 0;
-    staffFailureTracker.set(cleanUser, { count: nextCount, lockedUntil });
+    recordStaffFailure(cleanUser, nextCount, lockedUntil);
     return res.status(401).json({
       ok: false,
       error: 'Invalid Username or Password (වැරදි Username හෝ Password එකකි).'
@@ -1978,20 +2024,32 @@ app.post('/api/media/upload', requireSessionAuth, async (req, res) => {
   }
 });
 
-app.post(['/api/business/select', '/api/business/switch'], requireSessionAuth, (req, res) => {
+app.post(['/api/business/select', '/api/business/switch'], requireAdminAuth, (req, res) => {
   const { id } = req.body;
   const active = db.setActiveBusiness(id);
   res.json({ ok: true, active });
 });
 
 app.post('/api/business/save', requireSessionAuth, (req, res) => {
-  const bId = req.body.id || resolveReqBusinessId(req);
-  const updatedData = { ...req.body, id: bId };
+  const isTenant = isTenantReq(req);
+  const bId = isTenant ? resolveReqBusinessId(req) : (req.body.id || resolveReqBusinessId(req));
+  if (!bId) return res.status(400).json({ ok: false, error: 'Business store ID required' });
+  const rawBody = (req.body && typeof req.body === 'object') ? { ...req.body } : {};
+  if (isTenant) {
+    for (const forbidden of [
+      'id', 'subscriptionPlan', 'plan', 'planTier', 'isTrial', 'licenseKey',
+      'expiresAt', 'trialExpiresAt', 'isActive', 'aiMonthlyQuota', 'aiRepliesUsed',
+      'portalAccount', 'portalPasswordHash'
+    ]) {
+      delete rawBody[forbidden];
+    }
+  }
+  const updatedData = { ...rawBody, id: bId };
   const business = db.saveBusiness(updatedData);
   if (updatedData.dataset !== undefined) {
     syncBusinessDatasetToSessions(business.id, business.dataset);
   }
-  res.json({ ok: true, business });
+  res.json({ ok: true, business: sanitizeBusinessData(business) });
 });
 
 app.post('/api/business/update', requireAdminAuth, (req, res) => {
@@ -2323,6 +2381,9 @@ app.post('/api/orders/cart', requireSessionAuth, (req, res) => {
     if (rawItems.length === 0) {
       return res.status(400).json({ ok: false, error: 'Cart items array is required' });
     }
+    if (rawItems.length > 50) {
+      return res.status(400).json({ ok: false, error: 'Too many cart items (max 50 per order)' });
+    }
     const storeProds = db.getProducts(bId) || [];
     let totalAmount = 0;
     const normalizedItems = rawItems.map(it => {
@@ -2538,9 +2599,32 @@ app.get('/api/payments/checkout/:orderId', (req, res) => {
   </body></html>`);
 });
 
-// Webhook replay protection: in-memory nonce cache with 5-minute TTL
+// Webhook replay protection: memory + persistent DB nonce store (survives restarts)
 const webhookNonceCache = new Map();
 const NONCE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const PERSISTED_NONCE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+function prunePersistedNonces(now = Date.now()) {
+  if (!db.data.processedWebhookNonces || typeof db.data.processedWebhookNonces !== 'object') return;
+  const store = db.data.processedWebhookNonces;
+  const entries = Object.entries(store);
+  let dirty = false;
+  for (const [k, ts] of entries) {
+    if (!ts || now - ts > PERSISTED_NONCE_TTL_MS) {
+      delete store[k];
+      dirty = true;
+    }
+  }
+  const remaining = Object.entries(store);
+  if (remaining.length > 2000) {
+    remaining.sort((a, b) => a[1] - b[1]);
+    for (let i = 0; i < remaining.length - 2000; i++) {
+      delete store[remaining[i][0]];
+    }
+    dirty = true;
+  }
+  if (dirty) db.save();
+}
 
 // Cleanup old nonces periodically
 setInterval(() => {
@@ -2550,14 +2634,32 @@ setInterval(() => {
       webhookNonceCache.delete(nonce);
     }
   }
+  prunePersistedNonces(now);
 }, 60 * 1000).unref();
 
 function checkAndStoreNonce(nonce) {
   if (!nonce) return false;
-  if (webhookNonceCache.has(nonce)) {
-    return false; // Replay detected
+  const cleanNonce = String(nonce);
+  const now = Date.now();
+  if (webhookNonceCache.has(cleanNonce)) {
+    return false; // Replay detected in memory
   }
-  webhookNonceCache.set(nonce, Date.now());
+  if (!db.data.processedWebhookNonces || typeof db.data.processedWebhookNonces !== 'object') {
+    db.data.processedWebhookNonces = {};
+  }
+  const persistedTs = db.data.processedWebhookNonces[cleanNonce];
+  if (persistedTs && (now - persistedTs) < PERSISTED_NONCE_TTL_MS) {
+    webhookNonceCache.set(cleanNonce, persistedTs);
+    return false; // Replay detected across restart
+  }
+  if (webhookNonceCache.size >= 5000) {
+    const oldest = webhookNonceCache.keys().next().value;
+    if (oldest !== undefined) webhookNonceCache.delete(oldest);
+  }
+  webhookNonceCache.set(cleanNonce, now);
+  db.data.processedWebhookNonces[cleanNonce] = now;
+  prunePersistedNonces(now);
+  db.save();
   return true;
 }
 
@@ -4899,7 +5001,7 @@ app.post('/api/staff/login', staffLoginLimiter, (req, res) => {
       const isExpiredLock = failInfo && failInfo.lockedUntil > 0 && failInfo.lockedUntil <= Date.now();
       const nextCount = (isExpiredLock ? 0 : (failInfo?.count || 0)) + 1;
       const lockedUntil = nextCount >= 5 ? Date.now() + 10 * 60 * 1000 : 0;
-      staffFailureTracker.set(cleanUser, { count: nextCount, lockedUntil });
+      recordStaffFailure(cleanUser, nextCount, lockedUntil);
     }
     db.logAuditEvent({
       type: 'STAFF_LOGIN_FAILED',
@@ -5534,12 +5636,19 @@ app.post('/api/session', sessionApiLimiter, (req, res) => {
   const { sessionId, customerName, customerPhone, storeName, geminiApiKey, dataset } = req.body;
   if (!sessionId) return res.status(400).json({ error: 'sessionId required' });
 
-  // Limit memory growth by pruning old sessions if map exceeds 200
-  if (sessions.size > 200) {
-    const oldestKey = sessions.keys().next().value;
-    if (oldestKey) {
-      try { sessions.get(oldestKey)?.browserWs?.close(); } catch {}
-      sessions.delete(oldestKey);
+  // Limit memory growth by pruning inactive/oldest sessions if map exceeds 200
+  if (sessions.size >= 200) {
+    let evictKey = null;
+    for (const [k, s] of sessions.entries()) {
+      if (!s || !s.browserWs || s.browserWs.readyState !== WebSocket.OPEN) {
+        evictKey = k;
+        break;
+      }
+    }
+    if (!evictKey) evictKey = sessions.keys().next().value;
+    if (evictKey) {
+      try { sessions.get(evictKey)?.browserWs?.close(); } catch {}
+      sessions.delete(evictKey);
     }
   }
 
@@ -5558,6 +5667,7 @@ app.post('/api/session', sessionApiLimiter, (req, res) => {
     dataset: (typeof dataset === 'string' && dataset.trim().length > 0) ? dataset.slice(0, 50000) : (activeBiz.dataset || ''),
     history: [],
     createdAt: Date.now(),
+    lastActiveAt: Date.now(),
   });
 
   console.log(`[session] Created: ${id} | store: ${storeName || activeBiz.name}`);

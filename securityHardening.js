@@ -63,8 +63,13 @@ function isAllowedCorsOrigin(origin, hostHeader = '') {
 // ─── 2. AES-256-GCM Secret Encryption at Rest, Masking & Allowlist ────────────
 let cachedEncKey = null;
 let cachedEncSource = null;
+let warnedMissingEncKey = false;
 
 function getEncryptionKey() {
+  if (!process.env.ENCRYPTION_KEY && process.env.NODE_ENV === 'production' && !warnedMissingEncKey) {
+    warnedMissingEncKey = true;
+    console.warn('[security] WARNING: ENCRYPTION_KEY env var is not set in production! Falling back to ADMIN_PASSWORD — rotating ADMIN_PASSWORD without setting ENCRYPTION_KEY will invalidate existing encrypted API keys.');
+  }
   const secretSrc = process.env.ENCRYPTION_KEY || process.env.ADMIN_PASSWORD || 'fallback-dev-key';
   if (cachedEncKey && cachedEncSource === secretSrc) return cachedEncKey;
   cachedEncSource = secretSrc;

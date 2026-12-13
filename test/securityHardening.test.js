@@ -335,3 +335,101 @@ test('Security #1–#8 Full HTTP & Auth Hardening Regression Suite', async () =>
     db.save = origSave;
   }
 });
+
+test('Security #9: Tenant isolation on /api/business/select & /save, persistent webhook nonces, and cart size limit', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevSnap = JSON.parse(JSON.stringify({
+    businesses: db.data.businesses || [],
+    staff: db.data.staff || [],
+    staffSessions: db.data.staffSessions || {},
+    orders: db.data.orders || [],
+    processedWebhookNonces: db.data.processedWebhookNonces || {}
+  }));
+
+  let srv;
+  try {
+    db.saveBusiness({ id: 'sec9_biz_a', name: 'Store A', subscriptionPlan: 'starter', dataset: 'Safe Dataset A' });
+    db.saveBusiness({ id: 'sec9_biz_b', name: 'Victim Store B', subscriptionPlan: 'starter', dataset: 'Protected Dataset B' });
+    db.addStaff({ id: 'stf_sec9_a', name: 'Owner A', username: 'sec9_owner_a_' + String(Date.now()).slice(-4), password: 'StrongPw!9', role: 'admin', businessId: 'sec9_biz_a' });
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const staffLoginRes = await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.91' },
+      body: JSON.stringify({ username: db.data.staff.find(s => s.id === 'stf_sec9_a').username, password: 'StrongPw!9' })
+    });
+    assert.equal(staffLoginRes.status, 200);
+    const { token: tenantToken } = await staffLoginRes.json();
+
+    const adminLoginRes = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.92' },
+      body: JSON.stringify({ password: process.env.ADMIN_PASSWORD })
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const { token: adminToken } = await adminLoginRes.json();
+
+    // 1. Tenants must NOT switch global active business
+    for (const ep of ['/api/business/select', '/api/business/switch']) {
+      const selRes = await fetch(`${base}${ep}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-staff-token': tenantToken },
+        body: JSON.stringify({ id: 'sec9_biz_b' })
+      });
+      assert.ok(selRes.status === 401 || selRes.status === 403, `Expected 401/403 for tenant on ${ep}, got ${selRes.status}`);
+    }
+
+    // 2. Tenant calling /api/business/save with victim id & enterprise upgrade must NOT touch Store B or upgrade Store A
+    const saveRes = await fetch(`${base}/api/business/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': tenantToken },
+      body: JSON.stringify({
+        id: 'sec9_biz_b',
+        subscriptionPlan: 'enterprise',
+        isTrial: false,
+        dataset: 'Own Dataset A'
+      })
+    });
+    assert.equal(saveRes.status, 200);
+    const storeB = db.getBusiness('sec9_biz_b');
+    const storeA = db.getBusiness('sec9_biz_a');
+    assert.equal(storeB.dataset, 'Protected Dataset B', 'Victim store dataset must NOT be overwritten');
+    assert.equal(storeA.subscriptionPlan, 'starter', 'Tenant must NOT self-upgrade subscriptionPlan');
+
+    // 3. Cart items cap (max 50)
+    const oversizedItems = Array.from({ length: 51 }, (_, i) => ({ name: `Item ${i}`, qty: 1, price: 100 }));
+    const cartRes = await fetch(`${base}/api/orders/cart`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-token': tenantToken },
+      body: JSON.stringify({ items: oversizedItems, customerPhone: '94770001122' })
+    });
+    assert.equal(cartRes.status, 400);
+
+    // 4. Persistent webhook replay nonces survive cold memory cache (simulated restart)
+    db.data.orders.push({ id: 'ord_sec9_1', businessId: 'sec9_biz_a', amount: '1500', status: 'Pending' });
+    db.data.processedWebhookNonces = db.data.processedWebhookNonces || {};
+    db.data.processedWebhookNonces['koko:restart_persisted_nonce_99'] = Date.now() - 5000;
+
+    const replayAfterRestartRes = await fetch(`${base}/api/webhook/koko`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+      body: JSON.stringify({ orderId: 'ord_sec9_1', status: 'PAID', nonce: 'restart_persisted_nonce_99', amount: 1500 })
+    });
+    assert.equal(replayAfterRestartRes.status, 409, 'Persisted webhook nonce must block replay even when cold in memory');
+  } finally {
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    db.data.businesses = prevSnap.businesses;
+    db.data.staff = prevSnap.staff;
+    db.data.staffSessions = prevSnap.staffSessions;
+    db.data.orders = prevSnap.orders;
+    db.data.processedWebhookNonces = prevSnap.processedWebhookNonces;
+    db.save = origSave;
+  }
+});
