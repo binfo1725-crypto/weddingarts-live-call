@@ -212,6 +212,18 @@ class WhatsAppAccountSession {
     this._manualLogout = false;
   }
 
+  _resolveEffectiveReplyLang({ text = '', aiReply = '', isVoiceNote = false, isVoiceTranscribed = false, chatMessages = [], languageReplyMode = 'smart_match' } = {}) {
+    const langMode = languageReplyMode || 'smart_match';
+    if (langMode === 'english_only') return 'English';
+    if (langMode === 'sinhala_script_only') return 'Sinhala';
+    if (langMode === 'tamil_only') return 'Tamil';
+    if (langMode === 'singlish_only') return 'Singlish';
+    // When direct audio fallback runs without STT transcript, `text` is an English placeholder;
+    // detect from the AI's actual spoken-audio response instead so TTS uses the matching language.
+    const langSource = (isVoiceNote && !isVoiceTranscribed && aiReply) ? String(aiReply) : String(text || '');
+    return LanguageDetectionEngine.detectLanguage(langSource, chatMessages || []);
+  }
+
   _hasSavedCreds() {
     try {
       const credsPath = path.join(this.authDir, 'creds.json');
@@ -1204,13 +1216,14 @@ class WhatsAppAccountSession {
             }
 
             if (aiReply) {
-              const detectedL = LanguageDetectionEngine.detectLanguage(text, chat?.messages || []);
-              const langMode = settings.languageReplyMode || 'smart_match';
-              let effectiveLang = detectedL;
-              if (langMode === 'english_only') effectiveLang = 'English';
-              else if (langMode === 'sinhala_script_only') effectiveLang = 'Sinhala';
-              else if (langMode === 'tamil_only') effectiveLang = 'Tamil';
-              else if (langMode === 'singlish_only') effectiveLang = 'Singlish';
+              const effectiveLang = this._resolveEffectiveReplyLang({
+                text,
+                aiReply,
+                isVoiceNote,
+                isVoiceTranscribed,
+                chatMessages: chat?.messages || [],
+                languageReplyMode: settings.languageReplyMode || 'smart_match'
+              });
 
               // 🤖 #6 Visual No-Code AI Agent Workflows Trigger Evaluation
               try {
@@ -1400,7 +1413,7 @@ class WhatsAppAccountSession {
                 }
 
                 if (sendRes && sendRes.ok) {
-                  console.log(`[whatsapp-acc:${this.id}] 🤖 Replied [${detectedL}] to ${senderPhone}: "${aiReply.slice(0, 50)}..."`);
+                  console.log(`[whatsapp-acc:${this.id}] 🤖 Replied [${effectiveLang}] to ${senderPhone}: "${aiReply.slice(0, 50)}..."`);
                 } else {
                   console.error(`[whatsapp-acc:${this.id}] ❌ Failed to deliver reply to ${senderPhone} (${remoteJid}):`, sendRes?.error);
                 }

@@ -852,3 +852,64 @@ test('WhatsApp Resilience #11: Always-on reconnect scheduler, 405 cred preservat
     db.save = origSave;
   }
 });
+
+test('WhatsApp Resilience #12: Direct-audio voice note fallback resolves TTS language from AI reply when STT placeholder is English', () => {
+  const waManager = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const { WhatsAppAccountSession } = waManager;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-voice-lang-edge-'));
+  const sess = new WhatsAppAccountSession('wa_voice_edge_test', 'Voice Edge', tmpDir, waManager, null);
+
+  try {
+    const placeholder = 'Please listen directly to my attached WhatsApp voice note and answer my exact spoken question from your official dataset.';
+
+    // 1. Direct audio in Sinhala when STT transcript failed -> must detect Sinhala from AI reply (not English placeholder)
+    assert.equal(
+      sess._resolveEffectiveReplyLang({
+        text: placeholder,
+        aiReply: 'ආයුබෝවන්! මේ නිෂ්පාදනයේ මිල රුපියල් 3,500 ක් වෙනවා.',
+        isVoiceNote: true,
+        isVoiceTranscribed: false,
+        chatMessages: []
+      }),
+      'Sinhala'
+    );
+
+    // 2. Direct audio in Tamil when STT transcript failed -> must detect Tamil from AI reply
+    assert.equal(
+      sess._resolveEffectiveReplyLang({
+        text: placeholder,
+        aiReply: 'வணக்கம்! இதன் விலை 3,500 ரூபாய் ஆகும்.',
+        isVoiceNote: true,
+        isVoiceTranscribed: false,
+        chatMessages: []
+      }),
+      'Tamil'
+    );
+
+    // 3. Text messages still match customer language & explicit languageReplyMode overrides still win
+    assert.equal(
+      sess._resolveEffectiveReplyLang({
+        text: 'meke price eka kiyada?',
+        aiReply: 'Meka Rs. 3,500 wenawa.',
+        isVoiceNote: false,
+        isVoiceTranscribed: false,
+        chatMessages: []
+      }),
+      'Singlish'
+    );
+    assert.equal(
+      sess._resolveEffectiveReplyLang({
+        text: placeholder,
+        aiReply: 'Hello there!',
+        isVoiceNote: true,
+        isVoiceTranscribed: false,
+        languageReplyMode: 'sinhala_script_only'
+      }),
+      'Sinhala'
+    );
+  } finally {
+    sess.isDestroyed = true;
+    sess.destroyCachesAndTimers();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
