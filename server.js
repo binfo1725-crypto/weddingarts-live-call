@@ -6110,7 +6110,9 @@ async function getGeminiReply(userMessage, sess, userLang) {
     : userMessage;
   const detectedLang = (userLang === 'en-US')
     ? 'English'
-    : LanguageDetectionEngine.detectLanguage(langProbeText, sess.history || []);
+    : (sess && sess.customerLang
+      ? sess.customerLang
+      : LanguageDetectionEngine.detectLanguage(langProbeText, sess.history || []));
 
   console.log(`[ai-engine] Detected Language: "${detectedLang}" (session mode: ${sess.isVoiceCall ? 'Voice' : 'WhatsApp/Text'}) for: "${(userMessage || '').substring(0, 50)}"`);
 
@@ -6465,7 +6467,18 @@ async function getGeminiReply(userMessage, sess, userLang) {
 }
 
 // ─── Dual-Engine High-Definition Audio Synthesis (Gemini Leda + Safety Fallback) ──
-function sanitizeForSpeech(text) {
+function normalizeSpeechLang(targetLang, text = '') {
+  const raw = String(targetLang || '').trim().toLowerCase();
+  if (raw === 'en' || raw === 'en-us' || raw.includes('english')) return 'en';
+  if (raw === 'ta' || raw.includes('tamil') || raw.includes('tanglish')) return 'ta';
+  if (raw === 'si' || raw.includes('sinhala') || raw.includes('singlish')) return 'si';
+  const str = String(text || '');
+  if (/[\u0D80-\u0DFF]/.test(str)) return 'si';
+  if (/[\u0B80-\u0BFF]/.test(str)) return 'ta';
+  return 'en';
+}
+
+function sanitizeForSpeech(text, targetLang = '') {
   let s = (text || '')
     .replace(/\n*⚡\s*\*?(?:Quick Actions|ක්‍රියාකාරකම්|விரைவு)[\s\S]*$/i, '')
     .replace(/https?:\/\/\S+/gi, '')
@@ -6474,14 +6487,20 @@ function sanitizeForSpeech(text) {
     .replace(/\/[-=]/g, '')
     .replace(/["“”'‘]/g, '');
 
-  const hasSinhala = /[\u0D80-\u0DFF]/.test(s);
+  const speechLang = normalizeSpeechLang(targetLang, s);
 
-  if (hasSinhala) {
+  if (speechLang === 'si') {
     s = s
       .replace(/Rs\.?\s*([0-9,]+)/gi, 'රුපියල් $1 ')
       .replace(/රු\.?\s*([0-9,]+)/g, 'රුපියල් $1 ')
       .replace(/\bLKR\b/gi, 'රුපියල් ')
       .replace(/\bCOD\b/gi, 'කෑෂ් ඔන් ඩිලිවරි ');
+  } else if (speechLang === 'ta') {
+    s = s
+      .replace(/Rs\.?\s*([0-9,]+)/gi, 'ரூபாய் $1 ')
+      .replace(/රු\.?\s*([0-9,]+)/g, 'ரூபாய் $1 ')
+      .replace(/\bLKR\b/gi, 'ரூபாய் ')
+      .replace(/\bCOD\b/gi, 'கேஷ் ஆன் டெலிவரி ');
   } else {
     s = s
       .replace(/Rs\.?\s*([0-9,]+)/gi, '$1 Rupees ')
@@ -6494,7 +6513,7 @@ function sanitizeForSpeech(text) {
   s = s.replace(emojiPattern, ' ');
 
   // Spoken Sinhala Conversions (Unicode boundary safe)
-  if (hasSinhala) {
+  if (speechLang === 'si' && /[\u0D80-\u0DFF]/.test(s)) {
     const sinhalaReplacements = [
       [/හැකියාව ඇත|හැකියාව තියෙනවා/g, 'පුළුවන්'],
       [/(?<=^|[\s,.:;!?])ඇත(?=$|[\s,.:;!?])/g, 'තියෙනවා'],
@@ -6542,16 +6561,53 @@ function sanitizeForSpeech(text) {
   return (lastStop > 250 ? cut.slice(0, lastStop + 1) : cut).trim();
 }
 
-async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSettings = null) {
+async function ensureSpokenScriptForLang(speechText, speechLang, keysToTry = []) {
+  const clean = String(speechText || '').trim();
+  if (!clean || !Array.isArray(keysToTry) || keysToTry.length === 0) return clean;
+  const needsSi = speechLang === 'si' && !/[\u0D80-\u0DFF]/.test(clean);
+  const needsTa = speechLang === 'ta' && !/[\u0B80-\u0BFF]/.test(clean);
+  const needsEn = speechLang === 'en' && /[\u0D80-\u0DFF\u0B80-\u0BFF]/.test(clean);
+  if (!needsSi && !needsTa && !needsEn) return clean;
+
+  const langPrompt = needsSi
+    ? 'Convert/rewrite this short customer reply into natural spoken Sri Lankan Sinhala Unicode script (සිංහල අකුරින් පමණි) so voice synthesis reads it naturally. Keep exact prices, numbers, and store/product names intact. Return ONLY the rewritten spoken text, no markdown.'
+    : (needsTa
+      ? 'Convert/rewrite this short customer reply into natural spoken Tamil Unicode script (தமிழ் எழுத்துகளில் மட்டும்) so voice synthesis reads it naturally. Keep exact prices, numbers, and store/product names intact. Return ONLY the rewritten spoken text, no markdown.'
+      : 'Translate/rewrite this short customer reply into natural spoken English. Keep exact prices, numbers, and store/product names intact. Return ONLY the rewritten spoken text, no markdown.');
+
+  const model = GEMINI_TEXT_MODELS.find(m => (modelUnavailableUntil.get(m) || 0) <= Date.now()) || 'gemini-flash-latest';
+  for (const key of keysToTry.slice(0, 2)) {
+    try {
+      const res = await fetch(`${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: `${langPrompt}\n\n${clean}` }] }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 250 }
+        }),
+        signal: AbortSignal.timeout(8000)
+      });
+      const data = await res.json();
+      const out = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (out && out.trim().length > 2) {
+        return out.trim();
+      }
+    } catch (_) {}
+  }
+  return clean;
+}
+
+async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSettings = null, targetLang = '') {
   const ttsStart = Date.now();
-  const speechText = sanitizeForSpeech(text);
+  const speechLang = normalizeSpeechLang(targetLang, text);
+  let speechText = sanitizeForSpeech(text, speechLang);
   if (!speechText) return { audioBase64: null, mimeType: 'audio/wav', isGemini: false, provider: 'none', cached: false };
 
   const voice = preferredVoice || VOICE_NAME;
   const settings = tenantSettings || db.getSettings();
   const ttsProviderMode = settings.ttsProvider || 'gemini_first';
   const cacheEnabled = settings.ttsCacheEnabled !== false;
-  const cacheKey = cacheEnabled ? buildTtsCacheKey(speechText, voice, ttsProviderMode) : '';
+  const cacheKey = cacheEnabled ? buildTtsCacheKey(speechText, voice, ttsProviderMode, speechLang) : '';
 
   if (cacheEnabled && cacheKey) {
     const cachedHit = getCachedTtsOgg(cacheKey);
@@ -6579,6 +6635,13 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
     ...collectTenantGeminiKeys(settings, null)
   ], 25);
   const keysToTry = getOrderedKeys(mergedVoiceKeys);
+
+  // Convert mismatched script (e.g., Latin Singlish/Tanglish from cached flow) before speaking
+  const convertedText = await ensureSpokenScriptForLang(speechText, speechLang, keysToTry);
+  if (convertedText && convertedText !== speechText) {
+    speechText = sanitizeForSpeech(convertedText, speechLang) || convertedText;
+  }
+
   const providerOrder = getTtsProviderOrder(ttsProviderMode);
 
   for (const prov of providerOrder) {
@@ -6604,7 +6667,7 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
     }
 
     if (prov === 'azure') {
-      const azRes = await synthesizeWithAzureNeural(speechText, settings);
+      const azRes = await synthesizeWithAzureNeural(speechText, settings, fetch, speechLang);
       if (azRes && azRes.audioBase64) {
         if (cacheEnabled && cacheKey) {
           const rawAz = Buffer.from(azRes.audioBase64, 'base64');
@@ -6829,14 +6892,19 @@ The business owner has configured this AI to reply STRICTLY IN SINGLISH (Sinhala
 - Do NOT output Sinhala Unicode script characters and do NOT reply in formal English.`;
   } else {
     // smart_match
+    const isVoiceOut = !!(sess && (sess.willReplyWithVoice || sess.isCustomerVoiceNote));
     if (detectedLang === 'English') {
       scriptRequirement = 'English';
     } else if (detectedLang === 'Singlish') {
-      scriptRequirement = 'Singlish (Colloquial Sinhala in Latin letters)';
+      scriptRequirement = isVoiceOut
+        ? 'Sinhala Script (සිංහල — spoken natural Sinhala for voice note)'
+        : 'Singlish (Colloquial Sinhala in Latin letters)';
     } else if (detectedLang === 'Tamil') {
       scriptRequirement = 'Tamil Script (தமிழ்)';
     } else if (detectedLang === 'Tanglish') {
-      scriptRequirement = 'Tanglish (Tamil in Latin letters)';
+      scriptRequirement = isVoiceOut
+        ? 'Tamil Script (தமிழ் — spoken natural Tamil for voice note)'
+        : 'Tanglish (Tamil in Latin letters)';
     } else if (['Italian', 'French', 'German', 'Spanish', 'Arabic', 'Hindi', 'Russian', 'Chinese', 'Japanese'].includes(detectedLang)) {
       scriptRequirement = `${detectedLang} (Exact matching foreign language)`;
     }
@@ -7313,8 +7381,8 @@ waEngine.setHandlers({
   imageAnalyzeHandler: async (imgBuffer, mimeType, caption, storeName, customKey) => {
     return await analyzeImageBuffer(imgBuffer, mimeType, caption, storeName, customKey);
   },
-  voiceSynthesizeHandler: async (text, preferredVoice, customKey, tenantSettings) => {
-    return await synthesizeVoiceAudio(text, preferredVoice, customKey, tenantSettings);
+  voiceSynthesizeHandler: async (text, preferredVoice, customKey, tenantSettings, targetLang) => {
+    return await synthesizeVoiceAudio(text, preferredVoice, customKey, tenantSettings, targetLang);
   },
   documentAnalyzeHandler: async (docBuffer, mimeType, fileName, caption, storeName, customKey) => {
     return await analyzeDocumentBuffer(docBuffer, mimeType, fileName, caption, storeName, customKey);

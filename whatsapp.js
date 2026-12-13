@@ -1000,9 +1000,11 @@ class WhatsAppAccountSession {
               const histLang = LanguageDetectionEngine.resolveLanguageFromHistory(chat?.messages || []) || 'Sinhala';
               aiReply = histLang === 'English'
                 ? `Sorry, I couldn't hear that voice note clearly 🙏 Could you please resend it or type your message briefly?`
-                : (histLang === 'Singlish'
-                  ? `Samawenna, oyage voice note eka pahadiliwa ahune naha 🙏 Karunakara ayeth pahadiliwa kiyala ewanna hari ketiyen type karala ewanna!`
-                  : `සමාවෙන්න, ඔබ එවූ Voice Note එක පැහැදිලිව ඇසුණේ නැහැ 🙏 කරුණාකර නැවත පැහැදිලිව කියලා එවන්න හෝ කෙටියෙන් Type කරලා එවන්න!`);
+                : (histLang === 'Tamil' || histLang === 'Tanglish'
+                  ? `மன்னிக்கவும், உங்கள் குரல் பதிவு தெளிவாகக் கேட்கவில்லை 🙏 தயவுசெய்து மீண்டும் தெளிவாகப் பேசி அனுப்பவும் அல்லது சுருக்கமாக type செய்து அனுப்பவும்.`
+                  : (histLang === 'Singlish'
+                    ? `Samawenna, oyage voice note eka pahadiliwa ahune naha 🙏 Karunakara ayeth pahadiliwa kiyala ewanna hari ketiyen type karala ewanna!`
+                    : `සමාවෙන්න, ඔබ එවූ Voice Note එක පැහැදිලිව ඇසුණේ නැහැ 🙏 කරුණාකර නැවත පැහැදිලිව කියලා එවන්න හෝ කෙටියෙන් Type කරලා එවන්න!`));
               isQuickActionHandled = true;
             }
 
@@ -1025,6 +1027,7 @@ class WhatsAppAccountSession {
                   business: activeBiz,
                   customerName: senderName,
                   customerPhone: senderPhone,
+                  customerLang: quickLang,
                   apiKey: resolvedStoreKeys[0] || '',
                   apiKeys: resolvedStoreKeys,
                   dataset: activeBiz.dataset,
@@ -1056,9 +1059,11 @@ class WhatsAppAccountSession {
                 if (!aiReply || !String(aiReply).trim()) {
                   aiReply = quickLang === 'English'
                     ? `Thank you for contacting *${activeBiz.name}*! Please let us know how we can assist you today. 😊`
-                    : (quickLang === 'Singlish'
-                      ? `Sthuthi *${activeBiz.name}* ekka sambanda unata! Oyata mona wistharada danaganna one? 😊`
-                      : `ආයුබෝවන්! *${activeBiz.name}* වෙත සාදරයෙන් පිළිගන්නවා. ඔබට අවශ්‍ය විස්තර හෝ ඇණවුම අපට දන්වන්න. 😊`);
+                    : (quickLang === 'Tamil' || quickLang === 'Tanglish'
+                      ? `வணக்கம்! *${activeBiz.name}* உங்களை வரவேற்கிறது. உங்களுக்கு என்ன விபரம் அல்லது ஆர்டர் தேவை என்று தயவுசெய்து தெரிவிக்கவும். 😊`
+                      : ((quickLang === 'Singlish' && !willReplyWithVoice)
+                        ? `Sthuthi *${activeBiz.name}* ekka sambanda unata! Oyata mona wistharada danaganna one? 😊`
+                        : `ආයුබෝවන්! *${activeBiz.name}* වෙත සාදරයෙන් පිළිගන්නවා. ඔබට අවශ්‍ය විස්තර හෝ ඇණවුම අපට දන්වන්න. 😊`));
                 }
                 if (this.manager.orderCheckHandler) {
                   try { this.manager.orderCheckHandler(aiReply, tempSess, senderPhone); } catch (_) {}
@@ -1218,7 +1223,7 @@ class WhatsAppAccountSession {
                 try {
                   const preferredVoice = settings.voiceProfile || activeBiz.voice || 'Leda';
                   const customKeys = resolveStoreGeminiKeys(settings, activeBiz);
-                  const voiceRes = await this.manager.voiceSynthesizeHandler(cleanSpokenReply || aiReply, preferredVoice, customKeys.length > 0 ? customKeys : null, settings);
+                  const voiceRes = await this.manager.voiceSynthesizeHandler(cleanSpokenReply || aiReply, preferredVoice, customKeys.length > 0 ? customKeys : null, settings, effectiveLang);
                   if (voiceRes && voiceRes.audioBase64) {
                     voiceAudioBase64 = voiceRes.audioBase64;
                     voiceMimeType = voiceRes.mimeType || 'audio/wav';

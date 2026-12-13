@@ -28,14 +28,15 @@ function ensureCacheDir() {
   }
 }
 
-function buildTtsCacheKey(speechText, voiceProfile = 'Leda', provider = 'gemini_first') {
+function buildTtsCacheKey(speechText, voiceProfile = 'Leda', provider = 'gemini_first', langCode = '') {
   const normalized = String(speechText || '')
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ');
+  const langSuffix = langCode ? `|${String(langCode).trim().toLowerCase()}` : '';
   return crypto
     .createHash('sha256')
-    .update(`${String(provider || 'gemini_first')}|${String(voiceProfile || 'Leda')}|${normalized}`)
+    .update(`${String(provider || 'gemini_first')}|${String(voiceProfile || 'Leda')}|${normalized}${langSuffix}`)
     .digest('hex');
 }
 
@@ -169,7 +170,7 @@ function escapeXml(str) {
     .replace(/'/g, '&apos;');
 }
 
-function selectAzureVoice(speechText, settings = {}) {
+function selectAzureVoice(speechText, settings = {}, targetLang = '') {
   const configured = String(settings.azureTtsVoice || '').trim();
   if (configured && configured !== 'auto') {
     return configured;
@@ -177,6 +178,16 @@ function selectAzureVoice(speechText, settings = {}) {
   const s = String(speechText || '');
   if (/[\u0D80-\u0DFF]/.test(s)) return 'si-LK-ThiliniNeural';
   if (/[\u0B80-\u0BFF]/.test(s)) return 'ta-LK-SaranyaNeural';
+  const langLower = String(targetLang || '').trim().toLowerCase();
+  if (langLower === 'si' || langLower.includes('sinhala') || langLower.includes('singlish')) {
+    return 'si-LK-ThiliniNeural';
+  }
+  if (langLower === 'ta' || langLower.includes('tamil') || langLower.includes('tanglish')) {
+    return 'ta-LK-SaranyaNeural';
+  }
+  if (langLower === 'en' || langLower.includes('english')) {
+    return 'en-US-JennyNeural';
+  }
   return 'en-US-JennyNeural';
 }
 
@@ -226,12 +237,12 @@ async function synthesizeWithElevenLabs(speechText, settings = {}, fetchFn = fet
   }
 }
 
-async function synthesizeWithAzureNeural(speechText, settings = {}, fetchFn = fetch) {
+async function synthesizeWithAzureNeural(speechText, settings = {}, fetchFn = fetch, targetLang = '') {
   const apiKey = String(settings.azureTtsKey || '').trim();
   const region = String(settings.azureTtsRegion || 'eastasia').trim() || 'eastasia';
   if (!apiKey || !speechText) return null;
 
-  const voiceName = selectAzureVoice(speechText, settings);
+  const voiceName = selectAzureVoice(speechText, settings, targetLang);
   const xmlLang = getLangCodeFromAzureVoice(voiceName);
   const ssml = `<speak version='1.0' xml:lang='${xmlLang}'><voice name='${escapeXml(voiceName)}'>${escapeXml(speechText)}</voice></speak>`;
   const url = `https://${encodeURIComponent(region)}.tts.speech.microsoft.com/cognitiveservices/v1`;

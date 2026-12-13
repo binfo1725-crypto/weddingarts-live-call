@@ -692,3 +692,98 @@ test('WhatsApp Resilience #9: Scoped media (voice/image/doc) never leaks across 
     db.save = origSave;
   }
 });
+
+test('WhatsApp Resilience #10: Customer-language matching propagates to AI & TTS voice synthesis and Azure/Cache selection', async () => {
+  const voiceEngine = require(path.join(SERVER_DIR, 'voiceUpgradeEngine.js'));
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const waManager = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const { WhatsAppAccountSession } = waManager;
+
+  // 1. selectAzureVoice chooses natural voice for Singlish, Tanglish, and English
+  assert.equal(voiceEngine.selectAzureVoice('Rs 2500 wenawa', {}, 'Singlish'), 'si-LK-ThiliniNeural');
+  assert.equal(voiceEngine.selectAzureVoice('Evlo price?', {}, 'Tanglish'), 'ta-LK-SaranyaNeural');
+  assert.equal(voiceEngine.selectAzureVoice('Hello price?', {}, 'English'), 'en-US-JennyNeural');
+  assert.equal(voiceEngine.selectAzureVoice('රුපියල් 2500', {}, ''), 'si-LK-ThiliniNeural');
+  assert.equal(voiceEngine.selectAzureVoice('ரூபாய் 2500', {}, ''), 'ta-LK-SaranyaNeural');
+
+  // 2. buildTtsCacheKey isolates language codes while preserving backwards-compatible default key
+  const compatKey = voiceEngine.buildTtsCacheKey('Hello there', 'Leda', 'gemini_first');
+  const enKey = voiceEngine.buildTtsCacheKey('Hello there', 'Leda', 'gemini_first', 'en');
+  const siKey = voiceEngine.buildTtsCacheKey('Hello there', 'Leda', 'gemini_first', 'si');
+  const taKey = voiceEngine.buildTtsCacheKey('Hello there', 'Leda', 'gemini_first', 'ta');
+  assert.notEqual(enKey, siKey);
+  assert.notEqual(siKey, taKey);
+  assert.notEqual(compatKey, enKey);
+  assert.equal(compatKey, voiceEngine.buildTtsCacheKey('Hello there', 'Leda', 'gemini_first'));
+
+  // 3. _processSingleIncomingMessage forwards exact customer language (English, Tamil, Sinhala/Singlish) to voiceSynthesizeHandler
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevDataSnapshot = JSON.parse(JSON.stringify(db.data));
+  const origAi = waManager.aiReplyHandler;
+  const origVoice = waManager.voiceSynthesizeHandler;
+  const origOrder = waManager.orderCheckHandler;
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-lang-voice-'));
+  const sess = new WhatsAppAccountSession('wa_lang_voice_test', 'Lang Voice Line', tmpDir, waManager, null);
+  sess.connected = true;
+  sess.sock = {
+    sendPresenceUpdate: async () => {},
+    sendMessage: async (jid, payload) => ({ key: { id: 'lv_' + Date.now(), remoteJid: jid }, message: payload })
+  };
+
+  try {
+    db.data.brainConfig = { ...(db.data.brainConfig || {}), waBatchWindowMs: 0 };
+    db.data.settings = { ...(db.data.settings || {}), voiceReplyMode: 'always' };
+
+    const capturedVoiceLangs = [];
+    const capturedSessLangs = [];
+    waManager.aiReplyHandler = async (_txt, s) => {
+      capturedSessLangs.push(s.customerLang);
+      if (s.customerLang === 'English') return 'The price is 2,500 Rupees.';
+      if (s.customerLang === 'Tamil') return 'இதன் விலை 2,500 ரூபாய் ஆகும்.';
+      return 'මෙහි මිල රුපියල් 2,500 ක් වෙනවා.';
+    };
+    waManager.voiceSynthesizeHandler = async (_text, _voice, _keys, _settings, targetLang) => {
+      capturedVoiceLangs.push(targetLang);
+      return {
+        audioBase64: Buffer.from('OggS_test_audio_frame').toString('base64'),
+        mimeType: 'audio/ogg; codecs=opus',
+        isGemini: true
+      };
+    };
+    waManager.orderCheckHandler = () => {};
+
+    const samples = [
+      { phone: '94771110001', text: 'What is the price of this product please?' },
+      { phone: '94771110002', text: 'இதன் விலை என்ன? விவரம் சொல்லுங்கள்' },
+      { phone: '94771110003', text: 'Meke price eka kiyada?' }
+    ];
+
+    for (let i = 0; i < samples.length; i++) {
+      await sess._processSingleIncomingMessage({
+        key: { remoteJid: `${samples[i].phone}@s.whatsapp.net`, fromMe: false, id: `LANG_VOICE_${i}_${Date.now()}` },
+        pushName: `Cust ${i}`,
+        message: { conversation: samples[i].text },
+        messageTimestamp: Math.floor(Date.now() / 1000)
+      });
+    }
+
+    assert.equal(capturedSessLangs[0], 'English');
+    assert.equal(capturedSessLangs[1], 'Tamil');
+    assert.equal(capturedSessLangs[2], 'Singlish');
+
+    assert.equal(capturedVoiceLangs[0], 'English');
+    assert.equal(capturedVoiceLangs[1], 'Tamil');
+    assert.equal(capturedVoiceLangs[2], 'Singlish');
+  } finally {
+    waManager.aiReplyHandler = origAi;
+    waManager.voiceSynthesizeHandler = origVoice;
+    waManager.orderCheckHandler = origOrder;
+    sess.destroyCachesAndTimers();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    for (const k of Object.keys(db.data)) delete db.data[k];
+    Object.assign(db.data, prevDataSnapshot);
+    db.save = origSave;
+  }
+});
