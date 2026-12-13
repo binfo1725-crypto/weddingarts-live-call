@@ -1265,6 +1265,31 @@ app.post('/api/auth/forgot-license/by-credentials', licenseRecoveryCredsLimiter,
   });
 });
 
+app.post('/api/auth/portal-change-password', requireSessionAuth, staffLoginLimiter, (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    const bId = resolveReqBusinessId(req);
+    const username = req.staffUser && req.staffUser.username ? req.staffUser.username : null;
+    if (!bId) {
+      return res.status(400).json({ ok: false, error: 'Store business context is required.' });
+    }
+    const result = db.changePortalPassword(bId, currentPassword, newPassword, username);
+    if (!result.ok) {
+      return res.status(400).json({ ok: false, error: result.error || 'Could not change password.' });
+    }
+    db.logAuditEvent({
+      type: 'PORTAL_PASSWORD_CHANGED',
+      businessId: bId,
+      actor: result.username || username || 'portal_owner',
+      ip: req.ip || '',
+      status: 'SUCCESS'
+    });
+    res.json({ ok: true, username: result.username, message: 'Password updated successfully!' });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err && err.message ? err.message : 'Failed to update password.' });
+  }
+});
+
 app.post('/api/auth/free-trial', freeTrialLimiter, (req, res) => {
   const { clientName, clientPhone } = req.body || {};
   if (!clientName || !clientPhone) {
@@ -2202,7 +2227,7 @@ app.get('/api/subscription/plans', (req, res) => {
 });
 
 // Super Admin Only: Direct Plan Update
-app.post('/api/subscription/select-plan', requireSessionAuth, (req, res) => {
+app.post('/api/subscription/select-plan', requireAdminAuth, (req, res) => {
   const { planId, businessId } = req.body || {};
   if (!db.SUBSCRIPTION_PLANS[planId]) {
     return res.status(400).json({ ok: false, error: 'Invalid subscription plan' });
@@ -2224,6 +2249,7 @@ app.post('/api/subscription/request-upgrade', requireSessionAuth, (req, res) => 
   }
   const bId = resolveReqBusinessId(req);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
+  const supportNum = process.env.SUPPORT_WHATSAPP_NUMBER || '076 210 7803';
   const reqEntry = db.addSubscriptionRequest({
     businessId: biz.id,
     storeName: biz.name,
@@ -2234,7 +2260,7 @@ app.post('/api/subscription/request-upgrade', requireSessionAuth, (req, res) => 
   });
   res.json({
     ok: true,
-    message: `ඔබගේ ${db.SUBSCRIPTION_PLANS[planId].name} Upgrade ඉල්ලීම ලැබිණි. කරුණාකර බැංකු රිසිට්පත 076 210 7601 WhatsApp කරන්න. පරිපාලක තහවුරු කළ වහාම සක්‍රීය වේ.`,
+    message: `ඔබගේ ${db.SUBSCRIPTION_PLANS[planId].name} Upgrade ඉල්ලීම ලැබිණි. කරුණාකර බැංකු රිසිට්පත ${supportNum} WhatsApp කරන්න. පරිපාලක තහවුරු කළ වහාම සක්‍රීය වේ.`,
     request: reqEntry
   });
 });
@@ -3023,8 +3049,9 @@ app.get('/api/orders/:orderId/invoice.pdf', requireSessionAuth, async (req, res)
 });
 
 // ─── 📥 Export Orders & Contacts to CSV (Excel / Courier format) ─────────────
-app.get('/api/export/orders.csv', requireAdminAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
+app.get('/api/export/orders.csv', requireSessionAuth, (req, res) => {
+  const isTenant = isTenantReq(req);
+  const bId = isTenant ? resolveReqBusinessId(req) : (resolveReqBusinessId(req) || db.getActiveBusiness().id);
   const orders = db.getOrders(bId);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
 
@@ -3052,8 +3079,9 @@ app.get('/api/export/orders.csv', requireAdminAuth, (req, res) => {
 // ─── 🚚 Automated Courier Waybill Bulk Export (Koombiyo, Domex, Prompt X, Fardar) ──
 
 // ─── 📱 vCard (.vcf) Phonebook Export (Feature 20) ──────────────────────────
-app.get('/api/export/contacts.vcf', requireAdminAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
+app.get('/api/export/contacts.vcf', requireSessionAuth, (req, res) => {
+  const isTenant = isTenantReq(req);
+  const bId = isTenant ? resolveReqBusinessId(req) : (resolveReqBusinessId(req) || db.getActiveBusiness().id);
   const chats = db.getChats(bId);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
 
@@ -3434,8 +3462,9 @@ if (controlRoom.getTelegramConfig(false).enabled && controlRoom.getTelegramConfi
 
 
 
-app.get('/api/export/contacts.csv', requireAdminAuth, (req, res) => {
-  const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
+app.get('/api/export/contacts.csv', requireSessionAuth, (req, res) => {
+  const isTenant = isTenantReq(req);
+  const bId = isTenant ? resolveReqBusinessId(req) : (resolveReqBusinessId(req) || db.getActiveBusiness().id);
   const chats = db.getChats(bId);
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
 
@@ -7535,6 +7564,114 @@ const datasetAutoSyncTimer = setInterval(async () => {
 }, 15 * 60 * 1000);
 if (datasetAutoSyncTimer.unref) datasetAutoSyncTimer.unref();
 
+// ─── SaaS Billing Expiry Reminder Daemon & Super Admin Health Monitor ─────────
+let _lastAdminHealthAlertAt = 0;
+
+function collectSystemHealthSnapshot() {
+  const mem = process.memoryUsage();
+  const memoryRssMb = Math.round(mem.rss / (1024 * 1024));
+  const heapUsedMb = Math.round(mem.heapUsed / (1024 * 1024));
+  const accounts = (waEngine && typeof waEngine.getAccounts === 'function') ? (waEngine.getAccounts(null) || []) : [];
+  const waTotal = accounts.length;
+  const waConnected = accounts.filter(a => a && a.connected).length;
+  const activeStores = (db.getAllBusinesses ? db.getAllBusinesses() : []).filter(b => !b.isSuspended).length;
+
+  const poolKeys = new Set();
+  if (DEFAULT_GEMINI_API_KEY && DEFAULT_GEMINI_API_KEY.length >= 15) poolKeys.add(DEFAULT_GEMINI_API_KEY);
+  try {
+    const sysSettings = db.getSettings ? db.getSettings() : {};
+    for (const k of parseGeminiKeysList([sysSettings?.geminiApiKey, ...(Array.isArray(sysSettings?.geminiApiKeys) ? sysSettings.geminiApiKeys : [])])) {
+      poolKeys.add(k);
+    }
+  } catch (_) {}
+  const now = Date.now();
+  let geminiHealthyKeys = 0;
+  for (const k of poolKeys) {
+    const until = keyCooldowns.get(k) || 0;
+    if (until <= now) geminiHealthyKeys += 1;
+  }
+  const geminiTotalKeys = poolKeys.size;
+  return {
+    ok: true,
+    uptimeSec: Math.round(process.uptime()),
+    memoryRssMb,
+    heapUsedMb,
+    waConnected,
+    waTotal,
+    activeStores,
+    geminiTotalKeys,
+    geminiHealthyKeys,
+    highMemory: memoryRssMb > 1500,
+    allGeminiCooledDown: geminiTotalKeys > 0 && geminiHealthyKeys === 0
+  };
+}
+
+async function runExpiryReminderSweep() {
+  const now = Date.now();
+  const windowMs = 24 * 60 * 60 * 1000;
+  const supportNum = process.env.SUPPORT_WHATSAPP_NUMBER || '076 210 7803';
+  const licenses = Array.isArray(db.data.licenses) ? db.data.licenses : [];
+  let sentCount = 0;
+
+  for (const lic of licenses) {
+    if (!lic || lic.isActive === false || !lic.expiresAt) continue;
+    if (lic.expiryReminderSentFor === lic.expiresAt) continue;
+    const expMs = new Date(lic.expiresAt).getTime();
+    if (!Number.isFinite(expMs)) continue;
+    const msLeft = expMs - now;
+    if (msLeft <= 0 || msLeft > windowMs) continue;
+
+    const biz = lic.businessId && db.getBusiness ? db.getBusiness(lic.businessId) : null;
+    if (biz && biz.isSuspended) continue;
+    const rawPhone = (biz && (biz.trialPhone || biz.whatsappPhone || biz.phone)) || lic.clientPhone || '';
+    const targetPhone = db.normalizePhoneNumber ? db.normalizePhoneNumber(rawPhone) : String(rawPhone).replace(/\D/g, '');
+    if (!targetPhone || targetPhone.length < 9) continue;
+
+    const storeLabel = (biz && biz.name) || lic.clientName || 'Your Store';
+    const isTrial = String(lic.plan || '').toUpperCase().includes('TRIAL');
+    const hrsLeft = Math.max(1, Math.round(msLeft / (60 * 60 * 1000)));
+    const msg = isTrial
+      ? `⏳ *OmniSix AI Reminder* — *${storeLabel}*\n\nඔබගේ 3-Day Free Trial කාලය තව පැය ~${hrsLeft} කින් අවසන් වේ.\nබාධාවකින් තොරව WhatsApp AI සේවාව දිගටම පවත්වා ගැනීමට කරුණාකර Paid Plan එකක් සක්‍රීය කරගන්න.\n\n📞 Support / Renewal: ${supportNum}`
+      : `⏳ *OmniSix AI Renewal Reminder* — *${storeLabel}*\n\nඔබගේ Subscription License එක තව පැය ~${hrsLeft} කින් කල් ඉකුත් වේ (${new Date(lic.expiresAt).toLocaleDateString()}).\nසේවාව නොනැවතී පවත්වා ගැනීමට කරුණාකර දැන්ම renew කරන්න.\n\n📞 Support: ${supportNum}`;
+
+    if (waEngine && typeof waEngine.sendTextMessage === 'function') {
+      try {
+        const res = await waEngine.sendTextMessage(targetPhone, msg, 'default');
+        if (res && res.ok) {
+          lic.expiryReminderSentFor = lic.expiresAt;
+          sentCount += 1;
+        }
+      } catch (_) {}
+    }
+  }
+  if (sentCount > 0) db.save();
+  return { ok: true, sentCount };
+}
+
+async function runSystemHealthCheck() {
+  const snap = collectSystemHealthSnapshot();
+  const alertPhone = process.env.ADMIN_ALERT_PHONE ? String(process.env.ADMIN_ALERT_PHONE).replace(/\D/g, '') : '';
+  const now = Date.now();
+  if ((snap.highMemory || snap.allGeminiCooledDown) && alertPhone.length >= 9 && (now - _lastAdminHealthAlertAt) >= 2 * 60 * 60 * 1000) {
+    _lastAdminHealthAlertAt = now;
+    const issues = [];
+    if (snap.highMemory) issues.push(`High RAM: ${snap.memoryRssMb}MB`);
+    if (snap.allGeminiCooledDown) issues.push(`All ${snap.geminiTotalKeys} Gemini keys in cooldown`);
+    if (waEngine && typeof waEngine.sendTextMessage === 'function') {
+      await waEngine.sendTextMessage(
+        alertPhone,
+        `🚨 *OmniSix SaaS Health Alert*\n${issues.join(' | ')}\nWA Connected: ${snap.waConnected}/${snap.waTotal} | Active Stores: ${snap.activeStores}`,
+        'default'
+      ).catch(() => {});
+    }
+  }
+  return snap;
+}
+
+app.get('/api/admin/system-health', requireAdminAuth, (req, res) => {
+  res.json(collectSystemHealthSnapshot());
+});
+
 waEngine.setHandlers({
   aiReplyHandler: async (text, sess) => {
     return await getGeminiReply(text, sess);
@@ -7569,6 +7706,12 @@ if (require.main === module) {
     db.waitForMongoReady(12000)
       .catch(() => false)
       .then(() => waEngine.start());
+
+    // Periodic SaaS Expiry WhatsApp Reminders (every 6h) & Admin Health Watchdog (every 15m)
+    const expirySweepTimer = setInterval(() => runExpiryReminderSweep().catch(() => {}), 6 * 60 * 60 * 1000);
+    if (expirySweepTimer.unref) expirySweepTimer.unref();
+    const healthAlertTimer = setInterval(() => runSystemHealthCheck().catch(() => {}), 15 * 60 * 1000);
+    if (healthAlertTimer.unref) healthAlertTimer.unref();
 
     // ─── 24/7 Cloud Container Keep-Alive & Anti-Idle Heartbeat Daemon ─────────────
     // Render Free Tier services sleep after 15 minutes of inactivity.
@@ -7641,4 +7784,4 @@ app.use((err, req, res, _next) => {
   });
 });
 
-module.exports = { app, server, buildSystemPrompt, checkForOrderTag, getGeminiReply, getOrderedKeys, markKeyCooldown, keyCooldowns, collectTenantGeminiKeys };
+module.exports = { app, server, buildSystemPrompt, checkForOrderTag, getGeminiReply, getOrderedKeys, markKeyCooldown, keyCooldowns, collectTenantGeminiKeys, runExpiryReminderSweep, collectSystemHealthSnapshot, runSystemHealthCheck };

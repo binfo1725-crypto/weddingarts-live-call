@@ -715,3 +715,185 @@ test('Multi-tenant Inbox isolation, GET /api/chats?scope=store, and Admin per-nu
     db.save = origSave;
   }
 });
+
+test('SaaS 100% readiness: plan tamper guard, tenant CSV/vCard export, change password, expiry reminder, and health monitor', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const waManager = require(path.join(SERVER_DIR, 'whatsapp.js'));
+  const { app, runExpiryReminderSweep, collectSystemHealthSnapshot } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const origWaSend = waManager.sendTextMessage.bind(waManager);
+  const prevState = {
+    businesses: JSON.parse(JSON.stringify(db.data.businesses || [])),
+    licenses: JSON.parse(JSON.stringify(db.data.licenses || [])),
+    orders: JSON.parse(JSON.stringify(db.data.orders || [])),
+    chats: JSON.parse(JSON.stringify(db.data.chats || [])),
+    staff: JSON.parse(JSON.stringify(db.data.staff || [])),
+    staffSessions: JSON.parse(JSON.stringify(db.data.staffSessions || {})),
+    subscriptionRequests: JSON.parse(JSON.stringify(db.data.subscriptionRequests || []))
+  };
+
+  let srv;
+  try {
+    db.data.businesses = [
+      ...(db.data.businesses || []),
+      { id: 'saas_biz_1', name: 'SaaS Store One', phone: '94771234567', subscriptionPlan: 'starter', createdAt: new Date().toISOString() },
+      { id: 'saas_biz_2', name: 'SaaS Store Two', phone: '94779876543', subscriptionPlan: 'starter', createdAt: new Date().toISOString() }
+    ];
+    db.data.licenses = [
+      ...(db.data.licenses || []),
+      {
+        key: 'KEY-SAAS-ONE-1',
+        businessId: 'saas_biz_1',
+        isActive: true,
+        expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
+        plan: '1M_STARTER',
+        clientPhone: '94771234567',
+        clientName: 'SaaS Store One'
+      }
+    ];
+    db.setPortalOwnerAccount({
+      businessId: 'saas_biz_1',
+      licenseKey: 'KEY-SAAS-ONE-1',
+      username: 'saas_owner_1',
+      password: 'OldPassword123',
+      ownerName: 'Kasun'
+    });
+    db.data.orders = [
+      ...(db.data.orders || []),
+      { id: 'ORD-S1', businessId: 'saas_biz_1', customerName: 'S1 Buyer', customerPhone: '94770001111', item: 'Ring', amount: '5000', status: 'Confirmed', createdAt: new Date().toISOString() },
+      { id: 'ORD-S2', businessId: 'saas_biz_2', customerName: 'S2 Secret', customerPhone: '94770002222', item: 'Necklace', amount: '9000', status: 'Confirmed', createdAt: new Date().toISOString() }
+    ];
+    db.addChatMessage('94770001111', 'customer', 'Hi S1', 'S1 Buyer', '94770001111', 'saas_biz_1');
+    db.addChatMessage('94770002222', 'customer', 'Hi S2', 'S2 Secret', '94770002222', 'saas_biz_2');
+
+    srv = app.listen(0);
+    await new Promise(resolve => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // 1. Bug #1 fix: Tenant MUST NOT be able to tamper plan via /api/subscription/select-plan
+    const tamperRes = await fetch(`${base}/api/subscription/select-plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-license-key': 'KEY-SAAS-ONE-1' },
+      body: JSON.stringify({ planId: 'enterprise', businessId: 'saas_biz_1' })
+    });
+    assert.equal(tamperRes.status, 401);
+    assert.equal(db.getBusiness('saas_biz_1').subscriptionPlan, 'starter');
+
+    // Admin login succeeds and CAN select-plan & view /api/admin/system-health
+    const adminPin = process.env.ADMIN_PASSWORD || 'TestSecurityPin99!';
+    const loginRes = await fetch(`${base}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.88' },
+      body: JSON.stringify({ password: adminPin })
+    });
+    const loginJson = await loginRes.json();
+    assert.equal(loginRes.status, 200);
+
+    const adminPlanRes = await fetch(`${base}/api/subscription/select-plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': loginJson.token },
+      body: JSON.stringify({ planId: 'pro', businessId: 'saas_biz_1' })
+    });
+    assert.equal(adminPlanRes.status, 200);
+    assert.equal(db.getBusiness('saas_biz_1').subscriptionPlan, 'pro');
+
+    // 2. Bug #2 fix: Tenant CSV & vCard exports return 200 strictly scoped to own store
+    const ordCsv = await fetch(`${base}/api/export/orders.csv`, {
+      headers: { 'x-license-key': 'KEY-SAAS-ONE-1' }
+    });
+    assert.equal(ordCsv.status, 200);
+    const ordCsvText = await ordCsv.text();
+    assert.ok(ordCsvText.includes('S1 Buyer'));
+    assert.ok(!ordCsvText.includes('S2 Secret'), 'Tenant export must NEVER leak another store order');
+
+    const contactsCsv = await fetch(`${base}/api/export/contacts.csv`, {
+      headers: { 'x-license-key': 'KEY-SAAS-ONE-1' }
+    });
+    assert.equal(contactsCsv.status, 200);
+    const contactsCsvText = await contactsCsv.text();
+    assert.ok(contactsCsvText.includes('S1 Buyer'));
+    assert.ok(!contactsCsvText.includes('S2 Secret'));
+
+    const contactsVcf = await fetch(`${base}/api/export/contacts.vcf`, {
+      headers: { 'x-license-key': 'KEY-SAAS-ONE-1' }
+    });
+    assert.equal(contactsVcf.status, 200);
+    const contactsVcfText = await contactsVcf.text();
+    assert.ok(contactsVcfText.includes('S1 Buyer'));
+    assert.ok(!contactsVcfText.includes('S2 Secret'));
+
+    // 3. Bug #3 fix: Upgrade request uses official support number 076 210 7803
+    const reqUpRes = await fetch(`${base}/api/subscription/request-upgrade`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-license-key': 'KEY-SAAS-ONE-1' },
+      body: JSON.stringify({ planId: 'enterprise' })
+    });
+    assert.equal(reqUpRes.status, 200);
+    const reqUpJson = await reqUpRes.json();
+    assert.ok(reqUpJson.message.includes('076 210 7803'));
+    assert.ok(!reqUpJson.message.includes('076 210 7601'));
+
+    // 4. Upgrade #1: Self-service change password
+    const badCp = await fetch(`${base}/api/auth/portal-change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-license-key': 'KEY-SAAS-ONE-1' },
+      body: JSON.stringify({ currentPassword: 'WrongPassword', newPassword: 'NewPassword999' })
+    });
+    assert.equal(badCp.status, 400);
+
+    const goodCp = await fetch(`${base}/api/auth/portal-change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-license-key': 'KEY-SAAS-ONE-1' },
+      body: JSON.stringify({ currentPassword: 'OldPassword123', newPassword: 'NewPassword999' })
+    });
+    assert.equal(goodCp.status, 200);
+    assert.ok(db.authenticateStaff('saas_owner_1', 'NewPassword999'));
+    assert.equal(db.authenticateStaff('saas_owner_1', 'OldPassword123'), null);
+
+    // 5. Upgrade #2: Automated expiry reminder sweep sends once per expiry window
+    const sentReminders = [];
+    waManager.sendTextMessage = async (phone, text) => {
+      sentReminders.push({ phone, text });
+      return { ok: true };
+    };
+    const sweep1 = await runExpiryReminderSweep();
+    assert.ok(sweep1.sentCount >= 1);
+    assert.ok(sentReminders.some(r => r.phone === '94771234567' && r.text.includes('076 210 7803')));
+    const sweep2 = await runExpiryReminderSweep();
+    assert.equal(sweep2.sentCount, 0, 'Duplicate expiry reminder must not fire for same expiry date');
+
+    // 6. Upgrade #3: Admin system health endpoint & Portal UI check
+    const tenantHealth = await fetch(`${base}/api/admin/system-health`, {
+      headers: { 'x-license-key': 'KEY-SAAS-ONE-1' }
+    });
+    assert.equal(tenantHealth.status, 401);
+    const adminHealth = await fetch(`${base}/api/admin/system-health`, {
+      headers: { 'x-admin-token': loginJson.token }
+    });
+    assert.equal(adminHealth.status, 200);
+    const healthJson = await adminHealth.json();
+    assert.equal(healthJson.ok, true);
+    assert.equal(typeof healthJson.memoryRssMb, 'number');
+    assert.ok(collectSystemHealthSnapshot().ok);
+
+    const portalHtml = fs.readFileSync(path.join(SERVER_DIR, 'public', 'portal.html'), 'utf8');
+    const portalJs = extractHtmlInlineScripts(portalHtml);
+    assert.doesNotThrow(() => new vm.Script(portalJs), 'portal.html must compile cleanly after SaaS upgrades');
+    assert.ok(portalHtml.includes('portal-onboarding-card'));
+    assert.ok(portalHtml.includes('submitPortalChangePassword'));
+    assert.ok(portalHtml.includes("downloadSecureFile(event, '/api/export/contacts.csv'"));
+  } finally {
+    waManager.sendTextMessage = origWaSend;
+    if (srv) await new Promise(resolve => srv.close(resolve));
+    db.data.businesses = prevState.businesses;
+    db.data.licenses = prevState.licenses;
+    db.data.orders = prevState.orders;
+    db.data.chats = prevState.chats;
+    db.data.staff = prevState.staff;
+    db.data.staffSessions = prevState.staffSessions;
+    db.data.subscriptionRequests = prevState.subscriptionRequests;
+    db.save = origSave;
+  }
+});

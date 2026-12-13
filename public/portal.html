@@ -3068,6 +3068,36 @@ table tr:hover td {
         </div>
       </div>
 
+      <!-- New Store 4-Step Quick Setup Onboarding Checklist -->
+      <div id="portal-onboarding-card" class="hidden" style="background:linear-gradient(135deg,rgba(16,185,129,0.08),rgba(59,130,246,0.06));border:1px solid rgba(16,185,129,0.28);border-radius:14px;padding:16px 18px;margin-bottom:20px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <div style="font-size:0.95rem;font-weight:800;color:var(--text-bright);display:flex;align-items:center;gap:8px;">
+              <span>🚀</span> New Store Launch Checklist (<span id="onboarding-progress-label">0/4</span>)
+            </div>
+            <div style="font-size:0.78rem;color:var(--text-secondary);">මෙම පියවර 4 සම්පූර්ණ කර ඔබේ AI WhatsApp වෙළඳසැල සම්පූර්ණයෙන්ම සක්‍රීය කරන්න.</div>
+          </div>
+          <button type="button" onclick="dismissOnboardingCard()" style="background:none;border:none;color:var(--text-muted);font-size:0.78rem;cursor:pointer;">✕ Dismiss</button>
+        </div>
+        <div style="height:6px;background:rgba(255,255,255,0.08);border-radius:999px;overflow:hidden;margin-bottom:12px;">
+          <div id="onboarding-progress-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#10b981,#34d399);transition:width 0.3s ease;"></div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+          <button type="button" onclick="showTab('business')" id="ob-step-store" style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08);color:var(--text-primary);font-size:0.8rem;font-weight:700;cursor:pointer;text-align:left;">
+            <span class="ob-icon">⬜</span><span>1. Store Details &amp; Knowledge</span>
+          </button>
+          <button type="button" onclick="showTab('whatsapp')" id="ob-step-wa" style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08);color:var(--text-primary);font-size:0.8rem;font-weight:700;cursor:pointer;text-align:left;">
+            <span class="ob-icon">⬜</span><span>2. Connect WhatsApp QR</span>
+          </button>
+          <button type="button" onclick="showTab('products')" id="ob-step-products" style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08);color:var(--text-primary);font-size:0.8rem;font-weight:700;cursor:pointer;text-align:left;">
+            <span class="ob-icon">⬜</span><span>3. Add Products / Pricing</span>
+          </button>
+          <button type="button" onclick="showTab('inbox')" id="ob-step-chat" style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08);color:var(--text-primary);font-size:0.8rem;font-weight:700;cursor:pointer;text-align:left;">
+            <span class="ob-icon">⬜</span><span>4. Receive First Chat</span>
+          </button>
+        </div>
+      </div>
+
       <div class="metrics-grid">
         <div class="metric-card">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;">
@@ -3280,7 +3310,7 @@ table tr:hover td {
 <span>Custom Flows<br><small style="font-size:0.7rem;font-weight:500;color:#64748b;">Keyword Logic</small></span>
               </button>
 
-              <a href="/api/export/contacts.csv" download style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:10px;background: #07080c;border: 1px solid rgba(255, 255, 255, 0.08);color: #cbd5e1;font-size:0.82rem;font-weight:700;cursor:pointer;text-align:left;text-decoration:none;transition:all 0.15s;">
+              <a href="/api/export/contacts.csv" onclick="return downloadSecureFile(event, '/api/export/contacts.csv', 'contacts.csv')" download style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-radius:10px;background: #07080c;border: 1px solid rgba(255, 255, 255, 0.08);color: #cbd5e1;font-size:0.82rem;font-weight:700;cursor:pointer;text-align:left;text-decoration:none;transition:all 0.15s;">
                 <span style="color: #94a3b8;display:inline-flex;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg></span>
                 <span>Export Contacts<br><small style="font-size:0.7rem;font-weight:500;color:#64748b;">Download CSV</small></span>
               </a>
@@ -3442,7 +3472,7 @@ table tr:hover td {
           <button class="btn-secondary" onclick="openFollowUpsModal()" style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;padding:7px 12px;">
             ⏰ Follow-Up Leads
           </button>
-          <a href="/api/export/contacts.csv" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;padding:7px 12px;" download>
+          <a href="/api/export/contacts.csv" onclick="return downloadSecureFile(event, '/api/export/contacts.csv', 'contacts.csv')" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;padding:7px 12px;" download>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Export Contacts (CSV)
           </a>
         </div>
@@ -4364,6 +4394,35 @@ table tr:hover td {
         <div style="display:flex;justify-content:flex-end;margin-top:12px;">
           <button type="button" class="btn-secondary" onclick="savePortalCredentials()" style="padding:8px 14px;font-weight:700;">
             🔑 Save Portal Username &amp; Password
+          </button>
+        </div>
+      </div>
+
+      <!-- Self-Service Change Password Card -->
+      <div id="portal-change-password-card" style="background:rgba(59,130,246,0.06);border:1px solid rgba(59,130,246,0.24);border-radius:14px;padding:18px;margin-top:16px;">
+        <h4 style="font-size:0.95rem;font-weight:700;color:var(--text-primary);margin:0 0 6px 0;display:flex;align-items:center;gap:8px;">
+          <span>🛡️</span> Change Account Password (මුරපදය වෙනස් කරන්න)
+        </h4>
+        <p style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:12px;">
+          ඔබගේ වත්මන් Password එක ඇතුළත් කර නව Password එකක් (අවම අකුරු 8ක්) සකසන්න.
+        </p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));gap:12px;">
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Current Password</label>
+            <input type="password" id="cp-current-password" class="form-input" placeholder="••••••••">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">New Password (min 8 chars)</label>
+            <input type="password" id="cp-new-password" class="form-input" placeholder="••••••••" minlength="8">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label">Confirm New Password</label>
+            <input type="password" id="cp-confirm-password" class="form-input" placeholder="••••••••" minlength="8">
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+          <button type="button" class="btn-secondary" onclick="submitPortalChangePassword()" style="padding:8px 14px;font-weight:700;">
+            🔒 Update Password
           </button>
         </div>
       </div>
@@ -5921,11 +5980,13 @@ async function fetchOverview() {
       }
     }
 
+    let waConnectedForOnboarding = false;
     // Update WhatsApp Cloud Engine Card in Overview
     try {
       const waRes = await fetch('/api/whatsapp/accounts');
       const waData = await waRes.json();
       if (waData.ok && waData.accounts && waData.accounts.length > 0) {
+        waConnectedForOnboarding = waData.accounts.some(x => x && x.connected);
         const acc = waData.accounts[0];
         const phoneEl = document.getElementById('overview-wa-phone');
         const badgeEl = document.getElementById('overview-wa-badge');
@@ -5941,6 +6002,10 @@ async function fetchOverview() {
       }
     } catch (e) { /* ignore */ }
 
+    if (typeof updatePortalOnboardingChecklist === 'function') {
+      updatePortalOnboardingChecklist(waConnectedForOnboarding);
+    }
+
     const ordRes = await fetch('/api/orders');
     const ordData = await ordRes.json();
     if (ordData.ok) {
@@ -5950,6 +6015,52 @@ async function fetchOverview() {
     }
   } catch (e) { console.error('fetchOverview error:', e); }
   finally { _overviewFetching = false; }
+}
+
+function dismissOnboardingCard() {
+  try { localStorage.setItem('omnisix_onboarding_dismissed', '1'); } catch (_) {}
+  const card = document.getElementById('portal-onboarding-card');
+  if (card) card.classList.add('hidden');
+}
+
+function updatePortalOnboardingChecklist(waConnected = false) {
+  const card = document.getElementById('portal-onboarding-card');
+  if (!card) return;
+  try { if (localStorage.getItem('omnisix_onboarding_dismissed') === '1') { card.classList.add('hidden'); return; } } catch (_) {}
+
+  const storeDone = Boolean(activeBiz && activeBiz.name && ((activeBiz.phone || '').length >= 9 || (activeBiz.dataset || '').length > 40));
+  const waDone = Boolean(waConnected);
+  const productsDone = Boolean((Array.isArray(allProducts) && allProducts.length > 0) || (activeBiz && (activeBiz.dataset || '').length > 120));
+  const leadsNum = parseInt(document.getElementById('metric-leads')?.textContent || '0', 10) || 0;
+  const chatsNum = parseInt(document.getElementById('roi-weekly-chats')?.textContent || '0', 10) || 0;
+  const chatDone = (leadsNum > 0 || chatsNum > 0);
+
+  const states = [
+    ['ob-step-store', storeDone],
+    ['ob-step-wa', waDone],
+    ['ob-step-products', productsDone],
+    ['ob-step-chat', chatDone]
+  ];
+  let doneCount = 0;
+  for (const [id, ok] of states) {
+    if (ok) doneCount += 1;
+    const btn = document.getElementById(id);
+    if (btn) {
+      const icon = btn.querySelector('.ob-icon');
+      if (icon) icon.textContent = ok ? '✅' : '⬜';
+      btn.style.borderColor = ok ? 'rgba(16,185,129,0.45)' : 'rgba(255,255,255,0.08)';
+    }
+  }
+  const label = document.getElementById('onboarding-progress-label');
+  const bar = document.getElementById('onboarding-progress-bar');
+  if (label) label.textContent = `${doneCount}/4 Completed`;
+  if (bar) bar.style.width = `${Math.round((doneCount / 4) * 100)}%`;
+
+  if (doneCount >= 4) {
+    card.classList.add('hidden');
+  } else {
+    card.classList.remove('hidden');
+  }
 }
 
 function openSubscriptionModal() {
@@ -8119,6 +8230,44 @@ async function savePortalCredentials() {
       window.showToast(`Portal login updated (${data.user?.username || username})!`, 'success');
     } else {
       alert(`✅ Portal Username (${data.user?.username || username}) හා Password සුරැකිණි! මින් ඉදිරියට /portal-login වෙතින් පිවිසිය හැක.`);
+    }
+  } catch (e) {
+    alert('⚠️ ' + e.message);
+  }
+}
+
+async function submitPortalChangePassword() {
+  const curEl = document.getElementById('cp-current-password');
+  const newEl = document.getElementById('cp-new-password');
+  const confEl = document.getElementById('cp-confirm-password');
+  const currentPassword = (curEl && curEl.value) || '';
+  const newPassword = (newEl && newEl.value) || '';
+  const confirmPassword = (confEl && confEl.value) || '';
+
+  if (!currentPassword || newPassword.length < 8) {
+    alert('වත්මන් Password එක සහ අවම අකුරු 8ක නව Password එකක් ඇතුළත් කරන්න.');
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    alert('නව Password දෙක සමාන නොවේ (New password and confirmation do not match).');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/auth/portal-change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update password');
+    if (curEl) curEl.value = '';
+    if (newEl) newEl.value = '';
+    if (confEl) confEl.value = '';
+    if (typeof window.showToast === 'function') {
+      window.showToast('Password updated successfully!', 'success');
+    } else {
+      alert('✅ මුරපදය (Password) සාර්ථකව වෙනස් කරන ලදී!');
     }
   } catch (e) {
     alert('⚠️ ' + e.message);

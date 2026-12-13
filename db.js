@@ -3349,6 +3349,34 @@ class Database {
     return safeEntry;
   }
 
+  changePortalPassword(businessId, currentPassword, newPassword, username = null) {
+    this.initDefaults();
+    if (!businessId) {
+      return { ok: false, error: 'Business account is required.' };
+    }
+    if (!newPassword || String(newPassword).length < 8) {
+      return { ok: false, error: 'New password must be at least 8 characters long.' };
+    }
+    const staffList = Array.isArray(this.data.staff) ? this.data.staff : [];
+    const cleanUser = username ? String(username).toLowerCase().trim() : '';
+    const member =
+      (cleanUser && staffList.find(s => s.active !== false && s.businessId === businessId && s.username === cleanUser)) ||
+      staffList.find(s => s.active !== false && s.businessId === businessId && s.isPortalOwner === true);
+
+    if (!member) {
+      return { ok: false, error: 'No active portal account found. Set your Portal Username & Password first.' };
+    }
+    if (!currentPassword || !this._verifyPassword(currentPassword, member.password)) {
+      return { ok: false, error: 'Current password is incorrect.' };
+    }
+
+    member.password = this._hashPassword(newPassword);
+    member.passwordChangedAt = new Date().toISOString();
+    member.updatedAt = new Date().toISOString();
+    this.save();
+    return { ok: true, username: member.username, userId: member.id };
+  }
+
   revokeStaffSession(token) {
     if (!token || typeof token !== 'string') return false;
     const clean = token.trim();
