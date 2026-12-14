@@ -28,6 +28,8 @@ const { evaluateWorkflowsForEvent, computeChatIntentRadar } = require('./nextGen
 const { transcodeToWhatsAppOggOpus, transcodeToGeminiWav16k } = require('./audioTranscoder.js');
 const { extractQuotedContext, resolveSriLankaLocation } = require('./richMediaAndSyncEngine.js');
 const { recordAiLog } = require('./voiceUpgradeEngine.js');
+const META_GRAPH_VERSION = 'v22.0';
+
 const {
   isDeliveryEnabled,
   buildQuickOrderReply,
@@ -2257,9 +2259,70 @@ class MultiAccountWhatsAppManager {
       if (tSettings && tSettings.metaCloudApi && tSettings.metaCloudApi.enabled) {
         return tSettings.metaCloudApi;
       }
+      return null;
     }
     const globalSettings = db.getSettings();
     return globalSettings && globalSettings.metaCloudApi ? globalSettings.metaCloudApi : null;
+  }
+
+  async verifyMetaCloudConnection(metaCfg) {
+    try {
+      const cfg = metaCfg || db.getSettings()?.metaCloudApi;
+      const phoneId = String(cfg?.phoneNumberId || '').trim();
+      const token = String(cfg?.token || '').trim();
+      if (!phoneId || !token) {
+        return { ok: false, error: 'Phone Number ID and Permanent Access Token are required.' };
+      }
+      const url = `https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(phoneId)}?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status,name_status`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { 'Authorization': `Bearer ${token}` },
+        signal: AbortSignal.timeout(12000)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        return {
+          ok: false,
+          code: data?.error?.code || res.status,
+          error: data?.error?.message || `Meta Graph API HTTP ${res.status}`
+        };
+      }
+      return {
+        ok: true,
+        graphVersion: META_GRAPH_VERSION,
+        id: data.id || phoneId,
+        displayPhoneNumber: data.display_phone_number || '',
+        verifiedName: data.verified_name || '',
+        qualityRating: data.quality_rating || 'UNKNOWN',
+        codeVerificationStatus: data.code_verification_status || '',
+        nameStatus: data.name_status || ''
+      };
+    } catch (e) {
+      return { ok: false, error: e?.message || 'Meta verification request failed' };
+    }
+  }
+
+  async sendMetaCloudMarkRead(messageId, metaCfg) {
+    try {
+      const cfg = metaCfg || db.getSettings()?.metaCloudApi;
+      if (!cfg || !cfg.phoneNumberId || !cfg.token || !messageId) return { ok: false };
+      const res = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          status: 'read',
+          message_id: String(messageId)
+        }),
+        signal: AbortSignal.timeout(6000)
+      });
+      return { ok: Boolean(res && res.ok) };
+    } catch (_) {
+      return { ok: false };
+    }
   }
 
   async sendMetaCloudMessage(toPhone, text, metaCfg) {
@@ -2269,7 +2332,7 @@ class MultiAccountWhatsAppManager {
         return { ok: false, error: 'Meta Cloud API credentials missing' };
       }
       const cleanTo = String(toPhone || '').split('@')[0].replace(/\D/g, '');
-      const url = `https://graph.facebook.com/v20.0/${cfg.phoneNumberId}/messages`;
+      const url = `https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/messages`;
       const res = await fetch(url, {
         method: 'POST',
         headers: {
@@ -2312,7 +2375,7 @@ class MultiAccountWhatsAppManager {
       if (!payload) {
         return await this.sendMetaCloudMessage(toPhone, bodyText, cfg);
       }
-      const url = `https://graph.facebook.com/v20.0/${cfg.phoneNumberId}/messages`;
+      const url = `https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/messages`;
       const res = await fetch(url, {
         method: 'POST',
         headers: {
@@ -2333,6 +2396,67 @@ class MultiAccountWhatsAppManager {
     } catch (e) {
       console.warn(`[meta-cloud-interactive] Error: ${e.message} — falling back to text`);
       return await this.sendMetaCloudMessage(toPhone, text, metaCfg);
+    }
+  }
+
+  async sendMetaCloudAudio(toPhone, audioBuffer, mimeType = 'audio/ogg; codecs=opus', metaCfg) {
+    try {
+      const cfg = metaCfg || db.getSettings()?.metaCloudApi;
+      if (!cfg || !cfg.phoneNumberId || !cfg.token) {
+        return { ok: false, error: 'Meta Cloud API credentials missing' };
+      }
+      const cleanTo = String(toPhone || '').split('@')[0].replace(/\D/g, '');
+      const rawBuf = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer || '');
+      if (!rawBuf || rawBuf.length === 0) {
+        return { ok: false, error: 'Empty audio payload for Meta Cloud upload' };
+      }
+      const prepared = await transcodeToWhatsAppOggOpus(rawBuf, mimeType || 'audio/ogg; codecs=opus');
+      const uploadMime = /mp3|mpeg/i.test(prepared.mimeType || '') ? 'audio/mpeg' : 'audio/ogg';
+      const uploadExt = uploadMime === 'audio/mpeg' ? 'voice.mp3' : 'voice.ogg';
+
+      const form = new FormData();
+      form.append('messaging_product', 'whatsapp');
+      form.append('file', new Blob([prepared.buffer], { type: uploadMime }), uploadExt);
+
+      const uploadRes = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/media`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${cfg.token}` },
+        body: form,
+        signal: AbortSignal.timeout(15000)
+      });
+      const uploadData = await uploadRes.json().catch(() => ({}));
+      if (!uploadRes.ok || !uploadData.id) {
+        return { ok: false, error: uploadData?.error?.message || `Meta audio upload HTTP ${uploadRes.status}` };
+      }
+
+      const sendRes = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: cleanTo,
+          type: 'audio',
+          audio: { id: uploadData.id }
+        }),
+        signal: AbortSignal.timeout(12000)
+      });
+      const sendData = await sendRes.json().catch(() => ({}));
+      if (!sendRes.ok) {
+        return { ok: false, error: sendData?.error?.message || `Meta audio HTTP ${sendRes.status}` };
+      }
+      return {
+        ok: true,
+        id: sendData?.messages?.[0]?.id,
+        provider: 'meta_cloud_api',
+        preparedBuffer: prepared.buffer,
+        mimeType: prepared.mimeType
+      };
+    } catch (e) {
+      return { ok: false, error: e.message };
     }
   }
 
@@ -2369,7 +2493,7 @@ class MultiAccountWhatsAppManager {
         form.append('messaging_product', 'whatsapp');
         form.append('file', new Blob([buf], { type: mimeType }), `product.${ext}`);
 
-        const uploadRes = await fetch(`https://graph.facebook.com/v20.0/${cfg.phoneNumberId}/media`, {
+        const uploadRes = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/media`, {
           method: 'POST',
           headers: { 'Authorization': `Bearer ${cfg.token}` },
           body: form,
@@ -2382,7 +2506,7 @@ class MultiAccountWhatsAppManager {
         imagePayload = { id: uploadData.id, caption: caption || '' };
       }
 
-      const sendRes = await fetch(`https://graph.facebook.com/v20.0/${cfg.phoneNumberId}/messages`, {
+      const sendRes = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/messages`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${cfg.token}`,
@@ -2413,7 +2537,7 @@ class MultiAccountWhatsAppManager {
       if (!cfg || !cfg.token || !mediaId) {
         return { ok: false, error: 'Meta Cloud API token or mediaId missing' };
       }
-      const metaRes = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(mediaId)}`, {
+      const metaRes = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(mediaId)}`, {
         headers: { 'Authorization': `Bearer ${cfg.token}` },
         signal: AbortSignal.timeout(10000)
       });
@@ -2469,15 +2593,28 @@ class MultiAccountWhatsAppManager {
   async sendVoiceMessage(toPhone, audioBuffer, accountId = null, ptt = true, mimeType = 'audio/ogg; codecs=opus', fallbackJid = null, opts = {}) {
     const targetBizId = opts && opts.businessId ? String(opts.businessId) : null;
     const session = this._resolveScopedMediaSession(accountId, targetBizId);
-    if (!session || !session.connected) {
-      return {
-        ok: false,
-        error: targetBizId
-          ? 'No connected WhatsApp line found for this store.'
-          : (accountId ? `Requested WhatsApp line (${accountId}) is not connected.` : 'No connected WhatsApp account available')
-      };
+    if (session && session.connected) {
+      const res = await session.sendVoiceMessage(toPhone, audioBuffer, ptt, mimeType, fallbackJid, opts);
+      if (res && res.ok) return res;
+      console.warn(`[whatsapp-manager] Baileys voice send failed (${res?.error || 'error'}). Checking Meta Cloud API fallback...`);
     }
-    return await session.sendVoiceMessage(toPhone, audioBuffer, ptt, mimeType, fallbackJid, opts);
+
+    try {
+      const metaCfg = this._resolveMetaCfg(targetBizId ? ('wa_' + targetBizId) : accountId);
+      if (metaCfg && metaCfg.enabled && metaCfg.phoneNumberId && metaCfg.token) {
+        console.log('[whatsapp-manager] Triggering Meta Cloud API audio fallback for ' + toPhone);
+        return await this.sendMetaCloudAudio(toPhone, audioBuffer, mimeType, metaCfg);
+      }
+    } catch (e) {
+      console.error('[whatsapp-manager] Meta Cloud audio fallback error:', e.message);
+    }
+
+    return {
+      ok: false,
+      error: targetBizId
+        ? 'No connected WhatsApp line found for this store.'
+        : (accountId ? `Requested WhatsApp line (${accountId}) is not connected.` : 'No connected WhatsApp account available')
+    };
   }
 
   async sendImageMessage(toPhone, imageInput, accountId = null, caption = '', opts = {}) {

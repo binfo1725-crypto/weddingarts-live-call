@@ -2958,7 +2958,7 @@ table tr:hover td {
     </div>
     <span>QR Bulk Campaign</span>
   </button>
-  <button class="tab-btn" onclick="showTab('whatsapp')">
+  <button class="tab-btn" onclick="showTab('meta-cloud')">
     <div class="nav-pro-icon">
       <svg viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px;"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.991 3.657 9.128 8.438 9.879V14.89h-2.54V12h2.54V9.797c0-2.506 1.492-3.89 3.777-3.89 1.094 0 2.238.195 2.238.195v2.46h-1.26c-1.243 0-1.63.771-1.63 1.562V12h2.773l-.443 2.89h-2.33v6.989C18.343 21.129 22 16.99 22 12c0-5.523-4.477-10-10-10z"/></svg>
     </div>
@@ -4916,6 +4916,10 @@ table tr:hover td {
       </div>
     </section>
 
+    <section id="tab-meta-cloud" class="glass-card hidden">
+      <div id="meta-cloud-hub-root"></div>
+    </section>
+
   </main>
 </div>
 
@@ -5744,6 +5748,7 @@ function showTab(tabName) {
   const omnisixTitles = {
     overview: 'Executive Dashboard',
     whatsapp: 'WhatsApp QR Multi-Account Hub',
+    'meta-cloud': 'Official Meta WhatsApp Cloud API',
     warmer: 'WhatsApp Number Warmer Engine',
     broadcast: 'QR Bulk Marketing Campaigns',
     developer: 'Developer REST API & Webhooks',
@@ -5814,6 +5819,7 @@ function showTab(tabName) {
   if (tabName === 'business') loadBusinessForm();
   if (tabName === 'agents') loadPortalAgentsMonitor();
   if (tabName === 'settings') loadSettingsForm();
+  if (tabName === 'meta-cloud' && window.MetaCloudUI) window.MetaCloudUI.loadConfig();
   if (tabName === 'whatsapp') {
     fetchWhatsAppStatus();
     startWaPolling();
@@ -10485,6 +10491,7 @@ if (typeof Notification !== 'undefined' && Notification.permission === 'default'
 </script>
 <script src="/pro-ui.js?v=3"></script>
 <script src="/gemini-voices-ui.js?v=1"></script>
+<script src="/meta-cloud-ui.js?v=1"></script>
 <script src="/working-hours-ui.js?v=3"></script>
 <script src="/pwa-install.js?v=2"></script>
 <script src="/mobile-app-ui.js?v=5"></script>

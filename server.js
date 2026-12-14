@@ -600,6 +600,13 @@ function sanitizeNoSql(payload) {
 }
 
 app.use((req, res, next) => {
+  if (req.path === '/api/webhook/meta' && req.query && typeof req.query === 'object') {
+    req.metaWebhookQuery = {
+      mode: typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : '',
+      verifyToken: typeof req.query['hub.verify_token'] === 'string' ? req.query['hub.verify_token'] : '',
+      challenge: typeof req.query['hub.challenge'] === 'string' ? req.query['hub.challenge'] : ''
+    };
+  }
   if (req.body && typeof req.body === 'object') req.body = sanitizeNoSql(req.body);
   if (req.query && typeof req.query === 'object') req.query = sanitizeNoSql(req.query);
   if (req.params && typeof req.params === 'object') req.params = sanitizeNoSql(req.params);
@@ -4868,13 +4875,24 @@ app.post('/api/campaign/record-performance', requireSessionAuth, (req, res) => {
 
 	// ─── 🌐 Meta Official WhatsApp Cloud API Webhooks ─────────────────────────────
 app.get('/api/webhook/meta', (req, res) => {
-  const mode = req.query['hub.mode'];
-  const token = req.query['hub.verify_token'];
-  const challenge = req.query['hub.challenge'];
+  const mode = req.metaWebhookQuery?.mode || req.query['hub.mode'];
+  const token = String(req.metaWebhookQuery?.verifyToken || req.query['hub.verify_token'] || '').trim();
+  const challenge = req.metaWebhookQuery?.challenge || req.query['hub.challenge'];
   const settings = db.getSettings();
-  const configuredToken = (settings.metaCloudApi && settings.metaCloudApi.verifyToken) || process.env.META_VERIFY_TOKEN || 'omnisix_meta_verify_2026';
+  const validTokens = new Set([
+    settings?.metaCloudApi?.verifyToken,
+    process.env.META_VERIFY_TOKEN,
+    'omnisix_meta_verify_2026'
+  ].filter(v => typeof v === 'string' && v.trim().length > 0).map(v => v.trim()));
 
-  if (mode === 'subscribe' && token === configuredToken) {
+  for (const biz of (db.getAllBusinesses() || [])) {
+    const tTok = db.getTenantSettings(biz.id)?.metaCloudApi?.verifyToken;
+    if (typeof tTok === 'string' && tTok.trim().length > 0) {
+      validTokens.add(tTok.trim());
+    }
+  }
+
+  if (mode === 'subscribe' && token && validTokens.has(token)) {
     console.log('[meta-webhook] ✅ Meta Webhook verified successfully!');
     return res.status(200).send(challenge);
   }
@@ -4894,12 +4912,16 @@ app.post('/api/webhook/meta', async (req, res) => {
       if (message) {
         const from = message.from;
         const customerName = value?.contacts?.[0]?.profile?.name || 'Customer';
+        const incomingPhoneId = String(value?.metadata?.phone_number_id || '').trim();
         const displayNum = String(value?.metadata?.display_phone_number || '').replace(/\D/g, '');
         const allBiz = db.getAllBusinesses();
-        const targetBiz = (displayNum && allBiz.find(b => {
-          const bp = String(b.whatsappPhone || b.phone || '').replace(/\D/g, '');
-          return bp && displayNum.slice(-9) === bp.slice(-9);
-        })) || db.getActiveBusiness();
+        const targetBiz =
+          (incomingPhoneId && allBiz.find(b => String(db.getTenantSettings(b.id)?.metaCloudApi?.phoneNumberId || '').trim() === incomingPhoneId)) ||
+          (displayNum && allBiz.find(b => {
+            const bp = String(b.whatsappPhone || b.phone || '').replace(/\D/g, '');
+            return bp && displayNum.slice(-9) === bp.slice(-9);
+          })) ||
+          db.getActiveBusiness();
 
         const existingChat = db.getChat(from);
         const settings = db.getTenantSettings(targetBiz.id) || db.getSettings();
@@ -4917,7 +4939,12 @@ app.post('/api/webhook/meta', async (req, res) => {
           return res.status(401).json({ ok: false, error: 'META_APP_SECRET is required in production' });
         }
 
+        if (message.id && metaCfg && metaCfg.enabled && metaCfg.phoneNumberId && metaCfg.token) {
+          waEngine.sendMetaCloudMarkRead(message.id, metaCfg).catch(() => {});
+        }
+
         const accId = 'wa_' + targetBiz.id;
+        const tenantKeys = collectTenantGeminiKeys(settings, targetBiz);
         const btnReplyId = message?.interactive?.button_reply?.id || '';
         const matchedQuickBtn = btnReplyId && Array.isArray(settings.agentQuickButtons)
           ? settings.agentQuickButtons.find(b => b && b.id === btnReplyId)
@@ -4933,13 +4960,16 @@ app.post('/api/webhook/meta', async (req, res) => {
 
         const extraMsgData = { accountId: accId, channel: 'meta_cloud' };
         const rawCaption = message?.image?.caption || '';
+        let inboundAudioBase64 = null;
+        let inboundAudioMime = 'audio/ogg';
+        const isVoiceNote = message.type === 'audio';
 
         if (message.type === 'image' && message.image?.id && metaCfg?.token) {
           const dl = await waEngine.downloadMetaCloudMedia(message.image.id, metaCfg);
           if (dl.ok && dl.buffer) {
             extraMsgData.imageBase64 = dl.buffer.toString('base64');
             extraMsgData.imageMimeType = dl.mimeType || 'image/jpeg';
-            const vis = await analyzeImageBuffer(dl.buffer, dl.mimeType, rawCaption, targetBiz.name, collectTenantGeminiKeys(settings, targetBiz));
+            const vis = await analyzeImageBuffer(dl.buffer, dl.mimeType, rawCaption, targetBiz.name, tenantKeys);
             if (vis && vis.imageDescription) {
               extraMsgData.visionSummary = vis.isBankSlip
                 ? `Bank Slip Verified (${vis.amount || 'Amount N/A'})`
@@ -4949,21 +4979,21 @@ app.post('/api/webhook/meta', async (req, res) => {
               extractedText = '[📷 Customer Sent Image]';
             }
           }
-        } else if (message.type === 'audio' && message.audio?.id && metaCfg?.token) {
+        } else if (isVoiceNote && message.audio?.id && metaCfg?.token) {
           const dl = await waEngine.downloadMetaCloudMedia(message.audio.id, metaCfg);
           if (dl.ok && dl.buffer) {
-            extraMsgData.audioBase64 = dl.buffer.toString('base64');
-            extraMsgData.mimeType = dl.mimeType || 'audio/ogg';
-            const transcript = await transcribeAudioBuffer(dl.buffer, dl.mimeType);
-            if (transcript) {
-              extractedText = transcript;
-            }
+            inboundAudioBase64 = dl.buffer.toString('base64');
+            inboundAudioMime = dl.mimeType || 'audio/ogg';
+            extraMsgData.audioBase64 = inboundAudioBase64;
+            extraMsgData.mimeType = inboundAudioMime;
+            const transcript = await transcribeAudioBuffer(dl.buffer, inboundAudioMime, tenantKeys[0] || null);
+            extractedText = transcript || '[Voice Note Received]';
           }
         }
 
-        if (extractedText) {
-          console.log(`[meta-webhook] 📩 Incoming Meta WhatsApp (${targetBiz.name}) from +${from}: "${extractedText.slice(0, 80)}"`);
-          const savedIn = db.addChatMessage(from, 'customer', extractedText, customerName, from, targetBiz.id, extraMsgData);
+        if (extractedText || inboundAudioBase64) {
+          console.log(`[meta-webhook] 📩 Incoming Meta WhatsApp (${targetBiz.name}) from +${from}: "${String(extractedText || '[Audio]').slice(0, 80)}"`);
+          const savedIn = db.addChatMessage(from, 'customer', extractedText || '[Voice Note Received]', customerName, from, targetBiz.id, extraMsgData);
 
           const isMuted = existingChat && existingChat.aiMuted && Date.now() < (existingChat.aiMuteUntil || 0);
           if (!isMuted) {
@@ -4975,21 +5005,30 @@ app.post('/api/webhook/meta', async (req, res) => {
                 parts: [{ text: m.text }]
               }));
 
+            const voiceMode = settings.voiceReplyMode || 'auto';
+            const willReplyWithVoice = (voiceMode === 'always') || (voiceMode === 'both') || (voiceMode === 'auto' && isVoiceNote);
+
             const tempSess = {
               storeName: targetBiz.name,
               businessId: targetBiz.id,
               business: targetBiz,
               customerName,
               customerPhone: from,
+              apiKey: tenantKeys[0] || '',
+              apiKeys: tenantKeys,
               dataset: targetBiz.dataset,
               isWhatsApp: true,
               isVoiceCall: false,
               isCustomerImage: message.type === 'image',
+              isCustomerVoiceNote: isVoiceNote,
+              willReplyWithVoice,
+              audioBase64: (!extractedText || extractedText === '[Voice Note Received]') ? inboundAudioBase64 : null,
+              audioMimeType: inboundAudioMime,
               rawCaption,
               history
             };
 
-            const rawReply = await getGeminiReply(extractedText, tempSess);
+            const rawReply = await getGeminiReply(extractedText || 'Please reply to customer voice note', tempSess);
             if (rawReply) {
               checkForOrderTag(rawReply, tempSess, from);
               const photoMatch = waEngine.matchProductsForMessage({
@@ -5007,29 +5046,56 @@ app.post('/api/webhook/meta', async (req, res) => {
                   : [prod.imageUrl].filter(Boolean);
                 for (let i = 0; i < allImages.length; i++) {
                   const cap = i === 0 ? `📸 *${prod.name}* - Rs. ${Number(prod.price || 0).toLocaleString()}` : `📸 *${prod.name}* (${i + 1}/${allImages.length})`;
-                  await waEngine.sendImageMessage(from, allImages[i], accId, cap);
+                  await waEngine.sendImageMessage(from, allImages[i], accId, cap, { businessId: targetBiz.id });
                 }
                 db.addChatMessage(from, 'ai', `📷 [Product Photos (${allImages.length}): ${prod.name}]`, customerName, from, targetBiz.id, {
                   accountId: accId,
+                  channel: 'meta_cloud',
                   productId: prod.id
                 });
               }
 
               if (aiReply) {
-                if (metaCfg && metaCfg.enabled && metaCfg.phoneNumberId && metaCfg.token) {
-                  const quickBtns = waEngine.resolveAgentQuickButtons(settings);
-                  if (quickBtns.length > 0) {
-                    await waEngine.sendMetaCloudInteractiveMessage(from, aiReply, quickBtns, metaCfg);
-                  } else {
-                    await waEngine.sendMetaCloudMessage(from, aiReply, metaCfg);
+                let voiceSent = false;
+                if (willReplyWithVoice && metaCfg && metaCfg.enabled && metaCfg.phoneNumberId && metaCfg.token) {
+                  try {
+                    const preferredVoice = settings.voiceProfile || targetBiz.voice || VOICE_NAME;
+                    const detectedReplyLang = LanguageDetectionEngine.detectLanguage(aiReply, []);
+                    const ttsRes = await synthesizeVoiceAudio(aiReply, preferredVoice, tenantKeys.length ? tenantKeys : null, settings, detectedReplyLang);
+                    if (ttsRes && ttsRes.audioBase64) {
+                      const voiceBuf = Buffer.from(ttsRes.audioBase64, 'base64');
+                      const audioSend = await waEngine.sendMetaCloudAudio(from, voiceBuf, ttsRes.mimeType, metaCfg);
+                      if (audioSend && audioSend.ok) {
+                        voiceSent = true;
+                        db.addChatMessage(from, 'ai', `🎙️ ${aiReply}`, customerName, from, targetBiz.id, {
+                          accountId: accId,
+                          channel: 'meta_cloud',
+                          audioBase64: (audioSend.preparedBuffer || voiceBuf).toString('base64'),
+                          mimeType: audioSend.mimeType || 'audio/ogg; codecs=opus'
+                        });
+                      }
+                    }
+                  } catch (ttsErr) {
+                    console.warn('[meta-webhook] Voice reply error:', ttsErr?.message || ttsErr);
                   }
-                } else {
-                  await waEngine.sendTextMessage(from, aiReply, accId);
                 }
-                db.addChatMessage(from, 'ai', aiReply, customerName, from, targetBiz.id, {
-                  accountId: accId,
-                  channel: 'meta_cloud'
-                });
+
+                if (!voiceSent || voiceMode === 'both') {
+                  if (metaCfg && metaCfg.enabled && metaCfg.phoneNumberId && metaCfg.token) {
+                    const quickBtns = waEngine.resolveAgentQuickButtons(settings);
+                    if (quickBtns.length > 0) {
+                      await waEngine.sendMetaCloudInteractiveMessage(from, aiReply, quickBtns, metaCfg);
+                    } else {
+                      await waEngine.sendMetaCloudMessage(from, aiReply, metaCfg);
+                    }
+                  } else {
+                    await waEngine.sendTextMessage(from, aiReply, accId, { businessId: targetBiz.id });
+                  }
+                  db.addChatMessage(from, 'ai', aiReply, customerName, from, targetBiz.id, {
+                    accountId: accId,
+                    channel: 'meta_cloud'
+                  });
+                }
               }
             }
           }
@@ -5217,6 +5283,177 @@ app.post('/api/webhook/meta', async (req, res) => {
     console.error('[meta-webhook] Processing error:', err.message);
   }
   res.sendStatus(200);
+});
+
+function buildMetaCloudClientResponse(req, settingsObj) {
+  const maskedSettings = maskSettingsForClient(settingsObj || {});
+  const meta = maskedSettings.metaCloudApi && typeof maskedSettings.metaCloudApi === 'object' ? maskedSettings.metaCloudApi : {};
+  const hasSecrets = maskedSettings._hasSecrets || {};
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const host = req.get('host') || 'omnisixai.onrender.com';
+  return {
+    enabled: Boolean(meta.enabled),
+    phoneNumberId: String(meta.phoneNumberId || ''),
+    wabaId: String(meta.wabaId || ''),
+    verifyToken: String(meta.verifyToken || 'omnisix_meta_verify_2026'),
+    token: String(meta.token || ''),
+    appSecret: String(meta.appSecret || ''),
+    hasToken: Boolean(hasSecrets['metaCloudApi.token']),
+    hasAppSecret: Boolean(hasSecrets['metaCloudApi.appSecret']),
+    verifiedInfo: meta.verifiedInfo || null,
+    lastTestedAt: meta.lastTestedAt || null,
+    webhookUrl: `${proto}://${host}/api/webhook/meta`,
+    graphVersion: 'v22.0'
+  };
+}
+
+function checkMetaCloudManageRole(req, res) {
+  if (req.staffUser) {
+    const role = String(req.staffUser.role || '').toLowerCase();
+    if (!['admin', 'owner', 'superadmin', 'manager'].includes(role)) {
+      res.status(403).json({ ok: false, error: 'Forbidden: Admin/Manager role required.' });
+      return false;
+    }
+  }
+  return true;
+}
+
+app.get('/api/meta-cloud/config', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req);
+  const settings = bId ? db.getTenantSettings(bId) : db.getSettings();
+  res.json({ ok: true, businessId: bId || null, config: buildMetaCloudClientResponse(req, settings) });
+});
+
+app.post('/api/meta-cloud/config', requireSessionAuth, async (req, res) => {
+  if (!checkMetaCloudManageRole(req, res)) return;
+  try {
+    const bId = resolveReqBusinessId(req);
+    const activeBiz = db.getActiveBusiness();
+    const body = req.body || {};
+    const incomingMeta = {
+      enabled: body.enabled !== false,
+      phoneNumberId: String(body.phoneNumberId || '').trim(),
+      wabaId: String(body.wabaId || '').trim(),
+      verifyToken: String(body.verifyToken || '').trim() || 'omnisix_meta_verify_2026'
+    };
+    if (Object.prototype.hasOwnProperty.call(body, 'token')) {
+      incomingMeta.token = String(body.token || '').trim();
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'appSecret')) {
+      incomingMeta.appSecret = String(body.appSecret || '').trim();
+    }
+
+    const rawExisting = bId ? db.getRawTenantSettings(bId) : db.getRawSettings();
+    const cleanUpdates = sanitizeSettingsUpdate({ metaCloudApi: incomingMeta }, rawExisting);
+    let saved = bId ? db.updateTenantSettings(bId, cleanUpdates) : db.updateSettings(cleanUpdates);
+    if (bId && activeBiz && activeBiz.id === bId) {
+      db.updateSettings(cleanUpdates);
+    } else if (!bId && activeBiz && activeBiz.id) {
+      db.updateTenantSettings(activeBiz.id, cleanUpdates);
+    }
+
+    let verification = null;
+    const decMeta = saved?.metaCloudApi || {};
+    if (body.verifyNow !== false && decMeta.phoneNumberId && decMeta.token) {
+      verification = await waEngine.verifyMetaCloudConnection(decMeta);
+      const rawAfter = bId ? db.getRawTenantSettings(bId) : db.getRawSettings();
+      const verifiedUpdates = sanitizeSettingsUpdate({
+        metaCloudApi: {
+          ...incomingMeta,
+          lastTestedAt: new Date().toISOString(),
+          verifiedInfo: verification.ok ? {
+            displayPhoneNumber: verification.displayPhoneNumber || '',
+            verifiedName: verification.verifiedName || '',
+            qualityRating: verification.qualityRating || '',
+            nameStatus: verification.nameStatus || ''
+          } : null
+        }
+      }, rawAfter);
+      saved = bId ? db.updateTenantSettings(bId, verifiedUpdates) : db.updateSettings(verifiedUpdates);
+      if (bId && activeBiz && activeBiz.id === bId) {
+        db.updateSettings(verifiedUpdates);
+      } else if (!bId && activeBiz && activeBiz.id) {
+        db.updateTenantSettings(activeBiz.id, verifiedUpdates);
+      }
+    }
+
+    res.json({
+      ok: true,
+      config: buildMetaCloudClientResponse(req, saved),
+      verification
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err?.message || 'Failed to save Meta Cloud API config' });
+  }
+});
+
+app.post('/api/meta-cloud/test-connection', requireSessionAuth, async (req, res) => {
+  if (!checkMetaCloudManageRole(req, res)) return;
+  try {
+    const bId = resolveReqBusinessId(req);
+    const activeBiz = db.getActiveBusiness();
+    const settings = bId ? db.getTenantSettings(bId) : db.getSettings();
+    const storedMeta = settings?.metaCloudApi || {};
+    const body = req.body || {};
+    const candidateToken = String(body.token || '').trim();
+    const cfg = {
+      phoneNumberId: String(body.phoneNumberId || storedMeta.phoneNumberId || '').trim(),
+      token: (candidateToken && !candidateToken.includes('••••')) ? candidateToken : String(storedMeta.token || '').trim()
+    };
+    const verification = await waEngine.verifyMetaCloudConnection(cfg);
+
+    if (verification.ok && storedMeta.phoneNumberId) {
+      const rawExisting = bId ? db.getRawTenantSettings(bId) : db.getRawSettings();
+      const verifiedUpdates = sanitizeSettingsUpdate({
+        metaCloudApi: {
+          lastTestedAt: new Date().toISOString(),
+          verifiedInfo: {
+            displayPhoneNumber: verification.displayPhoneNumber || '',
+            verifiedName: verification.verifiedName || '',
+            qualityRating: verification.qualityRating || '',
+            nameStatus: verification.nameStatus || ''
+          }
+        }
+      }, rawExisting);
+      if (bId) db.updateTenantSettings(bId, verifiedUpdates);
+      else db.updateSettings(verifiedUpdates);
+      if (bId && activeBiz && activeBiz.id === bId) db.updateSettings(verifiedUpdates);
+    }
+
+    res.json({ ok: Boolean(verification.ok), verification });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err?.message || 'Meta Cloud connection test failed' });
+  }
+});
+
+app.post('/api/meta-cloud/send-test', requireSessionAuth, async (req, res) => {
+  if (!checkMetaCloudManageRole(req, res)) return;
+  try {
+    const bId = resolveReqBusinessId(req);
+    const settings = bId ? db.getTenantSettings(bId) : db.getSettings();
+    const storedMeta = settings?.metaCloudApi || {};
+    const body = req.body || {};
+    const cleanTo = normalizeTrialPhone(body.toPhone || body.phone || '');
+    if (!cleanTo || cleanTo.length < 9) {
+      return res.status(400).json({ ok: false, error: 'Please enter a valid recipient WhatsApp number (e.g. 0762107803).' });
+    }
+    const msgText = String(body.message || '').trim() || '✅ OmniSix AI Official Meta WhatsApp Cloud API test message connected successfully!';
+    const candidateToken = String(body.token || '').trim();
+    const cfg = {
+      phoneNumberId: String(body.phoneNumberId || storedMeta.phoneNumberId || '').trim(),
+      token: (candidateToken && !candidateToken.includes('••••')) ? candidateToken : String(storedMeta.token || '').trim()
+    };
+    const sendRes = await waEngine.sendMetaCloudMessage(cleanTo, msgText, cfg);
+    res.status(sendRes.ok ? 200 : 400).json({
+      ok: Boolean(sendRes.ok),
+      to: cleanTo,
+      id: sendRes.id || null,
+      provider: sendRes.provider || 'meta_cloud_api',
+      error: sendRes.error || null
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err?.message || 'Test message failed' });
+  }
 });
 
 // ─── 👥 Multi-User Staff & Role-Based Access Control (RBAC) ─────────────────
@@ -7390,7 +7627,7 @@ async function sendWhatsAppOrderConfirmation(token, phoneId, toPhone, order, sto
   const msg = `✅ *Order Confirmed!*\n\n🏪 *${storeName}*\n\n📦 *Item:* ${order.item || '-'}\n💰 *Total:* Rs. ${order.amount || '-'}\n👤 *Name:* ${order.name || '-'}\n\n_Thank you! Your live call order has been recorded._`;
 
   try {
-    await fetch(`https://graph.facebook.com/v19.0/${phoneId}/messages`, {
+    await fetch(`https://graph.facebook.com/v22.0/${phoneId}/messages`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
