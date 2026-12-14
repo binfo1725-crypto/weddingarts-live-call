@@ -1,4 +1,4 @@
-const CACHE_NAME = 'omnisix-pwa-v28';
+const CACHE_NAME = 'omnisix-pwa-v29';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/app-icon.png',
