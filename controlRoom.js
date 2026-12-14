@@ -270,7 +270,7 @@ class ControlRoomEngine {
     if (providers.length === 0) return null;
 
     const messages = [{ role: 'system', content: String(systemInstruction || '').slice(0, 12000) }];
-    for (const h of (history || []).slice(-6)) {
+    for (const h of (history || []).slice(-4)) {
       const txt = h?.parts?.[0]?.text;
       if (txt) messages.push({ role: h.role === 'model' ? 'assistant' : 'user', content: txt });
     }

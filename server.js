@@ -219,9 +219,9 @@ const GEMINI_API_BASE = (process.env.GEMINI_API_BASE_URL || 'https://generativel
 const GEMINI_TEXT_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
+  'gemini-flash-lite-latest',
   'gemini-2.0-flash',
-  'gemini-flash-latest',
-  'gemini-flash-lite-latest'
+  'gemini-flash-latest'
 ];
 const modelUnavailableUntil = new Map(); // model -> epoch ms (skip 404 models for 30m)
 const modelsWithoutThinkingConfig = new Set(['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash']);
@@ -247,13 +247,63 @@ if (DEFAULT_GEMINI_API_KEY && !POOLED_GEMINI_API_KEYS.includes(DEFAULT_GEMINI_AP
   POOLED_GEMINI_API_KEYS.unshift(DEFAULT_GEMINI_API_KEY);
 }
 
-const keyCooldowns = new Map(); // key -> cooldown until epoch ms
+const keyCooldowns = new Map(); // key -> global cooldown until epoch ms (ONLY for invalid keys or when ALL text models 429)
+const keyModelCooldowns = new Map(); // `${key}::${model}` -> epoch ms
+const ttsKeyCooldowns = new Map();   // `${key}::${model}` -> epoch ms
+const keyPreferredModel = new Map(); // key -> last verified working text model
+
 function markKeyCooldown(key, durationMs = 15 * 60 * 1000) {
   if (!keyCooldowns.has(key) && keyCooldowns.size >= 1000) {
     const oldest = keyCooldowns.keys().next().value;
     if (oldest) keyCooldowns.delete(oldest);
   }
   keyCooldowns.set(key, Date.now() + durationMs);
+}
+function markKeyModelCooldown(key, model, durationMs = 60 * 1000) {
+  const ck = `${key}::${model}`;
+  if (!keyModelCooldowns.has(ck) && keyModelCooldowns.size >= 2000) {
+    const oldest = keyModelCooldowns.keys().next().value;
+    if (oldest) keyModelCooldowns.delete(oldest);
+  }
+  keyModelCooldowns.set(ck, Date.now() + durationMs);
+}
+function isKeyModelCooledDown(key, model, now = Date.now()) {
+  return (keyModelCooldowns.get(`${key}::${model}`) || 0) > now;
+}
+function markTtsKeyCooldown(key, model, durationMs = 60 * 1000) {
+  const ck = `${key}::${model}`;
+  if (!ttsKeyCooldowns.has(ck) && ttsKeyCooldowns.size >= 1000) {
+    const oldest = ttsKeyCooldowns.keys().next().value;
+    if (oldest) ttsKeyCooldowns.delete(oldest);
+  }
+  ttsKeyCooldowns.set(ck, Date.now() + durationMs);
+}
+function isTtsKeyCooledDown(key, model, now = Date.now()) {
+  return (ttsKeyCooldowns.get(`${key}::${model}`) || 0) > now;
+}
+function clearAllKeyCooldownsForKey(key) {
+  keyCooldowns.delete(key);
+  for (const ck of Array.from(keyModelCooldowns.keys())) {
+    if (ck.startsWith(`${key}::`)) keyModelCooldowns.delete(ck);
+  }
+  for (const ck of Array.from(ttsKeyCooldowns.keys())) {
+    if (ck.startsWith(`${key}::`)) ttsKeyCooldowns.delete(ck);
+  }
+}
+function setPreferredModelForKey(key, model) {
+  if (!key || !model) return;
+  if (!keyPreferredModel.has(key) && keyPreferredModel.size >= 500) {
+    const oldest = keyPreferredModel.keys().next().value;
+    if (oldest) keyPreferredModel.delete(oldest);
+  }
+  keyPreferredModel.set(key, model);
+}
+function isGlobalKeyInvalidError(code, message = '') {
+  if (code === 401) return true;
+  if (code === 403) {
+    return /api[_\s-]?key.*invalid|api_key_invalid|key\s*expired|revoked|suspended|billing\s*disabled|permission\s*denied.*project/i.test(String(message || ''));
+  }
+  return false;
 }
 
 let keyRoundRobin = 0;
@@ -3599,7 +3649,7 @@ controlRoom.setTelegramMessageHandler(async ({ chatId, senderName, text, busines
     isWhatsApp: true,
     isTelegram: true,
     isVoiceCall: false,
-    history: (chat?.messages || []).slice(0, -1).slice(-8).map(m => ({
+    history: (chat?.messages || []).slice(0, -1).slice(-4).map(m => ({
       role: m.sender === 'customer' ? 'user' : 'model',
       parts: [{ text: m.text }]
     }))
@@ -4202,6 +4252,7 @@ async function verifySingleGeminiKeyLive(keyToTest) {
       const data = await testRes.json();
       if (testRes.ok && !data.error && data.candidates) {
         verifiedModel = model;
+        setPreferredModelForKey(keyToTest, model);
         break;
       } else {
         lastErrMsg = data.error?.message || `HTTP ${testRes.status}: Failed to authenticate`;
@@ -4349,7 +4400,7 @@ app.post('/api/gemini/keys', requireSessionAuth, geminiVerifyLimiter, async (req
     }
     if (pool.includes(cand)) {
       duplicateCount += 1;
-      keyCooldowns.delete(cand);
+      clearAllKeyCooldownsForKey(cand);
       results.push({ id: makeGeminiKeyId(cand), masked: maskGeminiKeyPreview(cand), status: 'duplicate' });
       continue;
     }
@@ -4365,12 +4416,12 @@ app.post('/api/gemini/keys', requireSessionAuth, geminiVerifyLimiter, async (req
         results.push({ masked: maskGeminiKeyPreview(cand), status: 'failed', error: check.error });
         continue;
       }
-      keyCooldowns.delete(cand);
+      clearAllKeyCooldownsForKey(cand);
       pool.push(cand);
       addedCount += 1;
       results.push({ id: makeGeminiKeyId(cand), masked: maskGeminiKeyPreview(cand), status: 'added', model: check.model });
     } else {
-      keyCooldowns.delete(cand);
+      clearAllKeyCooldownsForKey(cand);
       pool.push(cand);
       addedCount += 1;
       results.push({ id: makeGeminiKeyId(cand), masked: maskGeminiKeyPreview(cand), status: 'added', model: 'unverified' });
@@ -4409,7 +4460,8 @@ app.post('/api/gemini/keys/:keyId/test', requireSessionAuth, geminiVerifyLimiter
   }
   const check = await verifySingleGeminiKeyLive(found);
   if (check.ok) {
-    keyCooldowns.delete(found);
+    clearAllKeyCooldownsForKey(found);
+    if (check.model) setPreferredModelForKey(found, check.model);
     controlRoom.resolveIncident('gemini_error');
     controlRoom.resolveIncident('gemini_key_missing');
   }
@@ -4435,7 +4487,8 @@ app.delete('/api/gemini/keys/:keyId', requireSessionAuth, (req, res) => {
     return res.status(404).json({ ok: false, error: 'Gemini API key not found in pool.' });
   }
   const removedKey = keys[idx];
-  keyCooldowns.delete(removedKey);
+  clearAllKeyCooldownsForKey(removedKey);
+  keyPreferredModel.delete(removedKey);
   const nextKeys = keys.filter((_, i) => i !== idx);
   const updated = persistTenantGeminiKeys(req, nextKeys);
   res.json({
@@ -4879,7 +4932,7 @@ app.post('/api/whatsapp/incoming', requireSessionAuth, async (req, res) => {
     apiKey: DEFAULT_GEMINI_API_KEY,
     isWhatsApp: true,
     isVoiceCall: false,
-    history: (chat?.messages || []).slice(-6).map(m => ({
+    history: (chat?.messages || []).slice(-4).map(m => ({
       role: m.sender === 'customer' ? 'user' : 'model',
       parts: [{ text: m.text }]
     }))
@@ -5328,7 +5381,7 @@ app.post('/api/webhook/meta', async (req, res) => {
           if (!isMuted) {
             const history = ((savedIn && savedIn.chat && savedIn.chat.messages) || [])
               .slice(0, -1)
-              .slice(-8)
+              .slice(-4)
               .map(m => ({
                 role: m.sender === 'customer' ? 'user' : 'model',
                 parts: [{ text: m.text }]
@@ -5557,7 +5610,7 @@ app.post('/api/webhook/meta', async (req, res) => {
           const savedIn = db.addChatMessage(chatKey, 'customer', incomingText, `${channelName === 'instagram' ? 'IG' : 'FB'} User ${String(senderId).slice(-4)}`, senderId, matchedBiz.id, extraMsgData);
           const isMuted = savedIn?.chat?.aiMuted && Date.now() < (savedIn.chat.aiMuteUntil || 0);
           if (!isMuted) {
-            const history = (savedIn?.chat?.messages || []).slice(0, -1).slice(-8).map(m => ({
+            const history = (savedIn?.chat?.messages || []).slice(0, -1).slice(-4).map(m => ({
               role: m.sender === 'customer' ? 'user' : 'model',
               parts: [{ text: m.text }]
             }));
@@ -7087,10 +7140,10 @@ async function getGeminiReply(userMessage, sess, userLang) {
   // Feature #6: Auto-compact long chat sessions to keep Context Life Points high
   controlRoom.compactSessionHistory(sess, false);
 
-  // Build clean alternating conversation history to prevent Gemini API 400 bad request errors
+  // Build clean alternating conversation history (latest 4 messages = last 2 conversation turns)
   const cleanHistory = [];
   let expectedRole = 'user';
-  for (const item of sess.history.slice(-8)) {
+  for (const item of sess.history.slice(-4)) {
     if (item.role === expectedRole && item.parts?.[0]?.text) {
       cleanHistory.push(item);
       expectedRole = expectedRole === 'user' ? 'model' : 'user';
@@ -7191,13 +7244,36 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
     : GEMINI_TEXT_MODELS;
   let lastError = null;
 
-  // Auto-failover across available latest models and key pool
+  // Auto-failover across per-key preferred models, text models, and key pool (without false 15m key cooldowns!)
   const nowTs = Date.now();
-  for (const model of modelsToTry) {
-    if ((modelUnavailableUntil.get(model) || 0) > nowTs) {
-      continue; // Skip recently 404/unavailable model without wasting round-trips
+  const keyModelFailureCounts = new Map();
+  const attemptQueue = [];
+  const cooledFallbackQueue = [];
+  const activeModels = modelsToTry.filter(m => (modelUnavailableUntil.get(m) || 0) <= nowTs);
+
+  for (const key of keysToTry) {
+    const knownModel = keyPreferredModel.get(key);
+    const perKeyModels = (knownModel && activeModels.includes(knownModel) && (!preferredModel || preferredModel === 'auto'))
+      ? [knownModel, ...activeModels.filter(m => m !== knownModel)]
+      : activeModels;
+    for (const model of perKeyModels) {
+      if (isKeyModelCooledDown(key, model, nowTs)) {
+        cooledFallbackQueue.push({ key, model });
+      } else {
+        attemptQueue.push({ key, model });
+      }
     }
-    for (const key of keysToTry) {
+  }
+  const finalPairs = attemptQueue.length > 0 ? attemptQueue : cooledFallbackQueue;
+  const activeModelTotal = Math.max(1, activeModels.length);
+
+  for (const { key, model } of finalPairs) {
+      if ((modelUnavailableUntil.get(model) || 0) > Date.now()) {
+        continue; // Skip model marked 404/503 during this request
+      }
+      if ((keyCooldowns.get(key) || 0) > Date.now() && attemptQueue.some(p => p.key !== key)) {
+        continue; // Skip globally invalid key if other keys are ready
+      }
       const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
       const callStart = Date.now();
       const buildBody = (allowThinkingConfig, allowAudioInline = true) => {
@@ -7278,20 +7354,27 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
           if (data.error.code === 404 || data.error.status === 'NOT_FOUND') {
             modelUnavailableUntil.set(model, Date.now() + 30 * 60 * 1000);
             console.warn(`[Gemini Text] Model ${model} returned 404 — caching unavailable for 30m`);
-            break; // Immediately move to next model without retrying dead model across all keys
+            continue;
           }
           if (data.error.code === 503 || data.error.code === 500 || data.error.status === 'UNAVAILABLE') {
             modelUnavailableUntil.set(model, Date.now() + 2 * 60 * 1000);
             console.warn(`[Gemini Text] Model ${model} returned ${data.error.code} (${data.error.status}) — caching unavailable for 2m`);
-            break;
+            continue;
           }
-          if (data.error.code === 401 || data.error.code === 403) {
-            markKeyCooldown(key, 15 * 60 * 1000);
+          if (isGlobalKeyInvalidError(data.error.code, data.error.message)) {
+            markKeyCooldown(key, 5 * 60 * 1000);
+          } else if (data.error.code === 403) {
+            markKeyModelCooldown(key, model, 10 * 60 * 1000);
           } else if (data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED') {
             const isDailyExhausted = /per\s*day|daily|day/i.test(String(data.error.message || ''));
-            markKeyCooldown(key, isDailyExhausted ? 5 * 60 * 1000 : 60 * 1000);
+            markKeyModelCooldown(key, model, isDailyExhausted ? 3 * 60 * 1000 : 45 * 1000);
+            const nextCnt = (keyModelFailureCounts.get(key) || 0) + 1;
+            keyModelFailureCounts.set(key, nextCnt);
+            if (nextCnt >= activeModelTotal) {
+              markKeyCooldown(key, 45 * 1000); // All text models exhausted on this key -> brief 45s cooldown only
+            }
           }
-          continue; // Try next key
+          continue;
         }
 
         const candidate = data?.candidates?.[0];
@@ -7302,6 +7385,9 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
           .join('')
           .trim();
         if (replyText) {
+          setPreferredModelForKey(key, model);
+          keyCooldowns.delete(key);
+          keyModelCooldowns.delete(`${key}::${model}`);
           if (candidate?.finishReason === 'MAX_TOKENS') {
             console.warn(`[Gemini Text] Warning: ${model} hit MAX_TOKENS (${replyText.length} chars)`);
           }
@@ -7335,7 +7421,6 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
         controlRoom.recordAiUsage({ model, latencyMs: Date.now() - callStart, ok: false, provider: 'gemini' });
         // Do not poison key pool on transient network / timeout hiccups
       }
-    }
   }
 
   // Feature #5: Multi-Brain Auto-Fallback (Groq / OpenAI / OpenRouter) if Gemini fails
@@ -7644,6 +7729,7 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
     for (const model of ttsModels) {
       if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
       for (const key of keysToTry) {
+        if (isTtsKeyCooledDown(key, model, Date.now())) continue;
         try {
           let data = await requestGeminiTtsAudio(model, key, directedPrompt, voice);
           if (data.error) {
@@ -7656,8 +7742,14 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
               modelUnavailableUntil.set(model, Date.now() + 2 * 60 * 1000);
               break;
             }
-            if (data.error.code === 401 || data.error.code === 403 || data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED') {
-              markKeyCooldown(key, 15 * 60 * 1000);
+            // TTS rate limits / permissions are tracked in ttsKeyCooldowns ONLY so text chat keys stay green & ready!
+            if (isGlobalKeyInvalidError(data.error.code, data.error.message)) {
+              markKeyCooldown(key, 5 * 60 * 1000);
+            } else if (data.error.code === 403) {
+              markTtsKeyCooldown(key, model, 5 * 60 * 1000);
+            } else if (data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED') {
+              const isDailyTts = /per\s*day|daily|day/i.test(String(data.error.message || ''));
+              markTtsKeyCooldown(key, model, isDailyTts ? 3 * 60 * 1000 : 45 * 1000);
             }
             continue;
           }
@@ -8085,6 +8177,7 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
   for (const model of sttModels) {
     if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
     for (const key of keysToTry) {
+      if (isKeyModelCooledDown(key, model, Date.now())) continue;
       const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
       const buildBody = (useThinkingCfg, mimeOverride = finalMime, b64Override = audioBase64) => {
         const generationConfig = { temperature: 0.1, maxOutputTokens: 380 };
@@ -8156,11 +8249,13 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
             modelUnavailableUntil.set(model, Date.now() + 2 * 60 * 1000);
             break;
           }
-          if (data.error.code === 401 || data.error.code === 403) {
-            markKeyCooldown(key, 15 * 60 * 1000);
+          if (isGlobalKeyInvalidError(data.error.code, data.error.message)) {
+            markKeyCooldown(key, 5 * 60 * 1000);
+          } else if (data.error.code === 403) {
+            markKeyModelCooldown(key, model, 10 * 60 * 1000);
           } else if (data.error.code === 429 || data.error.status === 'RESOURCE_EXHAUSTED') {
             const isDailyExhausted = /per\s*day|daily|day/i.test(String(data.error.message || ''));
-            markKeyCooldown(key, isDailyExhausted ? 5 * 60 * 1000 : 60 * 1000);
+            markKeyModelCooldown(key, model, isDailyExhausted ? 3 * 60 * 1000 : 45 * 1000);
           }
           continue;
         }
@@ -8602,4 +8697,4 @@ app.use((err, req, res, _next) => {
   });
 });
 
-module.exports = { app, server, buildSystemPrompt, checkForOrderTag, getGeminiReply, getOrderedKeys, markKeyCooldown, keyCooldowns, collectTenantGeminiKeys, runExpiryReminderSweep, collectSystemHealthSnapshot, runSystemHealthCheck };
+module.exports = { app, server, buildSystemPrompt, checkForOrderTag, getGeminiReply, synthesizeVoiceAudio, getOrderedKeys, markKeyCooldown, keyCooldowns, keyModelCooldowns, ttsKeyCooldowns, keyPreferredModel, clearAllKeyCooldownsForKey, collectTenantGeminiKeys, runExpiryReminderSweep, collectSystemHealthSnapshot, runSystemHealthCheck };

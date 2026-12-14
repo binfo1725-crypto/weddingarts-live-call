@@ -98,7 +98,9 @@ test('Multi-Gemini #3: HTTP Pool APIs (bulk add, duplicate skip, remove, RBAC, t
 
   const prevState = {
     businesses: JSON.parse(JSON.stringify(db.data.businesses || [])),
+    licenses: JSON.parse(JSON.stringify(db.data.licenses || [])),
     settings: JSON.parse(JSON.stringify(db.data.settings || {})),
+    tenantSettings: JSON.parse(JSON.stringify(db.data.tenantSettings || {})),
     staff: JSON.parse(JSON.stringify(db.data.staff || [])),
     staffSessions: JSON.parse(JSON.stringify(db.data.staffSessions || {}))
   };
@@ -219,7 +221,9 @@ test('Multi-Gemini #3: HTTP Pool APIs (bulk add, duplicate skip, remove, RBAC, t
     if (srv) await new Promise(resolve => srv.close(resolve));
     for (const k of [kA1, kA2, kA3, kB1]) keyCooldowns.delete(k);
     db.data.businesses = prevState.businesses;
+    db.data.licenses = prevState.licenses;
     db.data.settings = prevState.settings;
+    db.data.tenantSettings = prevState.tenantSettings;
     db.data.staff = prevState.staff;
     db.data.staffSessions = prevState.staffSessions;
     db.save();
@@ -244,5 +248,149 @@ test('Multi-Gemini #4: Portal & Admin UI include Multi-Key Pool controls and com
     ]) {
       assert.ok(html.includes(token), `${page} missing expected Multi-Gemini token: ${token}`);
     }
+  }
+});
+
+test('Multi-Gemini #5: Per-model 429 & TTS quota isolation prevent false 15-minute cooldowns and history reads 4 messages', async () => {
+  const db = require(path.join(SERVER_DIR, 'db.js'));
+  const srv = require(path.join(SERVER_DIR, 'server.js'));
+  const {
+    app,
+    getGeminiReply,
+    synthesizeVoiceAudio,
+    keyCooldowns,
+    keyModelCooldowns,
+    ttsKeyCooldowns,
+    keyPreferredModel,
+    clearAllKeyCooldownsForKey
+  } = srv;
+
+  const origFetch = global.fetch;
+  const origSave = db.save.bind(db);
+  db.save = () => {};
+  const prevState = {
+    businesses: JSON.parse(JSON.stringify(db.data.businesses || [])),
+    licenses: JSON.parse(JSON.stringify(db.data.licenses || [])),
+    settings: JSON.parse(JSON.stringify(db.data.settings || {})),
+    tenantSettings: JSON.parse(JSON.stringify(db.data.tenantSettings || {})),
+    staff: JSON.parse(JSON.stringify(db.data.staff || [])),
+    staffSessions: JSON.parse(JSON.stringify(db.data.staffSessions || {}))
+  };
+
+  const k1 = 'AIzaSyCooldownIsoTestKey_111111111';
+  const k2 = 'AIzaSyCooldownIsoTestKey_222222222';
+  let httpSrv = null;
+
+  try {
+    clearAllKeyCooldownsForKey(k1);
+    clearAllKeyCooldownsForKey(k2);
+    keyPreferredModel.delete(k1);
+    keyPreferredModel.delete(k2);
+
+    db.saveBusiness({
+      id: 'mg_iso_biz',
+      name: 'Cooldown Fix Store',
+      dataset: 'Mug Rs. 1,200',
+      subscriptionPlan: 'enterprise',
+      subscriptionStatus: 'active'
+    });
+    if (!Array.isArray(db.data.licenses)) db.data.licenses = [];
+    db.data.licenses.push({
+      id: 'lic_mg_iso',
+      key: 'KEY-MG-ISO-TEST',
+      businessId: 'mg_iso_biz',
+      plan: 'enterprise',
+      planTier: 'enterprise',
+      status: 'Active',
+      isActive: true,
+      expiresAt: new Date(Date.now() + 30 * 86400 * 1000).toISOString()
+    });
+    db.updateTenantSettings('mg_iso_biz', {
+      geminiApiKeys: [k1, k2],
+      ttsProvider: 'gemini_first',
+      ttsCacheEnabled: false
+    });
+    db.addStaff({ id: 'stf_iso', name: 'Iso Staff', username: 'iso_staff', password: 'iso_pw_123', role: 'admin', businessId: 'mg_iso_biz' });
+
+    // Mock Gemini: TTS 2.5 preview returns 429 rate-limit; gemini-2.5-flash & 2.5-flash-lite return 429 quota,
+    // while gemini-flash-lite-latest succeeds cleanly on the SAME key k1!
+    const calls = [];
+    global.fetch = async (url, opts) => {
+      const urlStr = String(url);
+      if (urlStr.startsWith('http://127.0.0.1:')) {
+        return origFetch(url, opts);
+      }
+      calls.push(urlStr);
+      if (urlStr.includes('-tts:generateContent')) {
+        return new Response(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'TTS quota exceeded' } }), { status: 429 });
+      }
+      if (urlStr.includes('/models/gemini-2.5-flash:') || urlStr.includes('/models/gemini-2.5-flash-lite:')) {
+        return new Response(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Model quota limit reached' } }), { status: 429 });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'Mug eka Rs. 1,200 wenawa!' }] }, finishReason: 'STOP' }]
+      }), { status: 200 });
+    };
+
+    // 1. TTS 429 must go into ttsKeyCooldowns ONLY, never poisoning keyCooldowns!
+    const ttsOut = await synthesizeVoiceAudio('Hello test', 'Leda', [k1, k2], { ttsProvider: 'gemini_first', ttsCacheEnabled: false }, 'en');
+    assert.equal(ttsOut.audioBase64, null);
+    assert.equal(keyCooldowns.has(k1), false, 'TTS 429 must NOT mark key in global keyCooldowns');
+    assert.equal(keyCooldowns.has(k2), false, 'TTS 429 must NOT mark key in global keyCooldowns');
+    assert.ok(ttsKeyCooldowns.has(`${k1}::gemini-2.5-flash-preview-tts`));
+
+    // 2. Text reply succeeds on k1 via gemini-flash-lite-latest without poisoning k1 into 15-min cooldown
+    const sess = {
+      businessId: 'mg_iso_biz',
+      storeName: 'Cooldown Fix Store',
+      customerName: 'Kasun',
+      customerPhone: '94771234567',
+      apiKeys: [k1, k2],
+      history: []
+    };
+    const reply1 = await getGeminiReply('Mug price kiyada?', sess);
+    assert.match(reply1, /1,200/);
+    assert.equal(keyCooldowns.has(k1), false, 'Partial model 429 must NOT mark k1 globally cooled down');
+    assert.equal(keyCooldowns.has(k2), false, 'Partial model 429 must NOT mark k2 globally cooled down');
+    const usedKey = keyPreferredModel.has(k1) ? k1 : k2;
+    assert.ok(keyModelCooldowns.has(`${usedKey}::gemini-2.5-flash`));
+    assert.equal(keyPreferredModel.get(usedKey), 'gemini-flash-lite-latest', 'Working model must be remembered for instant next-turn routing');
+
+    // 3. Verify GET /api/gemini/keys reports both keys as READY (not Cooldown 839s!)
+    httpSrv = app.listen(0);
+    await new Promise(resolve => httpSrv.once('listening', resolve));
+    const base = `http://127.0.0.1:${httpSrv.address().port}`;
+    const tok = (await (await fetch(`${base}/api/staff/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'iso_staff', password: 'iso_pw_123' })
+    })).json()).token;
+
+    const poolStatus = await (await fetch(`${base}/api/gemini/keys`, { headers: { 'x-staff-token': tok } })).json();
+    assert.equal(poolStatus.totalKeys, 2);
+    assert.equal(poolStatus.readyKeys, 2);
+    assert.equal(poolStatus.cooldownKeys, 0);
+
+    // 4. Verify 4-message history cap in both whatsapp.js and server.js
+    const waSrc = fs.readFileSync(path.join(SERVER_DIR, 'whatsapp.js'), 'utf8');
+    const srvSrc = fs.readFileSync(path.join(SERVER_DIR, 'server.js'), 'utf8');
+    assert.ok(waSrc.includes('.slice(0, -1).slice(-4).map'), 'whatsapp.js must read 4 prior messages');
+    assert.ok(srvSrc.includes('for (const item of sess.history.slice(-4))'), 'server.js getGeminiReply must slice last 4 messages');
+  } finally {
+    global.fetch = origFetch;
+    if (httpSrv) {
+      if (typeof httpSrv.closeAllConnections === 'function') httpSrv.closeAllConnections();
+      await new Promise(resolve => httpSrv.close(resolve));
+    }
+    clearAllKeyCooldownsForKey(k1);
+    clearAllKeyCooldownsForKey(k2);
+    keyPreferredModel.delete(k1);
+    keyPreferredModel.delete(k2);
+    db.data.businesses = prevState.businesses;
+    db.data.licenses = prevState.licenses;
+    db.data.settings = prevState.settings;
+    db.data.staff = prevState.staff;
+    db.data.staffSessions = prevState.staffSessions;
+    db.save = origSave;
   }
 });

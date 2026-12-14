@@ -1183,7 +1183,7 @@ class WhatsAppAccountSession {
                   customerAudioBase64: voiceWavBase64 || null,
                   customerAudioMime: voiceWavBase64 ? 'audio/wav' : null,
                   rawCaption: customerOriginalCaption,
-                  history: (freshChat?.messages || []).slice(0, -1).slice(-8).map(m => ({
+                  history: (freshChat?.messages || []).slice(0, -1).slice(-4).map(m => ({
                     role: m.sender === 'customer' ? 'user' : 'model',
                     parts: [{ text: m.text }]
                   }))
