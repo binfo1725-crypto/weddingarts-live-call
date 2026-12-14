@@ -375,7 +375,7 @@
     topbar.id = 'omnisix-mob-topbar';
     topbar.innerHTML = `
       <div class="mob-top-left">
-        <button type="button" class="mob-brand-sq" title="Overview" aria-label="Home">6</button>
+        <button type="button" class="mob-brand-sq" title="Overview" aria-label="Home" style="padding:0;overflow:hidden;"><img src="/app-icon.png" alt="OmniSix AI" style="width:100%;height:100%;object-fit:cover;border-radius:8px;display:block;"></button>
         <div class="mob-title-stack">
           <div id="mob-page-title">Overview</div>
           <div id="mob-store-sub"><span class="mob-live-dot"></span><span id="mob-store-name-text">OmniSix AI Cloud</span></div>
