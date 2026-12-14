@@ -15,9 +15,15 @@ function registerControlRoomRoutes(app, {
     const bId = resolveReqBusinessId(req) || (!isTenantReq(req) ? db.getActiveBusiness().id : null);
     const biz = (bId && db.getBusiness(bId)) || db.getActiveBusiness();
     const settings = (biz && db.getTenantSettings(biz.id)) || db.getSettings();
-    const hasGeminiKey = getOrderedKeys((settings && settings.geminiApiKey) || (biz && biz.geminiApiKey)).length > 0;
+    const hasGeminiKey = getOrderedKeys([
+      ...((settings && Array.isArray(settings.geminiApiKeys)) ? settings.geminiApiKeys : []),
+      settings && settings.geminiApiKey,
+      ...((biz && Array.isArray(biz.geminiApiKeys)) ? biz.geminiApiKeys : []),
+      biz && biz.geminiApiKey
+    ].filter(Boolean)).length > 0;
     const waAccounts = waEngine && typeof waEngine.getAccounts === 'function' ? waEngine.getAccounts(bId) : [];
-    const waConnectedCount = waAccounts.filter(a => a.connected).length;
+    const hasMetaCloud = Boolean(settings?.metaCloudApi?.enabled && settings?.metaCloudApi?.phoneNumberId && settings?.metaCloudApi?.token);
+    const waConnectedCount = waAccounts.filter(a => a.connected).length + (hasMetaCloud ? 1 : 0);
     const fleet = agentFleet.getFleet();
     const activeAgentsCount = fleet.filter(a => a.active).length;
     const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
@@ -80,11 +86,25 @@ function registerControlRoomRoutes(app, {
   });
 
   app.post('/api/control-room/compact', requireSessionAuth, (req, res) => {
-    const compacted = controlRoom.compactAllSessions(sessions);
-    res.json({ ok: true, compactedSessions: compacted, context: controlRoom.computeContextLifePoints(sessions) });
+    const callerBizId = isTenantReq(req) ? resolveReqBusinessId(req) : null;
+    let scopedSessions = sessions;
+    if (callerBizId && sessions && typeof sessions.entries === 'function') {
+      scopedSessions = new Map();
+      for (const [k, v] of sessions.entries()) {
+        if (v && v.businessId === callerBizId) scopedSessions.set(k, v);
+      }
+    }
+    const compacted = controlRoom.compactAllSessions(scopedSessions);
+    res.json({ ok: true, compactedSessions: compacted, context: controlRoom.computeContextLifePoints(scopedSessions) });
   });
 
   app.get('/api/telegram/status', requireSessionAuth, (req, res) => {
+    if (isTenantReq(req)) {
+      const bId = resolveReqBusinessId(req);
+      const tg = controlRoom.getTelegramConfig(true);
+      const owned = tg && tg.businessId === bId;
+      return res.json({ ok: true, telegram: owned ? tg : { enabled: false, running: false, hasToken: false } });
+    }
     res.json({ ok: true, telegram: controlRoom.getTelegramConfig(true) });
   });
 

@@ -31,7 +31,13 @@ function registerCopilotAgencyRoutes(app, {
       const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
       const activeBiz = db.getBusiness(bId) || db.getActiveBusiness();
       const settings = (activeBiz && db.getTenantSettings(activeBiz.id)) || db.getSettings();
-      const chat = chatId ? db.getChat(chatId) : null;
+      const chat = chatId ? db.getChat(chatId, bId) : null;
+      if (chatId && !chat) {
+        return res.status(404).json({ ok: false, error: 'Chat not found for this store.' });
+      }
+      if (chat && chat.businessId && chat.businessId !== bId) {
+        return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
+      }
       const messages = Array.isArray(chat?.messages) ? chat.messages : [];
       const recentMsgs = messages.slice(-8);
       const lastCustomerMsg = [...recentMsgs].reverse().find(m => m.sender === 'customer');
@@ -78,7 +84,12 @@ ${memoryBlock}`;
 
       const userPrompt = `Recent Chat Transcript:\n${transcript || '(No prior messages)'}\n${draftText ? `\nStaff Rough Note/Draft to incorporate: "${draftText}"\n` : ''}\nGenerate the 3 JSON tone drafts now in ${detectedLang}:`;
 
-      const keys = getOrderedKeys((settings && settings.geminiApiKey) || (activeBiz && activeBiz.geminiApiKey));
+      const keys = getOrderedKeys([
+        ...((settings && Array.isArray(settings.geminiApiKeys)) ? settings.geminiApiKeys : []),
+        settings && settings.geminiApiKey,
+        ...((activeBiz && Array.isArray(activeBiz.geminiApiKeys)) ? activeBiz.geminiApiKeys : []),
+        activeBiz && activeBiz.geminiApiKey
+      ].filter(Boolean));
       let parsed = null;
       let usedModel = null;
 

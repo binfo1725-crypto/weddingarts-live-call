@@ -25,11 +25,17 @@ function registerNextGenAiRoutes(app, {
   requireSessionAuth,
   requireAdminAuth
 }) {
+  const belongsToBiz = (record, bId) => {
+    if (!record) return false;
+    if (record.businessId) return record.businessId === bId;
+    return bId === 'weddingarts';
+  };
+
   // ─── #1 SELF-HEALING AI KNOWLEDGE ENGINE ────────────────────────────────────
   app.get('/api/nextgen/knowledge-queue', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const items = db.data.learnedKnowledgeQueue.filter(k => !k.businessId || k.businessId === bId);
+    const items = db.data.learnedKnowledgeQueue.filter(k => belongsToBiz(k, bId));
     const pendingCount = items.filter(k => k.status === 'pending').length;
     res.json({ ok: true, pendingCount, items });
   });
@@ -57,7 +63,7 @@ function registerNextGenAiRoutes(app, {
   app.post('/api/nextgen/knowledge-queue/:id/approve', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const item = db.data.learnedKnowledgeQueue.find(k => k.id === req.params.id && (!k.businessId || k.businessId === bId));
+    const item = db.data.learnedKnowledgeQueue.find(k => k.id === req.params.id && belongsToBiz(k, bId));
     if (!item) return res.status(404).json({ ok: false, error: 'Knowledge item not found.' });
 
     const biz = db.getBusiness(bId) || db.getActiveBusiness();
@@ -84,7 +90,7 @@ function registerNextGenAiRoutes(app, {
   app.delete('/api/nextgen/knowledge-queue/:id', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const idx = db.data.learnedKnowledgeQueue.findIndex(k => k.id === req.params.id && (!k.businessId || k.businessId === bId));
+    const idx = db.data.learnedKnowledgeQueue.findIndex(k => k.id === req.params.id && belongsToBiz(k, bId));
     if (idx === -1) return res.status(404).json({ ok: false, error: 'Knowledge item not found.' });
     db.data.learnedKnowledgeQueue.splice(idx, 1);
     db.save();
@@ -118,8 +124,11 @@ function registerNextGenAiRoutes(app, {
     try {
       const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
       const phone = String(req.params.phone || '').trim();
-      const chat = db.getChat(phone);
+      const chat = db.getChat(phone, bId);
       if (!chat) return res.status(404).json({ ok: false, error: 'Chat not found.' });
+      if (chat.businessId && chat.businessId !== bId) {
+        return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
+      }
 
       const biz = db.getBusiness(bId) || db.getActiveBusiness();
       const radar = computeChatIntentRadar(chat, buildCustomerMemoryProfile ? buildCustomerMemoryProfile(db, bId, phone, chat) : null);
@@ -149,7 +158,7 @@ function registerNextGenAiRoutes(app, {
       if (waEngine && typeof waEngine.sendTextMessage === 'function') {
         const targetJid = chat.remoteJid || phone;
         const targetAcc = chat.accountId || ('wa_' + bId);
-        const sendRes = await waEngine.sendTextMessage(targetJid, message, targetAcc).catch(() => null);
+        const sendRes = await waEngine.sendTextMessage(targetJid, message, targetAcc, { businessId: bId }).catch(() => null);
         delivered = Boolean(sendRes && sendRes.ok);
       }
       db.addChatMessage(phone, 'ai', message, chat.customerName || 'Customer', phone, bId, {
@@ -166,7 +175,7 @@ function registerNextGenAiRoutes(app, {
   app.get('/api/nextgen/voice-studio', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const logs = db.data.voiceStudioLogs.filter(v => !v.businessId || v.businessId === bId);
+    const logs = db.data.voiceStudioLogs.filter(v => belongsToBiz(v, bId));
     const breakdown = { neutral: 0, happy: 0, hurried: 0, frustrated: 0 };
     for (const l of logs) {
       const k = l.emotion || 'neutral';
@@ -197,7 +206,7 @@ function registerNextGenAiRoutes(app, {
 
       let delivered = false;
       if (waEngine && typeof waEngine.sendTextMessage === 'function') {
-        const sendRes = await waEngine.sendTextMessage(customerPhone, summaryMsg, 'wa_' + bId).catch(() => null);
+        const sendRes = await waEngine.sendTextMessage(customerPhone, summaryMsg, 'wa_' + bId, { businessId: bId }).catch(() => null);
         delivered = Boolean(sendRes && sendRes.ok);
       }
 
@@ -227,7 +236,7 @@ function registerNextGenAiRoutes(app, {
   app.get('/api/nextgen/debate/logs', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const logs = db.data.agentDebateLogs.filter(d => !d.businessId || d.businessId === bId);
+    const logs = db.data.agentDebateLogs.filter(d => belongsToBiz(d, bId));
     res.json({ ok: true, logs: logs.slice(0, 30) });
   });
 
@@ -262,7 +271,7 @@ function registerNextGenAiRoutes(app, {
   app.get('/api/nextgen/competitors', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const monitors = db.data.competitorMonitors.filter(m => !m.businessId || m.businessId === bId);
+    const monitors = db.data.competitorMonitors.filter(m => belongsToBiz(m, bId));
     res.json({ ok: true, monitors });
   });
 
@@ -297,7 +306,7 @@ function registerNextGenAiRoutes(app, {
     try {
       ensureNextGenCollections(db);
       const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-      const monitor = db.data.competitorMonitors.find(m => m.id === req.params.id && (!m.businessId || m.businessId === bId));
+      const monitor = db.data.competitorMonitors.find(m => m.id === req.params.id && belongsToBiz(m, bId));
       if (!monitor) return res.status(404).json({ ok: false, error: 'Monitor not found.' });
 
       const ourProds = db.getProducts ? db.getProducts(bId) : [];
@@ -316,7 +325,7 @@ function registerNextGenAiRoutes(app, {
   app.delete('/api/nextgen/competitors/:id', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const idx = db.data.competitorMonitors.findIndex(m => m.id === req.params.id && (!m.businessId || m.businessId === bId));
+    const idx = db.data.competitorMonitors.findIndex(m => m.id === req.params.id && belongsToBiz(m, bId));
     if (idx === -1) return res.status(404).json({ ok: false, error: 'Monitor not found.' });
     db.data.competitorMonitors.splice(idx, 1);
     db.save();
@@ -327,7 +336,7 @@ function registerNextGenAiRoutes(app, {
   app.get('/api/nextgen/workflows', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const workflows = db.data.aiWorkflows.filter(w => !w.businessId || w.businessId === bId);
+    const workflows = db.data.aiWorkflows.filter(w => belongsToBiz(w, bId));
     res.json({ ok: true, workflows });
   });
 
@@ -360,7 +369,7 @@ function registerNextGenAiRoutes(app, {
   app.patch('/api/nextgen/workflows/:id', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const wf = db.data.aiWorkflows.find(w => w.id === req.params.id && (!w.businessId || w.businessId === bId));
+    const wf = db.data.aiWorkflows.find(w => w.id === req.params.id && belongsToBiz(w, bId));
     if (!wf) return res.status(404).json({ ok: false, error: 'Workflow not found.' });
     const b = req.body || {};
     if (b.active !== undefined) wf.active = Boolean(b.active);
@@ -378,7 +387,7 @@ function registerNextGenAiRoutes(app, {
   app.post('/api/nextgen/workflows/:id/test', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const wf = db.data.aiWorkflows.find(w => w.id === req.params.id && (!w.businessId || w.businessId === bId));
+    const wf = db.data.aiWorkflows.find(w => w.id === req.params.id && belongsToBiz(w, bId));
     if (!wf) return res.status(404).json({ ok: false, error: 'Workflow not found.' });
 
     const { text = 'mewaye price eka kiyada? urgent ganna one', intentScore = 88, detectedLang = 'Singlish', isVip = false } = req.body || {};
@@ -398,7 +407,7 @@ function registerNextGenAiRoutes(app, {
   app.delete('/api/nextgen/workflows/:id', requireSessionAuth, (req, res) => {
     ensureNextGenCollections(db);
     const bId = resolveReqBusinessId(req) || db.getActiveBusiness().id;
-    const idx = db.data.aiWorkflows.findIndex(w => w.id === req.params.id && (!w.businessId || w.businessId === bId));
+    const idx = db.data.aiWorkflows.findIndex(w => w.id === req.params.id && belongsToBiz(w, bId));
     if (idx === -1) return res.status(404).json({ ok: false, error: 'Workflow not found.' });
     db.data.aiWorkflows.splice(idx, 1);
     db.save();

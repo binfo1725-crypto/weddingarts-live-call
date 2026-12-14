@@ -1027,8 +1027,8 @@ class WhatsAppAccountSession {
               return;
             }
 
-            // Check Human Takeover Mode
-            const chat = db.getChat(senderPhone);
+            // Check Human Takeover Mode (Strictly Tenant-Scoped)
+            const chat = db.getChat(senderPhone, activeBiz.id);
             if (chat && chat.aiMuted && Date.now() < (chat.aiMuteUntil || Infinity)) {
               console.log(`[whatsapp-acc:${this.id}] 🛑 Chat ${senderPhone} is Human-Takeover Muted. Skipping AI.`);
               return;
@@ -1111,7 +1111,7 @@ class WhatsAppAccountSession {
             } else if ((matchedCustomBtn && matchedCustomBtn.id === 'ACTION_AGENT' && isDefaultAction(matchedCustomBtn, 'Connect me with a human agent')) || lowerText === 'action_agent' || lowerText === 'agent' || lowerText === 'human' || lowerText === 'talk to agent' || lowerText === 'මිනිසෙකු') {
               const muteMins = Math.max(1, parseInt(bizSettings?.humanTakeoverDurationMinutes, 10) || 30);
               aiReply = `👤 *Human Agent Connection:*\n\nඅපගේ පාරිභෝගික සේවා නිලධාරියෙකු (Human Support Agent) සුළු මොහොතකින් ඔබ හා සෘජුව සම්බන්ධ වනු ඇත. කරුණාකර රැඳී සිටින්න. 🙏`;
-              db.setChatAiMute(senderPhone, true, muteMins);
+              db.setChatAiMute(senderPhone, true, muteMins, activeBiz.id);
               if (bizSettings?.isOwnerAlertEnabled && bizSettings?.ownerAlertPhone) {
                 const alertText = `🚨 *Human Agent Requested!*\n\nCustomer: *${senderName}* (+${senderPhone})\nStore: *${activeBiz.name}*\nStatus: AI Muted for ${muteMins}m. Please take over this chat now.`;
                 this.manager.sendTextMessage(bizSettings.ownerAlertPhone, alertText, this.id, { businessId: activeBiz.id }).catch(() => {});
@@ -1135,7 +1135,7 @@ class WhatsAppAccountSession {
 
             if (!isQuickActionHandled) {
               if (this.manager.aiReplyHandler) {
-                const freshChat = db.getChat(senderPhone) || chat;
+                const freshChat = db.getChat(senderPhone, activeBiz.id) || chat;
                 const planIdPre = (activeBiz && activeBiz.subscriptionPlan) || 'enterprise';
                 const activePlanPre = (db.SUBSCRIPTION_PLANS && db.SUBSCRIPTION_PLANS[planIdPre]) || db.SUBSCRIPTION_PLANS?.enterprise;
                 const isVoiceAllowedPre = !activePlanPre || (activePlanPre.limits && activePlanPre.limits.voiceNotes !== false);
@@ -1252,7 +1252,7 @@ class WhatsAppAccountSession {
 
               // 🤖 #6 Visual No-Code AI Agent Workflows Trigger Evaluation
               try {
-                const freshChatForWf = db.getChat(senderPhone) || chat;
+                const freshChatForWf = db.getChat(senderPhone, activeBiz.id) || chat;
                 const radarForWf = computeChatIntentRadar(freshChatForWf, null);
                 const wfActions = evaluateWorkflowsForEvent(db, {
                   businessId: activeBiz.id,
@@ -1277,12 +1277,13 @@ class WhatsAppAccountSession {
                   : [];
                 for (const act of [...wfActions, ...baseMsgActions]) {
                   if (act.action === 'mute_for_human') {
-                    db.setChatAiMute(senderPhone, true, 30);
+                    const wfMuteMins = Math.max(1, parseInt(bizSettings?.humanTakeoverDurationMinutes, 10) || 30);
+                    db.setChatAiMute(senderPhone, true, wfMuteMins, activeBiz.id);
                   } else if (act.action === 'tag_crm_hot') {
-                    db.setChatEscalation(senderPhone, true, `Workflow: ${act.workflowName}`);
-                  } else if (act.action === 'alert_owner' && settings.ownerAlertPhone) {
+                    db.setChatEscalation(senderPhone, true, `Workflow: ${act.workflowName}`, activeBiz.id);
+                  } else if (act.action === 'alert_owner' && bizSettings?.ownerAlertPhone) {
                     const alertTxt = `🤖 *Workflow Triggered (${act.workflowName})*\nCustomer: *${senderName}* (+${senderPhone})\nIntent: ${radarForWf.buyProbability}%\nMsg: ${cleanText.slice(0, 120)}`;
-                    this.manager.sendTextMessage(settings.ownerAlertPhone, alertTxt, this.id).catch(() => {});
+                    this.manager.sendTextMessage(bizSettings.ownerAlertPhone, alertTxt, this.id, { businessId: activeBiz.id }).catch(() => {});
                   } else if (act.action === 'send_whatsapp_reply' && act.actionValue && !aiReply.includes(act.actionValue)) {
                     aiReply += `\n\n${act.actionValue}`;
                   }

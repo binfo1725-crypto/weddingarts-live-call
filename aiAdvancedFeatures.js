@@ -3,8 +3,9 @@
 // 5. CLV & Churn Predictor | 6. Price Elasticity Advisor | 7. Voice-to-Order Extractor
 
 const { parseLkrAmount } = require('./commerceIntegrations.js');
+const { decryptSecret } = require('./securityHardening.js');
 
-const GEMINI_ADV_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-2.5-flash'];
+const GEMINI_ADV_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
 
 async function callGeminiJsonOrText(prompt, apiKeyOrKeys, imagePart = null, expectJson = false) {
   const rawList = Array.isArray(apiKeyOrKeys)
@@ -14,9 +15,10 @@ async function callGeminiJsonOrText(prompt, apiKeyOrKeys, imagePart = null, expe
   const seen = new Set();
   for (const item of rawList) {
     if (typeof item !== 'string') continue;
-    for (const part of item.split(/[\r\n,;\s]+/)) {
+    const maybeDecrypted = item.startsWith('enc:') ? decryptSecret(item) : item;
+    for (const part of String(maybeDecrypted || '').split(/[\r\n,;\s]+/)) {
       const k = part.trim();
-      if (k.length >= 15 && !seen.has(k)) {
+      if (k.length >= 15 && !k.startsWith('enc:') && !seen.has(k)) {
         seen.add(k);
         keys.push(k);
       }
@@ -29,34 +31,63 @@ async function callGeminiJsonOrText(prompt, apiKeyOrKeys, imagePart = null, expe
   }
   parts.push({ text: prompt });
 
+  const baseUrl = (process.env.GEMINI_API_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
   for (const model of GEMINI_ADV_MODELS) {
     for (const key of keys) {
       try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        const buildBody = (withThinkingZero) => {
+          const genCfg = {
+            temperature: 0.4,
+            maxOutputTokens: 1024,
+            ...(expectJson ? { responseMimeType: 'application/json' } : {})
+          };
+          if (withThinkingZero && /-flash/i.test(model) && !/-lite/i.test(model)) {
+            genCfg.thinkingConfig = { thinkingBudget: 0 };
+          }
+          return JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: genCfg
+          });
+        };
+
+        let res = await fetch(`${baseUrl}/v1beta/models/${model}:generateContent`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'x-goog-api-key': key
           },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts }],
-            generationConfig: {
-              temperature: 0.4,
-              maxOutputTokens: 700,
-              ...(expectJson ? { responseMimeType: 'application/json' } : {})
-            }
-          }),
+          body: buildBody(true),
           signal: AbortSignal.timeout(15000)
         });
-        if (!res.ok) continue;
-        const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        let data = await res.json();
+        if (data?.error?.code === 400 && /-flash/i.test(model) && !/-lite/i.test(model)) {
+          res = await fetch(`${baseUrl}/v1beta/models/${model}:generateContent`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key
+            },
+            body: buildBody(false),
+            signal: AbortSignal.timeout(15000)
+          });
+          data = await res.json();
+        }
+        if (!res.ok || data?.error) {
+          if (res.status === 404 || data?.error?.code === 404) break;
+          continue;
+        }
+        const text = (data?.candidates?.[0]?.content?.parts || [])
+          .filter(p => p && !p.thought && typeof p.text === 'string')
+          .map(p => p.text)
+          .join('')
+          .trim();
         if (!text) continue;
         if (expectJson) {
           const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-          return JSON.parse(cleaned);
+          const jsonMatch = cleaned.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
+          return JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
         }
-        return text.trim();
+        return text;
       } catch (_) {}
     }
   }

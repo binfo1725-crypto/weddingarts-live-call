@@ -363,3 +363,54 @@ test('AI Settings & Behavioral Persona changes take effect strictly in buildSyst
   assert.ok(adminHtml.includes("currentTab !== 'agents'"), '3D agent canvas loop must pause when not on agents tab');
 });
 
+test('Deep Audit Fixes: Cross-tenant db.getChat phone collision isolation, biz.settings backup/restore secret preservation, and encrypted key decryption', () => {
+  const { encryptSecret } = require('../securityHardening.js');
+  const storeA = 'audit_store_a_' + Date.now();
+  const storeB = 'audit_store_b_' + Date.now();
+  db.saveBusiness({ id: storeA, name: 'Store Alpha' });
+  db.saveBusiness({ id: storeB, name: 'Store Beta' });
+
+  const sharedCustomerPhone = '94778889900';
+  db.addChatMessage(sharedCustomerPhone, 'customer', 'Private inquiry to Store Alpha', 'Kasun', sharedCustomerPhone, storeA);
+
+  // Store Beta must NOT receive Store Alpha's chat when looking up the same customer phone!
+  const betaLookup = db.getChat(sharedCustomerPhone, storeB);
+  assert.equal(betaLookup, undefined, 'db.getChat(phone, storeB) must never leak Store A chat');
+
+  // Escalating or setting archetype for Store Beta before chat exists must not mutate Store Alpha's chat
+  db.setChatEscalation(sharedCustomerPhone, true, 'Beta test', storeB);
+  const alphaChat = db.getChat(sharedCustomerPhone, storeA);
+  assert.equal(alphaChat.isEscalated, false, 'Store Beta escalation must not mutate Store Alpha chat');
+
+  // Verify biz.settings (updateTenantSettings) backup strips secrets & restore preserves live encrypted keys
+  const encGemini = encryptSecret('AIzaSyLiveEncryptedTenantKey12345');
+  const encMeta = encryptSecret('EAAGLiveMetaToken12345');
+  db.updateTenantSettings(storeA, {
+    aiName: 'Alpha Concierge',
+    aiPersona: 'LUXURY_EXECUTIVE',
+    geminiApiKey: encGemini,
+    geminiApiKeys: [encGemini],
+    elevenlabsApiKey: encryptSecret('sk_eleven_secret'),
+    azureTtsKey: encryptSecret('az_secret_123'),
+    paymentGateway: { enabled: true, merchantId: '1211149', merchantSecret: encryptSecret('payhere_sec') },
+    metaCloudApi: { enabled: true, phoneNumberId: '887766', token: encMeta }
+  });
+
+  const safeBkp = db.exportStoreBackup(storeA, { includeSecrets: false });
+  assert.equal(safeBkp.tenantSettings.aiName, 'Alpha Concierge');
+  assert.equal(safeBkp.tenantSettings.geminiApiKey, undefined);
+  assert.equal(safeBkp.tenantSettings.elevenlabsApiKey, undefined);
+  assert.equal(safeBkp.tenantSettings.azureTtsKey, undefined);
+  assert.equal(safeBkp.tenantSettings.paymentGateway.merchantSecret, undefined);
+  assert.equal(safeBkp.tenantSettings.metaCloudApi.token, undefined);
+
+  // Modify storeA aiName, then restore safeBkp -> aiName restores AND live encrypted secrets remain intact!
+  db.updateTenantSettings(storeA, { aiName: 'Temporary Name' });
+  db.restoreStoreBackup(storeA, safeBkp, { mode: 'merge' });
+  const restoredDecrypted = db.getTenantSettings(storeA);
+  assert.equal(restoredDecrypted.aiName, 'Alpha Concierge');
+  assert.equal(restoredDecrypted.geminiApiKey, 'AIzaSyLiveEncryptedTenantKey12345');
+  assert.equal(restoredDecrypted.metaCloudApi.token, 'EAAGLiveMetaToken12345');
+});
+
+

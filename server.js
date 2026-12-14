@@ -2468,7 +2468,11 @@ app.post('/api/ai/copilot', requireSessionAuth, async (req, res) => {
     const bId = resolveReqBusinessId(req);
     const biz = db.getBusiness(bId) || db.getActiveBusiness();
     const settings = db.getTenantSettings(biz.id) || db.getSettings();
-    const chat = chatId ? db.getChat(chatId) : null;
+    const chat = chatId ? db.getChat(chatId, isTenantReq(req) ? bId : null) : null;
+    if (chatId && isTenantReq(req) && !chat) {
+      if (checkForeignChatForbidden(req, res, chatId, bId)) return;
+      return res.status(404).json({ ok: false, error: 'Chat not found' });
+    }
     if (chat && !isOwnedByCaller(req, chat)) {
       return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
     }
@@ -2555,7 +2559,11 @@ app.post('/api/ai/extract-order', requireSessionAuth, async (req, res) => {
     const settings = db.getTenantSettings(biz.id) || db.getSettings();
     let targetText = String(text || '').trim();
     if (!targetText && chatId) {
-      const chat = db.getChat(chatId);
+      const chat = db.getChat(chatId, isTenantReq(req) ? bId : null);
+      if (isTenantReq(req) && !chat) {
+        if (checkForeignChatForbidden(req, res, chatId, bId)) return;
+        return res.status(404).json({ ok: false, error: 'Chat not found' });
+      }
       if (chat && !isOwnedByCaller(req, chat)) {
         return res.status(403).json({ ok: false, error: 'Forbidden' });
       }
@@ -2914,7 +2922,7 @@ app.post('/api/webhook/koko', async (req, res) => {
       db.save();
       if (order.customerPhone && waEngine) {
         const msg = `✅ *Koko 3x Installment Confirmed!*\n\n🏪 *${biz.name}*\n📦 *Order:* #${order.id}\n💰 *Total:* Rs. ${commerce.parseLkrAmount(order.amount).toLocaleString()}\n\n_ස්තූතියි! ඔබගේ ඇණවුම සූදානම් කර Dispatch කෙරේ._ 🙏`;
-        waEngine.sendTextMessage(order.customerPhone, msg, `wa_${biz.id}`).catch(() => {});
+        waEngine.sendTextMessage(order.customerPhone, msg, `wa_${biz.id}`, { businessId: biz.id }).catch(() => {});
       }
     }
     res.json({ ok: true, order });
@@ -2975,10 +2983,10 @@ app.post('/api/webhook/payhere', async (req, res) => {
       db.save();
       if (order.customerPhone && waEngine) {
         const msg = `✅ *Payment Confirmed (PayHere Online)!*\n\n🏪 *${biz.name}*\n📦 *Order:* #${order.id}\n💰 *Paid:* Rs. ${commerce.parseLkrAmount(order.amount).toLocaleString()}\n\n_ස්තූතියි! ඔබගේ ඇණවුම සූදානම් කර Dispatch කෙරේ._ 🙏`;
-        waEngine.sendTextMessage(order.customerPhone, msg, `wa_${biz.id}`).catch(() => {});
+        waEngine.sendTextMessage(order.customerPhone, msg, `wa_${biz.id}`, { businessId: biz.id }).catch(() => {});
         try {
           const pdfBuf = await generateInvoicePdf(order, biz);
-          await waEngine.sendDocumentMessage(order.customerPhone, pdfBuf, `Invoice-${order.id}.pdf`, `Official Receipt #${order.id}`, `wa_${biz.id}`);
+          await waEngine.sendDocumentMessage(order.customerPhone, pdfBuf, `Invoice-${order.id}.pdf`, `Official Receipt #${order.id}`, `wa_${biz.id}`, { businessId: biz.id });
         } catch (_) {}
       }
       db.logAuditEvent({ type: 'PAYMENT_CONFIRMED', businessId: biz.id, status: 'SUCCESS', details: { orderId: order.id, provider: 'payhere' } });
@@ -3015,7 +3023,7 @@ app.post('/api/orders/courier-dispatch', requireSessionAuth, async (req, res) =>
     const updated = db.updateOrderStatus(order.id, 'Dispatched', result.trackingNumber);
     if (order.customerPhone && waEngine) {
       const msg = `🚚 *ඇණවුම Courier (${result.providerName}) වෙත භාර දෙන ලදී!*\n\n📦 *Order:* #${order.id}\n🔢 *Waybill / Tracking:* *${result.trackingNumber}*\n📍 *Address:* ${order.address || 'Sri Lanka'}\n\n_ඉක්මනින් ඔබ අතට ලැබෙනු ඇත!_ 🙏`;
-      waEngine.sendTextMessage(order.customerPhone, msg, `wa_${biz.id}`).catch(() => {});
+      waEngine.sendTextMessage(order.customerPhone, msg, `wa_${biz.id}`, { businessId: biz.id }).catch(() => {});
     }
     res.json({ ok: true, order: updated, trackingNumber: result.trackingNumber, provider: result.providerName });
   } catch (e) {
@@ -3045,7 +3053,7 @@ app.post('/api/webhook/courier', async (req, res) => {
     const updated = db.updateOrderStatus(order.id, status || 'Dispatched', trackingNumber || order.trackingNumber);
     if (updated && updated.customerPhone && waEngine) {
       const msg = `📦 *Courier Tracking Update — Order #${updated.id}*\n\n🔄 *Status:* ${updated.status}\n${updated.trackingNumber ? `🔢 *Tracking:* ${updated.trackingNumber}\n` : ''}_ස්තූතියි!_`;
-      waEngine.sendTextMessage(updated.customerPhone, msg, `wa_${updated.businessId}`).catch(() => {});
+      waEngine.sendTextMessage(updated.customerPhone, msg, `wa_${updated.businessId}`, { businessId: updated.businessId }).catch(() => {});
     }
     res.json({ ok: true, order: updated });
   } catch (e) {
@@ -3560,17 +3568,20 @@ controlRoom.setTelegramMessageHandler(async ({ chatId, senderName, text, busines
   const tgPhone = `tg_${chatId}`;
   const activeBiz = (businessId && db.getBusiness(businessId)) || db.getActiveBusiness();
   db.addChatMessage(tgPhone, 'customer', text, senderName, tgPhone, activeBiz.id);
-  const chat = db.getChat(tgPhone);
+  const chat = db.getChat(tgPhone, activeBiz.id);
   if (chat && chat.aiMuted && Date.now() < (chat.aiMuteUntil || Infinity)) {
     return null;
   }
+  const tgSettings = db.getTenantSettings(activeBiz.id) || db.getSettings();
+  const tgKeys = collectTenantGeminiKeys(tgSettings, activeBiz);
   const tempSess = {
     businessId: activeBiz.id,
     storeName: activeBiz.name,
     customerName: senderName,
     customerPhone: tgPhone,
     dataset: activeBiz.dataset || '',
-    apiKey: DEFAULT_GEMINI_API_KEY,
+    apiKeys: tgKeys,
+    apiKey: tgKeys[0] || DEFAULT_GEMINI_API_KEY,
     isWhatsApp: true,
     isTelegram: true,
     isVoiceCall: false,
@@ -3705,7 +3716,7 @@ app.post('/api/leads/follow-up', requireSessionAuth, async (req, res) => {
       targetAccId = req.tenantBusinessId ? ('wa_' + req.tenantBusinessId) : (bizAccounts.find(a => a.connected)?.id || null);
     }
 
-    const result = await waEngine.sendTextMessage(lead.customerPhone, text, targetAccId);
+    const result = await waEngine.sendTextMessage(lead.customerPhone, text, targetAccId, { businessId: bId });
     if (result.ok) {
       db.markFollowUpSent(lead.id, lead.isFollowUpSent ? 2 : 1);
       db.addChatMessage(lead.customerPhone, 'ai', text, lead.customerName, lead.customerPhone, bId, { accountId: targetAccId || 'default' });
@@ -4488,6 +4499,23 @@ app.get('/api/chats', requireSessionAuth, (req, res) => {
       }
     }
 
+    // Expose connected Official Meta Cloud API lines in Inbox account filter tabs
+    const metaCheckBizList = scopedToTenant && bId ? allBizList.filter(b => b && b.id === bId) : allBizList;
+    for (const mb of metaCheckBizList) {
+      const mCfg = db.getTenantSettings(mb.id)?.metaCloudApi;
+      const mAccId = 'wa_' + mb.id;
+      if (mCfg && mCfg.enabled && mCfg.phoneNumberId && !accMap.has(mAccId)) {
+        accMap.set(mAccId, {
+          id: mAccId,
+          label: `${mb.name} (Meta Cloud API)`,
+          phoneNumber: mCfg.verifiedInfo?.displayPhoneNumber || '',
+          connected: true,
+          channel: 'meta_cloud',
+          businessId: mb.id
+        });
+      }
+    }
+
     // Match and enrich chats with WhatsApp account details into lean response clones
     const leanChats = chats.map(rawChat => {
       const c = { ...rawChat };
@@ -4633,12 +4661,25 @@ app.post('/api/chats/reply', requireSessionAuth, async (req, res) => {
   });
 });
 
+function checkForeignChatForbidden(req, res, chatId, scopedBiz) {
+  if (!scopedBiz || !chatId) return false;
+  const foreign = db.getChat(chatId);
+  if (foreign && !isOwnedByCaller(req, foreign)) {
+    res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
+    return true;
+  }
+  return false;
+}
+
 app.post('/api/chats/read', requireSessionAuth, (req, res) => {
   const { chatId } = req.body || {};
   if (!chatId) return res.status(400).json({ ok: false, error: 'chatId required' });
   const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
   const existing = db.getChat(chatId, scopedBiz);
-  if (!existing) return res.status(404).json({ ok: false, error: 'Chat not found' });
+  if (!existing) {
+    if (checkForeignChatForbidden(req, res, chatId, scopedBiz)) return;
+    return res.status(404).json({ ok: false, error: 'Chat not found' });
+  }
   if (!isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
   }
@@ -4651,7 +4692,10 @@ app.post('/api/chats/delete', requireSessionAuth, (req, res) => {
   if (!chatId) return res.status(400).json({ ok: false, error: 'chatId required' });
   const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
   const existing = db.getChat(chatId, scopedBiz);
-  if (!existing) return res.status(404).json({ ok: false, error: 'Chat not found' });
+  if (!existing) {
+    if (checkForeignChatForbidden(req, res, chatId, scopedBiz)) return;
+    return res.status(404).json({ ok: false, error: 'Chat not found' });
+  }
   if (!isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
   }
@@ -4763,10 +4807,16 @@ app.post('/api/chats/mute', requireSessionAuth, (req, res) => {
   const { chatId, isMuted } = req.body;
   const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
   const existing = db.getChat(chatId, scopedBiz);
+  if (isTenantReq(req) && !existing) {
+    if (checkForeignChatForbidden(req, res, chatId, scopedBiz)) return;
+    return res.status(404).json({ ok: false, error: 'Chat not found' });
+  }
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat access denied.' });
   }
-  const chat = db.setChatAiMute(existing ? existing.id : chatId, !!isMuted, 30, scopedBiz);
+  const targetBizId = (existing && existing.businessId) || scopedBiz;
+  const muteMins = Math.max(1, parseInt((targetBizId && db.getTenantSettings(targetBizId)?.humanTakeoverDurationMinutes) || 30, 10) || 30);
+  const chat = db.setChatAiMute(existing ? existing.id : chatId, !!isMuted, muteMins, scopedBiz);
   res.json({ ok: true, chat });
 });
 
@@ -4782,7 +4832,7 @@ app.post('/api/whatsapp/incoming', requireSessionAuth, async (req, res) => {
   const activeBiz = (bId && db.getBusiness(bId)) || db.getActiveBusiness();
   db.addChatMessage(id, 'customer', incomingText, name, id, activeBiz.id);
 
-  const chat = db.getChat(id);
+  const chat = db.getChat(id, activeBiz.id);
   if (chat && chat.aiMuted) {
     console.log(`[whatsapp] Chat ${id} is human-takeover muted. AI will not reply.`);
     return res.json({ ok: true, aiMuted: true });
@@ -5114,7 +5164,7 @@ app.post('/api/webhook/meta', async (req, res) => {
           })) ||
           db.getActiveBusiness();
 
-        const existingChat = db.getChat(from);
+        const existingChat = db.getChat(from, targetBiz.id);
         const settings = db.getTenantSettings(targetBiz.id) || db.getSettings();
         const metaCfg = (settings && settings.metaCloudApi) || db.getSettings()?.metaCloudApi;
         const appSecret = (metaCfg && metaCfg.appSecret) || process.env.META_APP_SECRET;
@@ -5158,7 +5208,16 @@ app.post('/api/webhook/meta', async (req, res) => {
         if (message.type === 'image' && message.image?.id && metaCfg?.token) {
           const dl = await waEngine.downloadMetaCloudMedia(message.image.id, metaCfg);
           if (dl.ok && dl.buffer) {
-            extraMsgData.imageBase64 = dl.buffer.toString('base64');
+            const savedImg = await mediaStore.saveMedia(dl.buffer, dl.mimeType || 'image/jpeg', {
+              source: 'meta_img_in',
+              businessId: targetBiz.id,
+              phone: from
+            }).catch(() => null);
+            if (savedImg && savedImg.ok && savedImg.url) {
+              extraMsgData.mediaUrl = savedImg.url;
+            } else {
+              extraMsgData.imageBase64 = dl.buffer.toString('base64');
+            }
             extraMsgData.imageMimeType = dl.mimeType || 'image/jpeg';
             const vis = await analyzeImageBuffer(dl.buffer, dl.mimeType, rawCaption, targetBiz.name, tenantKeys);
             if (vis && vis.imageDescription) {
@@ -5214,7 +5273,16 @@ app.post('/api/webhook/meta', async (req, res) => {
           if (dl.ok && dl.buffer) {
             inboundAudioBase64 = dl.buffer.toString('base64');
             inboundAudioMime = dl.mimeType || 'audio/ogg';
-            extraMsgData.audioBase64 = inboundAudioBase64;
+            const savedInVoice = await mediaStore.saveMedia(dl.buffer, inboundAudioMime, {
+              source: 'meta_voice_in',
+              businessId: targetBiz.id,
+              phone: from
+            }).catch(() => null);
+            if (savedInVoice && savedInVoice.ok && savedInVoice.url) {
+              extraMsgData.mediaUrl = savedInVoice.url;
+            } else {
+              extraMsgData.audioBase64 = inboundAudioBase64;
+            }
             extraMsgData.mimeType = inboundAudioMime;
             const transcript = await transcribeAudioBuffer(dl.buffer, inboundAudioMime, tenantKeys[0] || null);
             extractedText = transcript || '[Voice Note Received]';
@@ -5297,11 +5365,20 @@ app.post('/api/webhook/meta', async (req, res) => {
                       const audioSend = await waEngine.sendMetaCloudAudio(from, voiceBuf, ttsRes.mimeType, metaCfg);
                       if (audioSend && audioSend.ok) {
                         voiceSent = true;
+                        const outBuf = audioSend.preparedBuffer || voiceBuf;
+                        const outMime = audioSend.mimeType || 'audio/ogg; codecs=opus';
+                        const savedOutVoice = await mediaStore.saveMedia(outBuf, outMime, {
+                          source: 'meta_voice_out',
+                          businessId: targetBiz.id,
+                          phone: from
+                        }).catch(() => null);
                         db.addChatMessage(from, 'ai', `🎙️ ${aiReply}`, customerName, from, targetBiz.id, {
                           accountId: accId,
                           channel: 'meta_cloud',
-                          audioBase64: (audioSend.preparedBuffer || voiceBuf).toString('base64'),
-                          mimeType: audioSend.mimeType || 'audio/ogg; codecs=opus'
+                          ...(savedOutVoice && savedOutVoice.ok && savedOutVoice.url
+                            ? { mediaUrl: savedOutVoice.url }
+                            : { audioBase64: outBuf.toString('base64') }),
+                          mimeType: outMime
                         });
                       }
                     }
@@ -6293,6 +6370,10 @@ app.delete('/api/team/agents/:id', requireAdminAuth, (req, res) => {
 app.get('/api/chats/:id/metadata', requireSessionAuth, (req, res) => {
   const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
   const existing = db.getChat(req.params.id, scopedBiz);
+  if (isTenantReq(req) && !existing) {
+    if (checkForeignChatForbidden(req, res, req.params.id, scopedBiz)) return;
+    return res.status(404).json({ ok: false, error: 'Chat not found' });
+  }
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat metadata denied.' });
   }
@@ -6302,6 +6383,10 @@ app.get('/api/chats/:id/metadata', requireSessionAuth, (req, res) => {
 app.post('/api/chats/:id/notes', requireSessionAuth, (req, res) => {
   const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
   const existing = db.getChat(req.params.id, scopedBiz);
+  if (isTenantReq(req) && !existing) {
+    if (checkForeignChatForbidden(req, res, req.params.id, scopedBiz)) return;
+    return res.status(404).json({ ok: false, error: 'Chat not found' });
+  }
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat note denied.' });
   }
@@ -6313,6 +6398,10 @@ app.post('/api/chats/:id/notes', requireSessionAuth, (req, res) => {
 app.post('/api/chats/:id/status', requireSessionAuth, (req, res) => {
   const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
   const existing = db.getChat(req.params.id, scopedBiz);
+  if (isTenantReq(req) && !existing) {
+    if (checkForeignChatForbidden(req, res, req.params.id, scopedBiz)) return;
+    return res.status(404).json({ ok: false, error: 'Chat not found' });
+  }
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat status update denied.' });
   }
@@ -6324,6 +6413,10 @@ app.post('/api/chats/:id/status', requireSessionAuth, (req, res) => {
 app.post('/api/chats/:id/tags', requireSessionAuth, (req, res) => {
   const scopedBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
   const existing = db.getChat(req.params.id, scopedBiz);
+  if (isTenantReq(req) && !existing) {
+    if (checkForeignChatForbidden(req, res, req.params.id, scopedBiz)) return;
+    return res.status(404).json({ ok: false, error: 'Chat not found' });
+  }
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant chat tag update denied.' });
   }
@@ -6887,8 +6980,14 @@ async function getGeminiReply(userMessage, sess, userLang) {
     console.log(`[ai-engine] 😡 Angry customer escalation triggered: "${angryCheck.trigger}"`);
     controlRoom.raiseIncident('angry_escalation', 'Angry Customer Escalation', 'high', `Customer ${sess.customerPhone || sess.customerName || 'Chat'} triggered "${angryCheck.trigger}"`, 'Customer Support');
     if (sess.customerPhone) {
-      db.setChatEscalation(sess.customerPhone, true, angryCheck.trigger);
+      db.setChatEscalation(sess.customerPhone, true, angryCheck.trigger, activeBiz.id);
     }
+    sendWebPushNotification(db, activeBiz.id, {
+      title: `🚨 Urgent Customer Escalation — ${storeName}`,
+      body: `${sess.customerName || sess.customerPhone || 'Customer'} needs human support ("${angryCheck.trigger}")`,
+      tag: `escalation-${sess.customerPhone || Date.now()}`,
+      url: '/portal'
+    }).catch(() => {});
     return angryCheck.deEscalationReply;
   }
 
@@ -6942,7 +7041,7 @@ async function getGeminiReply(userMessage, sess, userLang) {
       return activeAgent.safeReply;
     }
     if (fleetMode === 'supervised' && activeAgent.id === 'agent_deescalator' && sess.customerPhone) {
-      db.setChatEscalation(sess.customerPhone, true, 'Supervised Mode Crisis Escalation');
+      db.setChatEscalation(sess.customerPhone, true, 'Supervised Mode Crisis Escalation', activeBiz.id);
     }
   }
 
@@ -7615,7 +7714,7 @@ function buildSystemPrompt(sess, datasetText, userLang, userMessage, detectedLan
   // 1. Classify Customer Psychological Archetype
   const archetypeResult = CustomerArchetypeEngine.classify(userMessage || '', deliveryEnabled);
   if (sess.customerPhone && archetypeResult.archetype !== 'GENERAL') {
-    db.setChatArchetype(sess.customerPhone, archetypeResult.archetype);
+    db.setChatArchetype(sess.customerPhone, archetypeResult.archetype, activeBiz.id);
   }
 
   // 2. Dynamic Upsell Directive
@@ -7779,7 +7878,7 @@ The customer just sent a photo (described inside [📷 Image Content: ...] or [I
     nextGenRadarVoiceBlock = `\n[VOICE EMOTION ADAPTATION (${emo.label}): ${emo.voiceToneDirective}]\n`;
   } else if (sess && sess.customerPhone) {
     try {
-      const chatObj = db.getChat(sess.customerPhone);
+      const chatObj = db.getChat(sess.customerPhone, activeBiz.id);
       if (chatObj) {
         const radar = computeChatIntentRadar(chatObj, memoryProfile);
         if (radar.buyProbability >= 80) {
@@ -8127,11 +8226,12 @@ const followUpEngineTimer = setInterval(async () => {
       if (!dueLeads || dueLeads.length === 0) continue;
 
       const settings = db.getTenantSettings(biz.id) || db.getSettings();
+      const hasMetaCloudLine = Boolean(settings?.metaCloudApi?.enabled && settings?.metaCloudApi?.phoneNumberId && settings?.metaCloudApi?.token);
       const accounts = waEngine.getAccounts(biz.id);
       const fallbackConnectedAcc = accounts.find(a => a.connected);
 
       for (const lead of dueLeads.slice(0, 3)) {
-        // Strictly route follow-up via the exact WhatsApp line the customer originally messaged
+        // Strictly route follow-up via the exact WhatsApp line (or Official Meta Cloud API) the customer originally messaged
         const leadChat = (db.data.chats || []).find(c =>
           c.businessId === biz.id &&
           (c.customerPhone || '').replace(/\D/g, '') === (lead.customerPhone || '').replace(/\D/g, '')
@@ -8142,12 +8242,14 @@ const followUpEngineTimer = setInterval(async () => {
           const origAcc = accounts.find(a => a.id === origAccId);
           if (origAcc && origAcc.connected) {
             targetAccId = origAcc.id;
+          } else if (hasMetaCloudLine && origAccId === 'wa_' + biz.id) {
+            targetAccId = origAccId;
           } else {
             console.warn(`[followup-engine] Skipping ${lead.customerPhone}: original line ${origAccId} is not connected (refusing to send from a different number).`);
             continue;
           }
         } else {
-          targetAccId = fallbackConnectedAcc ? fallbackConnectedAcc.id : null;
+          targetAccId = fallbackConnectedAcc ? fallbackConnectedAcc.id : (hasMetaCloudLine ? ('wa_' + biz.id) : null);
         }
         if (!targetAccId) continue;
 
@@ -8157,7 +8259,7 @@ const followUpEngineTimer = setInterval(async () => {
           : (stage === 2 ? (settings.followUpStage2Message || settings.followUpMessage) : settings.followUpMessage);
         const msg = renderFollowUpTemplate(template, lead, biz);
 
-        const res = await waEngine.sendTextMessage(lead.customerPhone, msg, targetAccId);
+        const res = await waEngine.sendTextMessage(lead.customerPhone, msg, targetAccId, { businessId: biz.id });
         if (res.ok) {
           db.markFollowUpSent(lead.id, stage);
           db.addChatMessage(lead.customerPhone, 'ai', msg, lead.customerName, lead.customerPhone, biz.id, { accountId: targetAccId });

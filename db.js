@@ -1435,14 +1435,16 @@ class Database {
 
   getChat(chatId, businessId = null) {
     const list = this.data.chats || [];
-    if (!chatId) return null;
+    if (!chatId) return undefined;
     if (businessId && businessId !== 'all') {
-      const scopedId = `${businessId}::${String(chatId).replace(/^[^:]+::/, '')}`;
+      const cleanRaw = String(chatId).replace(/^[^:]+::/, '');
+      const scopedId = `${businessId}::${cleanRaw}`;
       return (
         list.find(c => c.id === chatId && c.businessId === businessId) ||
         list.find(c => c.id === scopedId) ||
-        list.find(c => c.businessId === businessId && c.customerPhone === chatId) ||
-        list.find(c => c.id === chatId)
+        list.find(c => c.businessId === businessId && (c.customerPhone === cleanRaw || c.customerPhone === chatId)) ||
+        // Legacy chats without businessId belong only to default 'weddingarts' store — NEVER leak another store's chat!
+        (businessId === 'weddingarts' ? list.find(c => c.id === chatId && !c.businessId) : undefined)
       );
     }
     return list.find(c => c.id === chatId);
@@ -1611,8 +1613,8 @@ class Database {
     return null;
   }
 
-  setChatEscalation(chatId, isEscalated, reason = '') {
-    const chat = (this.data.chats || []).find(c => c.id === chatId);
+  setChatEscalation(chatId, isEscalated, reason = '', businessId = null) {
+    const chat = this.getChat(chatId, businessId);
     if (chat) {
       chat.isEscalated = isEscalated;
       chat.escalationReason = reason;
@@ -1626,8 +1628,8 @@ class Database {
     return null;
   }
 
-  setChatArchetype(chatId, archetype) {
-    const chat = (this.data.chats || []).find(c => c.id === chatId);
+  setChatArchetype(chatId, archetype, businessId = null) {
+    const chat = this.getChat(chatId, businessId);
     if (chat) {
       chat.archetype = archetype;
       this.save();
@@ -3920,11 +3922,30 @@ class Database {
     if (!biz) throw new Error('Store not found for backup');
 
     const bizClone = JSON.parse(JSON.stringify(biz));
-    const rawTenantSettings = JSON.parse(JSON.stringify((this.data.tenantSettings && this.data.tenantSettings[businessId]) || {}));
+    const mergedRawSettings = JSON.parse(JSON.stringify({
+      ...(this.getRawTenantSettings(businessId) || {}),
+      ...((this.data.tenantSettings && this.data.tenantSettings[businessId]) || {})
+    }));
     const stripSecrets = (obj) => {
       if (!obj || typeof obj !== 'object') return obj;
-      const secretKeys = ['geminiApiKey', 'geminiApiKeys', 'elevenLabsApiKey', 'azureSpeechKey', 'payhereMerchantSecret', 'kokoApiKey'];
+      const secretKeys = [
+        'geminiApiKey', 'geminiApiKeys',
+        'elevenlabsApiKey', 'elevenLabsApiKey',
+        'azureTtsKey', 'azureSpeechKey',
+        'payhereMerchantSecret', 'kokoApiKey'
+      ];
       for (const k of secretKeys) delete obj[k];
+      if (obj.paymentGateway && typeof obj.paymentGateway === 'object') {
+        delete obj.paymentGateway.merchantSecret;
+        delete obj.paymentGateway.kokoApiKey;
+      }
+      if (obj.courierApi && typeof obj.courierApi === 'object') {
+        delete obj.courierApi.apiKey;
+        delete obj.courierApi.webhookSecret;
+      }
+      if (obj.googleSheets && typeof obj.googleSheets === 'object') {
+        delete obj.googleSheets.secret;
+      }
       if (obj.metaCloudApi && typeof obj.metaCloudApi === 'object') {
         delete obj.metaCloudApi.token;
         delete obj.metaCloudApi.appSecret;
@@ -3938,7 +3959,7 @@ class Database {
 
     if (!includeSecrets) {
       stripSecrets(bizClone.settings);
-      stripSecrets(rawTenantSettings);
+      stripSecrets(mergedRawSettings);
     }
 
     return {
@@ -3946,7 +3967,7 @@ class Database {
       exportedAt: new Date().toISOString(),
       sourceBusinessId: businessId,
       store: bizClone,
-      tenantSettings: rawTenantSettings,
+      tenantSettings: mergedRawSettings,
       products: JSON.parse(JSON.stringify((this.data.products || []).filter(p => p && p.businessId === businessId))),
       orders: JSON.parse(JSON.stringify((this.data.orders || []).filter(o => o && o.businessId === businessId))),
       leads: JSON.parse(JSON.stringify((this.data.leads || []).filter(l => l && l.businessId === businessId))),
@@ -3974,20 +3995,42 @@ class Database {
       biz.workingHours = JSON.parse(JSON.stringify(srcStore.workingHours));
     }
 
-    if (!this.data.tenantSettings) this.data.tenantSettings = {};
-    if (backupPayload.tenantSettings && typeof backupPayload.tenantSettings === 'object') {
-      const incomingTs = JSON.parse(JSON.stringify(backupPayload.tenantSettings));
-      // Never allow backup restore to overwrite live API keys with empty/masked strings
-      for (const k of ['geminiApiKey', 'geminiApiKeys', 'elevenLabsApiKey', 'azureSpeechKey']) {
-        if (!incomingTs[k]) delete incomingTs[k];
+    const incomingRawSettings = (backupPayload.tenantSettings && typeof backupPayload.tenantSettings === 'object')
+      ? JSON.parse(JSON.stringify(backupPayload.tenantSettings))
+      : (srcStore.settings && typeof srcStore.settings === 'object' ? JSON.parse(JSON.stringify(srcStore.settings)) : null);
+
+    if (incomingRawSettings) {
+      const existingRaw = this.getRawTenantSettings(targetBusinessId) || {};
+      // Never allow backup restore to wipe live encrypted API keys/secrets with undefined/empty values
+      for (const k of ['geminiApiKey', 'geminiApiKeys', 'elevenlabsApiKey', 'elevenLabsApiKey', 'azureTtsKey', 'azureSpeechKey']) {
+        if (!incomingRawSettings[k] || (Array.isArray(incomingRawSettings[k]) && incomingRawSettings[k].length === 0)) {
+          delete incomingRawSettings[k];
+        }
       }
-      if (incomingTs.metaCloudApi && !incomingTs.metaCloudApi.token && this.data.tenantSettings[targetBusinessId]?.metaCloudApi?.token) {
-        incomingTs.metaCloudApi.token = this.data.tenantSettings[targetBusinessId].metaCloudApi.token;
+      if (incomingRawSettings.metaCloudApi && existingRaw.metaCloudApi) {
+        if (!incomingRawSettings.metaCloudApi.token && existingRaw.metaCloudApi.token) {
+          incomingRawSettings.metaCloudApi.token = existingRaw.metaCloudApi.token;
+        }
+        if (!incomingRawSettings.metaCloudApi.appSecret && existingRaw.metaCloudApi.appSecret) {
+          incomingRawSettings.metaCloudApi.appSecret = existingRaw.metaCloudApi.appSecret;
+        }
       }
-      this.data.tenantSettings[targetBusinessId] = {
-        ...(this.data.tenantSettings[targetBusinessId] || {}),
-        ...incomingTs
-      };
+      if (incomingRawSettings.paymentGateway && existingRaw.paymentGateway) {
+        if (!incomingRawSettings.paymentGateway.merchantSecret && existingRaw.paymentGateway.merchantSecret) {
+          incomingRawSettings.paymentGateway.merchantSecret = existingRaw.paymentGateway.merchantSecret;
+        }
+        if (!incomingRawSettings.paymentGateway.kokoApiKey && existingRaw.paymentGateway.kokoApiKey) {
+          incomingRawSettings.paymentGateway.kokoApiKey = existingRaw.paymentGateway.kokoApiKey;
+        }
+      }
+      if (incomingRawSettings.courierApi && existingRaw.courierApi) {
+        if (!incomingRawSettings.courierApi.apiKey && existingRaw.courierApi.apiKey) {
+          incomingRawSettings.courierApi.apiKey = existingRaw.courierApi.apiKey;
+        }
+      }
+      biz.settings = { ...existingRaw, ...incomingRawSettings };
+      if (!this.data.tenantSettings) this.data.tenantSettings = {};
+      this.data.tenantSettings[targetBusinessId] = biz.settings;
     }
 
     const restoreScopedCollection = (collectionKey, incomingArr) => {
