@@ -130,21 +130,41 @@ async function transcodeToWhatsAppOggOpus(inputBuffer, inputMime = '') {
     buf = Buffer.concat([wavHeader, buf]);
   }
 
-  const outBuf = await runFfmpeg(buf, [
+  const studioFilter = 'highpass=f=75,equalizer=f=220:t=q:w=1.2:g=1.5,equalizer=f=3200:t=q:w=1.2:g=1.2,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120:makeup=2,alimiter=limit=0.95';
+  let outBuf = await runFfmpeg(buf, [
     '-hide_banner',
     '-loglevel', 'error',
     '-fflags', '+genpts',
     '-i', 'pipe:0',
     '-vn',
     '-threads', '1',
+    '-af', studioFilter,
     '-c:a', 'libopus',
-    '-b:a', '32k',
+    '-b:a', '48k',
     '-ar', '48000',
     '-ac', '1',
-    '-application', 'voip',
+    '-application', 'audio',
     '-f', 'ogg',
     'pipe:1'
   ]);
+
+  if (!outBuf || outBuf.length <= 4 || outBuf.slice(0, 4).toString('ascii') !== 'OggS') {
+    outBuf = await runFfmpeg(buf, [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-fflags', '+genpts',
+      '-i', 'pipe:0',
+      '-vn',
+      '-threads', '1',
+      '-c:a', 'libopus',
+      '-b:a', '48k',
+      '-ar', '48000',
+      '-ac', '1',
+      '-application', 'audio',
+      '-f', 'ogg',
+      'pipe:1'
+    ]);
+  }
 
   if (outBuf && outBuf.length > 4 && outBuf.slice(0, 4).toString('ascii') === 'OggS') {
     return { buffer: outBuf, mimeType: 'audio/ogg; codecs=opus', ptt: true, transcoded: true };

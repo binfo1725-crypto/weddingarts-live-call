@@ -852,9 +852,9 @@
 
       <div class="meta-info">
         <div class="customer-badge" id="customer-label">👤 Customer</div>
-        <div class="engine-chip">
+        <div class="engine-chip" id="engine-voice-chip">
           <svg style="width:12px;height:12px;fill:currentColor;" viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>
-          Gemini 3.5 Live · Leda Voice
+          <span id="engine-voice-text">Gemini 2.5 Live · Leda Voice</span>
         </div>
       </div>
 
@@ -896,9 +896,9 @@
     <!-- Dynamic Transcript Stream -->
     <section class="transcript-area" id="transcript">
       <div class="bubble ai">
-        <div class="sender-label">
+        <div class="sender-label" id="welcome-sender-label">
           <svg style="width:11px;height:11px;fill:currentColor;" viewBox="0 0 24 24"><path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2z"/></svg>
-          AI Assistant (Leda)
+          <span id="welcome-sender-name">AI Assistant (Leda)</span>
         </div>
         <div class="bubble-text" id="welcome-bubble-text">ආයුබෝවන්! Wedding Arts වෙත සාදරයෙන් පිළිගන්නවා. මම කොහොමද ඔබට උදව් කරන්න පුළුවන්?</div>
       </div>
@@ -947,6 +947,10 @@ const VOICE_NAME = decodeURIComponent(params.get('v') || 'Leda');
 // Set Brand & Labels
 document.getElementById('store-name-label').innerHTML = `${STORE_NAME.toUpperCase().split(' ')[0]} <span>${STORE_NAME.toUpperCase().split(' ').slice(1).join(' ') || 'AI'}</span>`;
 document.getElementById('customer-label').textContent = `👤 ${CUSTOMER_NAME}`;
+const engTextEl = document.getElementById('engine-voice-text');
+if (engTextEl) engTextEl.textContent = `Gemini 2.5 Live · ${VOICE_NAME} Voice`;
+const welcomeSenderEl = document.getElementById('welcome-sender-name');
+if (welcomeSenderEl) welcomeSenderEl.textContent = `AI Assistant (${VOICE_NAME})`;
 
 // Sync public delivery-details setting so disabled stores hide delivery prompt chip
 fetch('/api/business').then(r => r.json()).then(d => {
@@ -1341,7 +1345,7 @@ function appendTranscript(text, role) {
 
   const sender = document.createElement('div');
   sender.className = 'sender-label';
-  sender.textContent = role === 'ai' ? '🤖 AI Assistant (Leda)' : '👤 ඔබ';
+  sender.textContent = role === 'ai' ? `🤖 AI Assistant (${VOICE_NAME})` : '👤 ඔබ';
 
   const body = document.createElement('div');
   body.className = 'bubble-text';

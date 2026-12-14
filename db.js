@@ -87,6 +87,8 @@ const DEFAULT_SETTINGS = {
   aiName: 'Nethmi (OmniSix AI)',
   assistantTitle: 'Senior Customer Support Agent',
   voiceProfile: 'Leda',
+  voiceStyle: 'super_natural',
+  voiceTtsQuality: 'flash_hd',
   voiceReplyMode: 'auto', // 'auto' (replies with voice note if customer sent voice), 'both', 'always', 'text'
   ttsProvider: 'gemini_first', // 'gemini_first', 'elevenlabs_first', 'azure_first'
   ttsCacheEnabled: true,

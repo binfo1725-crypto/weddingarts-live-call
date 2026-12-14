@@ -28,15 +28,116 @@ function ensureCacheDir() {
   }
 }
 
-function buildTtsCacheKey(speechText, voiceProfile = 'Leda', provider = 'gemini_first', langCode = '') {
+// ─── Complete Official 30 Gemini 2.5 Studio Voices + Super-Natural Style Engine ──
+const GEMINI_VOICES = [
+  // Female Studio Voices (14) — Top Super-Natural Conversational Picks First
+  { name: 'Sulafat', gender: 'female', style: 'Warm', label: 'Sulafat — Warm & Friendly Natural (⭐ Recommended)', recommended: true },
+  { name: 'Leda', gender: 'female', style: 'Youthful', label: 'Leda — Youthful & Soft Natural (⭐ Recommended)', recommended: true },
+  { name: 'Vindemiatrix', gender: 'female', style: 'Gentle', label: 'Vindemiatrix — Gentle & Caring (⭐ Recommended)', recommended: true },
+  { name: 'Aoede', gender: 'female', style: 'Breezy', label: 'Aoede — Breezy & Conversational (⭐ Recommended)', recommended: true },
+  { name: 'Despina', gender: 'female', style: 'Smooth', label: 'Despina — Smooth & Velvet (⭐ Recommended)', recommended: true },
+  { name: 'Zephyr', gender: 'female', style: 'Bright', label: 'Zephyr — Bright & Welcoming', recommended: false },
+  { name: 'Callirrhoe', gender: 'female', style: 'Easy-going', label: 'Callirrhoe — Easy-going & Relaxed', recommended: false },
+  { name: 'Autonoe', gender: 'female', style: 'Bright', label: 'Autonoe — Bright & Expressive', recommended: false },
+  { name: 'Kore', gender: 'female', style: 'Firm', label: 'Kore — Firm & Confident', recommended: false },
+  { name: 'Erinome', gender: 'female', style: 'Clear', label: 'Erinome — Clear & Articulate', recommended: false },
+  { name: 'Laomedeia', gender: 'female', style: 'Upbeat', label: 'Laomedeia — Upbeat & Energetic', recommended: false },
+  { name: 'Achernar', gender: 'female', style: 'Soft', label: 'Achernar — Soft & Polite', recommended: false },
+  { name: 'Gacrux', gender: 'female', style: 'Mature', label: 'Gacrux — Mature & Trustworthy', recommended: false },
+  { name: 'Pulcherrima', gender: 'female', style: 'Forward', label: 'Pulcherrima — Forward & Direct', recommended: false },
+  // Male Studio Voices (16) — Top Super-Natural Conversational Picks First
+  { name: 'Achird', gender: 'male', style: 'Friendly', label: 'Achird — Friendly & Approachable (⭐ Recommended)', recommended: true },
+  { name: 'Puck', gender: 'male', style: 'Upbeat', label: 'Puck — Upbeat & Youthful (⭐ Recommended)', recommended: true },
+  { name: 'Algieba', gender: 'male', style: 'Smooth', label: 'Algieba — Smooth & Calm (⭐ Recommended)', recommended: true },
+  { name: 'Enceladus', gender: 'male', style: 'Breathy', label: 'Enceladus — Breathy & Warm (⭐ Recommended)', recommended: true },
+  { name: 'Umbriel', gender: 'male', style: 'Easy-going', label: 'Umbriel — Easy-going & Calm', recommended: false },
+  { name: 'Zubenelgenubi', gender: 'male', style: 'Casual', label: 'Zubenelgenubi — Casual & Chill', recommended: false },
+  { name: 'Iapetus', gender: 'male', style: 'Clear', label: 'Iapetus — Clear & Steady', recommended: false },
+  { name: 'Charon', gender: 'male', style: 'Informative', label: 'Charon — Informative & Deep', recommended: false },
+  { name: 'Fenrir', gender: 'male', style: 'Excitable', label: 'Fenrir — Excitable & Dynamic', recommended: false },
+  { name: 'Orus', gender: 'male', style: 'Firm', label: 'Orus — Firm & Authoritative', recommended: false },
+  { name: 'Alnilam', gender: 'male', style: 'Firm', label: 'Alnilam — Firm & Confident', recommended: false },
+  { name: 'Schedar', gender: 'male', style: 'Even', label: 'Schedar — Even & Balanced', recommended: false },
+  { name: 'Rasalgethi', gender: 'male', style: 'Informative', label: 'Rasalgethi — Informative & Crisp', recommended: false },
+  { name: 'Sadachbia', gender: 'male', style: 'Lively', label: 'Sadachbia — Lively & Cheerful', recommended: false },
+  { name: 'Sadaltager', gender: 'male', style: 'Knowledgeable', label: 'Sadaltager — Knowledgeable Mentor', recommended: false },
+  { name: 'Algenib', gender: 'male', style: 'Gravelly', label: 'Algenib — Gravelly & Deep', recommended: false }
+];
+
+const GEMINI_VOICE_BY_LOWER = new Map(GEMINI_VOICES.map(v => [v.name.toLowerCase(), v]));
+
+const VOICE_STYLE_PRESETS = [
+  { id: 'super_natural', label: 'Super-Natural Human (⭐ ස්වභාවික හිතවත් කතා විලාසය)' },
+  { id: 'warm_caring', label: 'Warm & Caring (සෙනෙහෙවන්ත හා මෘදු)' },
+  { id: 'cheerful_sales', label: 'Cheerful & Energetic (ප්‍රබෝධමත් අලෙවිකරණ)' },
+  { id: 'luxury_calm', label: 'Luxury & Refined (උසස් හා සන්සුන්)' },
+  { id: 'crisp_clear', label: 'Crisp & Concise (පැහැදිලි හා කෙටි)' },
+  { id: 'raw_neutral', label: 'Raw Standard (සාමාන්‍ය කියවීම)' }
+];
+
+const VOICE_STYLE_IDS = new Set(VOICE_STYLE_PRESETS.map(s => s.id));
+
+const VOICE_QUALITY_OPTIONS = [
+  { id: 'flash_hd', label: 'Gemini 2.5 Flash HD (⚡ වේගවත් + ස්වභාවික)', models: ['gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'] },
+  { id: 'pro_studio', label: 'Gemini 2.5 Pro Studio (✨ උපරිම ස්වභාවික Studio Quality)', models: ['gemini-2.5-pro-preview-tts', 'gemini-2.5-flash-preview-tts'] }
+];
+
+function resolveGeminiVoiceName(input, fallback = 'Leda') {
+  const clean = String(input || '').trim();
+  if (!clean) return fallback;
+  const hit = GEMINI_VOICE_BY_LOWER.get(clean.toLowerCase());
+  return hit ? hit.name : fallback;
+}
+
+function resolveVoiceStylePreset(input, aiPersona = '') {
+  const clean = String(input || '').trim().toLowerCase();
+  if (clean && VOICE_STYLE_IDS.has(clean)) return clean;
+  const persona = String(aiPersona || '').toUpperCase();
+  if (persona === 'LUXURY_EXECUTIVE') return 'luxury_calm';
+  if (persona === 'ENERGETIC_SALES') return 'cheerful_sales';
+  if (persona === 'DIRECT_CRISP') return 'crisp_clear';
+  return 'super_natural';
+}
+
+function resolveGeminiTtsModels(voiceTtsQuality = 'flash_hd') {
+  if (String(voiceTtsQuality || '').trim().toLowerCase() === 'pro_studio') {
+    return ['gemini-2.5-pro-preview-tts', 'gemini-2.5-flash-preview-tts'];
+  }
+  return ['gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'];
+}
+
+function buildNaturalTtsPrompt(speechText, { speechLang = 'si', voiceStyle = 'super_natural', aiPersona = '' } = {}) {
+  const text = String(speechText || '').trim();
+  if (!text) return '';
+  const style = resolveVoiceStylePreset(voiceStyle, aiPersona);
+  if (style === 'raw_neutral') return text;
+
+  const langHint = speechLang === 'si'
+    ? 'native Sri Lankan Sinhala speaker'
+    : (speechLang === 'ta' ? 'native Sri Lankan Tamil speaker' : 'natural warm English speaker');
+
+  const styleCues = {
+    super_natural: `Speak like a real, friendly ${langHint} sending a genuine WhatsApp voice note with warm conversational rhythm, natural micro-pauses at commas, and a gentle welcoming smile`,
+    warm_caring: `Speak as a deeply warm, caring, attentive ${langHint} customer support friend with soft reassuring inflection and natural breathing pauses`,
+    cheerful_sales: `Speak as an upbeat, smiling, enthusiastically helpful ${langHint} store advisor with lively warmth and smooth natural cadence`,
+    luxury_calm: `Speak as a poised, unhurried, refined luxury concierge ${langHint} with smooth velvet resonance and calm warmth`,
+    crisp_clear: `Speak as a helpful, polite, articulate ${langHint} specialist at an easy conversational pace with crisp clear pronunciation`
+  };
+
+  const cue = styleCues[style] || styleCues.super_natural;
+  return `${cue}:\n${text}`;
+}
+
+function buildTtsCacheKey(speechText, voiceProfile = 'Leda', provider = 'gemini_first', langCode = '', variantTag = '') {
   const normalized = String(speechText || '')
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ');
   const langSuffix = langCode ? `|${String(langCode).trim().toLowerCase()}` : '';
+  const varSuffix = variantTag ? `|${String(variantTag).trim().toLowerCase()}` : '';
   return crypto
     .createHash('sha256')
-    .update(`${String(provider || 'gemini_first')}|${String(voiceProfile || 'Leda')}|${normalized}${langSuffix}`)
+    .update(`${String(provider || 'gemini_first')}|${String(voiceProfile || 'Leda')}|${normalized}${langSuffix}${varSuffix}`)
     .digest('hex');
 }
 
@@ -382,6 +483,13 @@ function getApiHealthSnapshot(pooledKeys = [], keyCooldowns = new Map(), modelUn
 }
 
 module.exports = {
+  GEMINI_VOICES,
+  VOICE_STYLE_PRESETS,
+  VOICE_QUALITY_OPTIONS,
+  resolveGeminiVoiceName,
+  resolveVoiceStylePreset,
+  resolveGeminiTtsModels,
+  buildNaturalTtsPrompt,
   buildTtsCacheKey,
   getCachedTtsOgg,
   setCachedTtsOgg,

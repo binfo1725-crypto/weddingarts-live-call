@@ -1,10 +1,11 @@
-const CACHE_NAME = 'omnisix-pwa-v27';
+const CACHE_NAME = 'omnisix-pwa-v28';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/app-icon.png',
   '/app-icon-round.png',
   '/pro-theme.css',
   '/pro-ui.js',
+  '/gemini-voices-ui.js',
   '/whatzi_theme.css',
   '/whatzi_suite.css',
   '/mobile-fix.css',

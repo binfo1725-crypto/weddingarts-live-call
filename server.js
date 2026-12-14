@@ -146,6 +146,13 @@ const { registerNextGenAiRoutes } = require('./routes/nextGenAi.js');
 const { transcodeToGeminiWav16k, transcodeToWhatsAppOggOpus } = require('./audioTranscoder.js');
 const voiceUpgradeEngine = require('./voiceUpgradeEngine.js');
 const {
+  GEMINI_VOICES,
+  VOICE_STYLE_PRESETS,
+  VOICE_QUALITY_OPTIONS,
+  resolveGeminiVoiceName,
+  resolveVoiceStylePreset,
+  resolveGeminiTtsModels,
+  buildNaturalTtsPrompt,
   buildTtsCacheKey,
   getCachedTtsOgg,
   setCachedTtsOgg,
@@ -206,8 +213,7 @@ const GEMINI_TEXT_MODELS = [
 const modelUnavailableUntil = new Map(); // model -> epoch ms (skip 404 models for 30m)
 const GEMINI_TTS_MODELS = [
   'gemini-2.5-flash-preview-tts',
-  'gemini-3.8-flash-tts',
-  'gemini-3.8-flash-lite-tts'
+  'gemini-2.5-pro-preview-tts'
 ];
 const VOICE_NAME = 'Leda'; // Exact soft, youthful, warm female voice profile from the app
 
@@ -3792,10 +3798,68 @@ app.post('/api/admin/tts-cache/clear', requireAdminAuth, (req, res) => {
   res.json({ ok: true, cacheStats });
 });
 
+app.get('/api/voices', (req, res) => {
+  res.json({
+    ok: true,
+    voices: GEMINI_VOICES,
+    styles: VOICE_STYLE_PRESETS,
+    qualities: VOICE_QUALITY_OPTIONS,
+    defaultVoice: VOICE_NAME
+  });
+});
+
+app.post('/api/voice/preview', requireSessionAuth, async (req, res) => {
+  try {
+    const start = Date.now();
+    const { voice, voiceStyle, voiceTtsQuality, lang = 'si', text, businessId } = req.body || {};
+    const bId = (!isTenantReq(req) && businessId) ? businessId : resolveReqBusinessId(req);
+    const activeBiz = db.getAllBusinesses().find(b => b.id === bId) || db.getActiveBusiness();
+    const settings = (activeBiz && db.getTenantSettings(activeBiz.id)) || db.getSettings();
+
+    const resolvedVoice = resolveGeminiVoiceName(voice || settings?.voiceProfile || activeBiz?.voice || VOICE_NAME, VOICE_NAME);
+    const resolvedStyle = resolveVoiceStylePreset(voiceStyle || settings?.voiceStyle, settings?.aiPersona);
+    const resolvedQuality = (voiceTtsQuality || settings?.voiceTtsQuality) === 'pro_studio' ? 'pro_studio' : 'flash_hd';
+    const langCode = normalizeSpeechLang(lang, text || '');
+    const storeLabel = String(activeBiz?.name || 'OmniSix AI').trim();
+
+    const defaultSamples = {
+      si: `ආයුබෝවන්! ${storeLabel} වෙත සාදරයෙන් පිළිගන්නවා. ඔයාට අද මගෙන් මොනවගේ උදව්වක්ද ඕනේ?`,
+      en: `Hi there! Welcome to ${storeLabel}. How can I help you today?`,
+      ta: `வணக்கம்! ${storeLabel} உங்களை அன்புடன் வரவேற்கிறது. இன்று நான் உங்களுக்கு எப்படி உதவ முடியும்?`
+    };
+    const sampleText = String(text || '').trim().slice(0, 320) || defaultSamples[langCode] || defaultSamples.si;
+
+    const previewSettings = {
+      ...settings,
+      voiceProfile: resolvedVoice,
+      voiceStyle: resolvedStyle,
+      voiceTtsQuality: resolvedQuality
+    };
+    const tenantKeys = collectTenantGeminiKeys(settings, activeBiz);
+    const ttsRes = await synthesizeVoiceAudio(sampleText, resolvedVoice, tenantKeys, previewSettings, langCode);
+
+    res.json({
+      ok: true,
+      voice: resolvedVoice,
+      voiceStyle: resolvedStyle,
+      voiceTtsQuality: resolvedQuality,
+      lang: langCode,
+      sampleText,
+      audioBase64: ttsRes?.audioBase64 || null,
+      mimeType: ttsRes?.mimeType || 'audio/wav',
+      provider: ttsRes?.provider || 'none',
+      cached: Boolean(ttsRes?.cached),
+      latencyMs: Date.now() - start
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err?.message || 'Voice preview failed' });
+  }
+});
+
 app.post('/api/admin/simulate-voice', requireSessionAuth, async (req, res) => {
   try {
     const start = Date.now();
-    const { text, voice, businessId } = req.body || {};
+    const { text, voice, voiceStyle, voiceTtsQuality, businessId } = req.body || {};
     const prompt = String(text || '').trim();
     if (!prompt) {
       return res.status(400).json({ ok: false, error: 'Simulation prompt text is required' });
@@ -3803,6 +3867,15 @@ app.post('/api/admin/simulate-voice', requireSessionAuth, async (req, res) => {
     const bId = (!isTenantReq(req) && businessId) ? businessId : resolveReqBusinessId(req);
     const activeBiz = db.getAllBusinesses().find(b => b.id === bId) || db.getActiveBusiness();
     const settings = (activeBiz && db.getTenantSettings(activeBiz.id)) || db.getSettings();
+    const resolvedVoice = resolveGeminiVoiceName(voice || settings?.voiceProfile || activeBiz?.voice || VOICE_NAME, VOICE_NAME);
+    const resolvedStyle = resolveVoiceStylePreset(voiceStyle || settings?.voiceStyle, settings?.aiPersona);
+    const resolvedQuality = (voiceTtsQuality || settings?.voiceTtsQuality) === 'pro_studio' ? 'pro_studio' : 'flash_hd';
+    const simSettings = {
+      ...settings,
+      voiceProfile: resolvedVoice,
+      voiceStyle: resolvedStyle,
+      voiceTtsQuality: resolvedQuality
+    };
     const simSess = {
       storeName: activeBiz?.name || 'OmniSix AI',
       businessId: activeBiz?.id || null,
@@ -3819,13 +3892,16 @@ app.post('/api/admin/simulate-voice', requireSessionAuth, async (req, res) => {
       history: []
     };
     const aiReply = await getGeminiReply(prompt, simSess);
-    const speechText = sanitizeForSpeech(aiReply);
-    const chosenVoice = voice || settings?.voiceProfile || activeBiz?.voice || VOICE_NAME;
-    const ttsRes = await synthesizeVoiceAudio(aiReply, chosenVoice, simSess.apiKey, settings);
+    const detectedSimLang = LanguageDetectionEngine.detectLanguage(aiReply || prompt, []);
+    const speechText = sanitizeForSpeech(aiReply, detectedSimLang);
+    const ttsRes = await synthesizeVoiceAudio(aiReply, resolvedVoice, simSess.apiKeys, simSettings, detectedSimLang);
     res.json({
       ok: true,
       aiReply,
       speechText,
+      voice: resolvedVoice,
+      voiceStyle: resolvedStyle,
+      voiceTtsQuality: resolvedQuality,
       audioBase64: ttsRes?.audioBase64 || null,
       mimeType: ttsRes?.mimeType || 'audio/wav',
       provider: ttsRes?.provider || (ttsRes?.isGemini ? 'gemini' : 'none'),
@@ -5953,6 +6029,7 @@ app.get('/call', (req, res) => {
 app.post('/api/chat', chatApiLimiter, async (req, res) => {
   const { sessionId, message, businessId, storeName, skipAudio } = req.body || {};
   const targetBiz = (businessId && db.getBusiness(businessId)) || db.getActiveBusiness();
+  const bizSettings = (targetBiz && db.getTenantSettings(targetBiz.id)) || db.getSettings();
   const sid = sessionId || ('web_' + Date.now());
   let sess = sessions.get(sid);
   if (!sess) {
@@ -5960,7 +6037,7 @@ app.post('/api/chat', chatApiLimiter, async (req, res) => {
       businessId: targetBiz.id,
       customerName: 'Customer',
       storeName: storeName || targetBiz.name,
-      voice: VOICE_NAME,
+      voice: resolveGeminiVoiceName(bizSettings?.voiceProfile || targetBiz?.voice || VOICE_NAME, VOICE_NAME),
       apiKey: DEFAULT_GEMINI_API_KEY,
       isVoiceCall: false,
       isWhatsApp: true,
@@ -5974,8 +6051,7 @@ app.post('/api/chat', chatApiLimiter, async (req, res) => {
   try {
     const aiReply = await getGeminiReply(message, sess);
     checkForOrderTag(aiReply, sess, sid);
-    const audioResult = skipAudio ? { audioBase64: null, mimeType: null, isGemini: false } : await synthesizeVoiceAudio(aiReply, sess.voice, sess.apiKey);
-    const bizSettings = db.getTenantSettings(targetBiz.id) || db.getSettings();
+    const audioResult = skipAudio ? { audioBase64: null, mimeType: null, isGemini: false } : await synthesizeVoiceAudio(aiReply, sess.voice, sess.apiKey, bizSettings);
     const quickButtons = waEngine.resolveAgentQuickButtons(bizSettings);
 
     res.json({
@@ -6108,11 +6184,12 @@ wss.on('connection', (browserWs, req) => {
 
   db.recordLiveCall();
   const activeBiz = db.getActiveBusiness();
+  const bizSettings = (activeBiz && db.getTenantSettings(activeBiz.id)) || db.getSettings();
   const sessionId = url.searchParams.get('s');
   const customerName = url.searchParams.get('n') || 'Customer';
   const paramStore = url.searchParams.get('store');
   const storeName = (paramStore && paramStore !== 'WEDDING ARTS') ? paramStore : activeBiz.name;
-  const voice = url.searchParams.get('v') || VOICE_NAME;
+  const voice = resolveGeminiVoiceName(url.searchParams.get('v') || bizSettings?.voiceProfile || activeBiz?.voice || VOICE_NAME, VOICE_NAME);
 
   let sess = sessions.get(sessionId);
   if (!sess) {
@@ -6150,7 +6227,7 @@ wss.on('connection', (browserWs, req) => {
       const currentBiz = db.getActiveBusiness();
       const welcomeStore = sess.storeName || currentBiz.name;
       const welcomeText = currentBiz.welcomeMessage || `ආයුබෝවන්! ${welcomeStore} වෙත සාදරයෙන් පිළිගන්නවා. මම කොහොමද ඔබට උදව් කරන්න පුළුවන්?`;
-      const audioResult = await synthesizeVoiceAudio(welcomeText, sess.voice, sess.apiKey);
+      const audioResult = await synthesizeVoiceAudio(welcomeText, sess.voice, sess.apiKey, bizSettings);
       safeSend(browserWs, JSON.stringify({
         type: 'ai_speech',
         text: welcomeText,
@@ -6190,7 +6267,7 @@ wss.on('connection', (browserWs, req) => {
 
         checkForOrderTag(aiReply, sess, sessionId);
 
-        const audioResult = await synthesizeVoiceAudio(aiReply, sess.voice, sess.apiKey);
+        const audioResult = await synthesizeVoiceAudio(aiReply, sess.voice, sess.apiKey, bizSettings, msg.lang || '');
 
         safeSend(browserWs, JSON.stringify({
           type: 'ai_speech',
@@ -6207,7 +6284,7 @@ wss.on('connection', (browserWs, req) => {
       const softReply = 'සමාවෙන්න, මට පැහැදිලි වුණේ නෑ. ඔබට අවශ්‍ය දේ නැවත කියන්න පුළුවන්ද?';
       let audioResult = { audioBase64: null, mimeType: 'audio/wav', isGemini: false };
       try {
-        audioResult = await synthesizeVoiceAudio(softReply, sess ? sess.voice : VOICE_NAME, sess ? sess.apiKey : null);
+        audioResult = await synthesizeVoiceAudio(softReply, sess ? sess.voice : voice, sess ? sess.apiKey : null, bizSettings);
       } catch (audioErr) {}
 
       safeSend(browserWs, JSON.stringify({
@@ -6430,21 +6507,21 @@ async function getGeminiReply(userMessage, sess, userLang) {
   } else if (isVoiceReplyMode) {
     const langMode = settings.languageReplyMode || 'smart_match';
     if (langMode === 'english_only' || (langMode === 'smart_match' && detectedLang === 'English')) {
-      turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Your reply will be sent as a WhatsApp voice note! Listen carefully to any attached customer audio and answer their EXACT spoken question using accurate details & prices from the OFFICIAL MASTER DATASET in fluent, natural spoken English. Keep it warm and concise (2–3 short spoken sentences, <= 55 words). Do NOT use markdown (*, \`, •), bullet lists, URLs, or generic greetings if they asked a specific question!]`;
-      initialModelAck = `Understood. I represent ${storeName} and will answer the customer's exact spoken question concisely in natural spoken English with 100% accurate dataset details and no markdown.`;
+      turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Your reply will be sent as a real WhatsApp voice note! Listen carefully to any attached customer audio and answer their EXACT spoken question using accurate details & prices from the OFFICIAL MASTER DATASET in warm, friendly, everyday spoken English with natural comma pauses. Keep it concise (2–3 short conversational sentences, <= 55 words). Avoid stiff written jargon, markdown (*, \`, •), bullet lists, URLs, or generic greetings if they asked a specific question!]`;
+      initialModelAck = `Understood. I represent ${storeName} and will answer the customer's exact spoken question concisely in warm, natural everyday spoken English with 100% accurate dataset details and no markdown.`;
     } else if (langMode === 'smart_match' && detectedLang === 'AudioMatch') {
       turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Carefully listen to the attached customer audio recording and identify what language the customer is speaking in! CRITICAL LANGUAGE RULE:
-- If the customer speaks Sinhala (සිංහල), you MUST reply strictly in natural spoken Sinhala Unicode script (සිංහල අකුරින් පමණි — NEVER reply in English or Latin Singlish)!
-- If the customer speaks Tamil (தமிழ்), you MUST reply strictly in natural spoken Tamil Unicode script (தமிழ் எழுத்துகளில் மட்டுமே)!
+- If the customer speaks Sinhala (සිංහල), you MUST reply strictly in warm, everyday conversational spoken Sinhala Unicode script (සිංහල කටවහරින් — NEVER textbook/written prose, English, or Latin Singlish)!
+- If the customer speaks Tamil (தமிழ்), you MUST reply strictly in warm, everyday spoken Tamil Unicode script (பேச்சுத் தமிழ் எழுத்துகளில் மட்டுமே)!
 - Reply in English ONLY if the customer actually spoke English in the audio!
-Keep your spoken answer warm, accurate to the OFFICIAL MASTER DATASET, and concise (2-3 short spoken sentences, <= 55 words, no markdown *, \`, •, URLs, or bullet lists).]`;
-      initialModelAck = `තේරුණා. මම හඬ පටයට හොඳින් සවන් දී පාරිභෝගිකයා කතා කළ භාෂාවෙන්ම (සිංහලෙන් කතා කළේ නම් සිංහල අකුරින්ම, දෙමළ නම් දෙමළෙන්ම, English නම් English වලින්ම) නිල Dataset විස්තර මත පදනම්ව කෙටියෙන් පිළිතුරු දෙන්නම්.`;
+Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL MASTER DATASET, and concise (2-3 short conversational sentences, <= 55 words, no markdown *, \`, •, URLs, or bullet lists).]`;
+      initialModelAck = `තේරුණා. මම හඬ පටයට හොඳින් සවන් දී පාරිභෝගිකයා කතා කළ භාෂාවෙන්ම (සිංහලෙන් කතා කළේ නම් ස්වභාවික සිංහල කටවහරින්ම, දෙමළ නම් දෙමළෙන්ම, English නම් English වලින්ම) නිල Dataset විස්තර මත පදනම්ව කෙටියෙන් පිළිතුරු දෙන්නම්.`;
     } else if (langMode === 'tamil_only' || (langMode === 'smart_match' && (detectedLang === 'Tamil' || detectedLang === 'Tanglish'))) {
-      turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Your reply will be sent as a WhatsApp voice note! Listen carefully to any attached customer audio and answer their EXACT spoken question using accurate details & prices from the OFFICIAL MASTER DATASET strictly in natural Tamil Unicode script (தமிழ் எழுத்துகளில் — NEVER Tanglish). Keep it warm and concise (2–3 short spoken sentences, <= 55 words). Do NOT use markdown (*, \`, •), bullet lists, URLs, or generic greetings if they asked a specific question!]`;
-      initialModelAck = `புரிந்தது. உத்தியோகபூர்வ Dataset விபரங்களின்படி வாடிக்கையாளரின் கேள்விக்கு சுருக்கமாகவும் இயல்பாகவும் தமிழ் எழுத்துகளில் மட்டுமே பதிலளிப்பேன்.`;
+      turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Your reply will be sent as a real WhatsApp voice note! Listen carefully to any attached customer audio and answer their EXACT spoken question using accurate details & prices from the OFFICIAL MASTER DATASET strictly in warm, everyday spoken Tamil Unicode script (பேச்சுத் தமிழ் எழுத்துகளில் — NEVER Tanglish or stiff written Tamil) with natural comma pauses. Keep it concise (2–3 short spoken sentences, <= 55 words). Do NOT use markdown (*, \`, •), bullet lists, URLs, or generic greetings if they asked a specific question!]`;
+      initialModelAck = `புரிந்தது. உத்தியோகபூர்வ Dataset விபரங்களின்படி வாடிக்கையாளரின் கேள்விக்கு சுருக்கமாகவும் இயல்பான பேச்சுத் தமிழிலும் மட்டுமே பதிலளிப்பேன்.`;
     } else {
-      turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Your reply will be sent as a WhatsApp voice note! Listen carefully to any attached customer audio and answer their EXACT spoken question using accurate details & prices from the OFFICIAL MASTER DATASET strictly in natural spoken Sinhala Unicode script (සිංහල අකුරින් — NEVER Latin Singlish, so Gemini TTS pronounces Sinhala naturally). Keep it warm and concise (2–3 short spoken sentences, <= 55 words). Do NOT use markdown (*, \`, •), bullet lists, URLs, or generic greetings if they asked a specific question!]`;
-      initialModelAck = `තේරුණා. මම ${storeName} වෙනුවෙන් නිල Dataset එකේ ඇති නිවැරදිම මිල ගණන් සහ විස්තර මත පදනම්ව, පාරිභෝගිකයාගේ ප්‍රශ්නයට ස්වභාවික සිංහල අකුරින් කෙටි වාක්‍ය 2-3කින් පැහැදිලිව පිළිතුරු දෙන්නම්.`;
+      turnInstruction = `\n[SPOKEN VOICE REPLY MODE: Your reply will be sent as a real WhatsApp voice note! Listen carefully to any attached customer audio and answer their EXACT spoken question using accurate details & prices from the OFFICIAL MASTER DATASET strictly in warm, everyday conversational spoken Sinhala Unicode script (සිංහල කටවහරින් — NEVER textbook style, English, or Latin Singlish). Use gentle commas for natural breathing pauses and keep it concise (2–3 short spoken sentences, <= 55 words). Do NOT use markdown (*, \`, •), bullet lists, URLs, or generic greetings if they asked a specific question!]`;
+      initialModelAck = `තේරුණා. මම ${storeName} වෙනුවෙන් නිල Dataset එකේ ඇති නිවැරදිම මිල ගණන් සහ විස්තර මත පදනම්ව, පාරිභෝගිකයාගේ ප්‍රශ්නයට ස්වභාවික සිංහල කටවහරින් කෙටි වාක්‍ය 2-3කින් හිතවත්ව පිළිතුරු දෙන්නම්.`;
     }
   } else {
     // WhatsApp & Text Chat Dynamic Matching (Quad-Language: Sinhala, Singlish, English, Tamil)
@@ -6704,22 +6781,31 @@ function sanitizeForSpeech(text, targetLang = '') {
     .replace(/\/[-=]/g, '')
     .replace(/["“”'‘]/g, '');
 
+  // Turn line breaks into natural pauses and make Sri Lankan phone numbers + 24/7 speak cleanly
+  s = s
+    .replace(/([^\n.!?])\r?\n+/g, '$1. ')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\b(07\d)(\d{3})(\d{4})\b/g, '$1, $2, $3');
+
   const speechLang = normalizeSpeechLang(targetLang, s);
 
   if (speechLang === 'si') {
     s = s
+      .replace(/24\s*\/\s*7/g, 'පැය විසිහතරම')
       .replace(/Rs\.?\s*([0-9,]+)/gi, 'රුපියල් $1 ')
       .replace(/රු\.?\s*([0-9,]+)/g, 'රුපියල් $1 ')
       .replace(/\bLKR\b/gi, 'රුපියල් ')
       .replace(/\bCOD\b/gi, 'කෑෂ් ඔන් ඩිලිවරි ');
   } else if (speechLang === 'ta') {
     s = s
+      .replace(/24\s*\/\s*7/g, 'இருபத்தி நான்கு மணி நேரமும்')
       .replace(/Rs\.?\s*([0-9,]+)/gi, 'ரூபாய் $1 ')
       .replace(/රු\.?\s*([0-9,]+)/g, 'ரூபாய் $1 ')
       .replace(/\bLKR\b/gi, 'ரூபாய் ')
       .replace(/\bCOD\b/gi, 'கேஷ் ஆன் டெலிவரி ');
   } else {
     s = s
+      .replace(/24\s*\/\s*7/g, '24 hours a day')
       .replace(/Rs\.?\s*([0-9,]+)/gi, '$1 Rupees ')
       .replace(/\bLKR\b/gi, 'Rupees ')
       .replace(/\bCOD\b/gi, 'Cash on Delivery ');
@@ -6814,17 +6900,45 @@ async function ensureSpokenScriptForLang(speechText, speechLang, keysToTry = [])
   return clean;
 }
 
+async function requestGeminiTtsAudio(model, key, promptText, voice) {
+  const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
+  const payload = {
+    contents: [{ role: 'user', parts: [{ text: promptText }] }],
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName: voice }
+        }
+      }
+    }
+  };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': key
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(35000)
+  });
+  return res.json();
+}
+
 async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSettings = null, targetLang = '') {
   const ttsStart = Date.now();
   const speechLang = normalizeSpeechLang(targetLang, text);
   let speechText = sanitizeForSpeech(text, speechLang);
   if (!speechText) return { audioBase64: null, mimeType: 'audio/wav', isGemini: false, provider: 'none', cached: false };
 
-  const voice = preferredVoice || VOICE_NAME;
   const settings = tenantSettings || db.getSettings();
+  const voice = resolveGeminiVoiceName(preferredVoice || settings.voiceProfile || VOICE_NAME, VOICE_NAME);
+  const voiceStyle = resolveVoiceStylePreset(settings.voiceStyle, settings.aiPersona);
+  const voiceTtsQuality = settings.voiceTtsQuality === 'pro_studio' ? 'pro_studio' : 'flash_hd';
   const ttsProviderMode = settings.ttsProvider || 'gemini_first';
   const cacheEnabled = settings.ttsCacheEnabled !== false;
-  const cacheKey = cacheEnabled ? buildTtsCacheKey(speechText, voice, ttsProviderMode, speechLang) : '';
+  const variantTag = `${voiceStyle}|${voiceTtsQuality}`;
+  const cacheKey = cacheEnabled ? buildTtsCacheKey(speechText, voice, ttsProviderMode, speechLang, variantTag) : '';
 
   if (cacheEnabled && cacheKey) {
     const cachedHit = getCachedTtsOgg(cacheKey);
@@ -6835,7 +6949,7 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
         provider: 'cache',
         status: 'cached',
         latencyMs: Date.now() - ttsStart,
-        summary: `Cache hit (${cachedHit.buffer.length}B OGG): ${speechText.slice(0, 70)}`
+        summary: `Cache hit (${voice}/${voiceStyle}, ${cachedHit.buffer.length}B OGG): ${speechText.slice(0, 60)}`
       });
       return {
         audioBase64: cachedHit.audioBase64,
@@ -6859,6 +6973,12 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
     speechText = sanitizeForSpeech(convertedText, speechLang) || convertedText;
   }
 
+  const directedPrompt = buildNaturalTtsPrompt(speechText, {
+    speechLang,
+    voiceStyle,
+    aiPersona: settings.aiPersona
+  });
+  const ttsModels = resolveGeminiTtsModels(voiceTtsQuality);
   const providerOrder = getTtsProviderOrder(ttsProviderMode);
 
   for (const prov of providerOrder) {
@@ -6904,34 +7024,12 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
       continue;
     }
 
-    // Primary Gemini Voice AI Engine
-    for (const model of GEMINI_TTS_MODELS) {
+    // Primary Gemini Voice AI Engine (All 30 Studio Voices + Natural Director Prompting)
+    for (const model of ttsModels) {
       if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
       for (const key of keysToTry) {
-        const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
-        const payload = {
-          contents: [{ role: 'user', parts: [{ text: speechText }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: voice }
-              }
-            }
-          }
-        };
-
         try {
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': key
-            },
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(35000)
-          });
-          const data = await res.json();
+          let data = await requestGeminiTtsAudio(model, key, directedPrompt, voice);
           if (data.error) {
             console.warn(`[Gemini TTS] ${model} failed (${data.error.code}): ${data.error.message}`);
             if (data.error.code === 404 || data.error.status === 'NOT_FOUND') {
@@ -6947,7 +7045,18 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
             }
             continue;
           }
-          const inlinePart = (data?.candidates?.[0]?.content?.parts || []).find(p => p && p.inlineData && p.inlineData.data)?.inlineData;
+
+          let inlinePart = (data?.candidates?.[0]?.content?.parts || []).find(p => p && p.inlineData && p.inlineData.data)?.inlineData;
+          // Resilience safeguard: if style cue yielded no audio, retry once with plain speechText
+          if (!inlinePart?.data && directedPrompt !== speechText) {
+            const plainData = await requestGeminiTtsAudio(model, key, speechText, voice).catch(() => null);
+            const plainPart = (plainData?.candidates?.[0]?.content?.parts || []).find(p => p && p.inlineData && p.inlineData.data)?.inlineData;
+            if (plainPart?.data) {
+              data = plainData;
+              inlinePart = plainPart;
+            }
+          }
+
           const rawAudioData = inlinePart?.data;
           if (rawAudioData) {
             let finalBase64 = rawAudioData;
@@ -6989,9 +7098,9 @@ async function synthesizeVoiceAudio(text, preferredVoice, sessionKey, tenantSett
               provider: 'gemini',
               status: 'ok',
               latencyMs: Date.now() - ttsStart,
-              summary: `Gemini ${voice} Voice (${finalBase64.length} b64)`
+              summary: `Gemini ${voice} [${voiceStyle}] (${finalBase64.length} b64)`
             });
-            console.log(`[Gemini TTS] ✅ Successfully generated genuine Gemini ${voice} Voice (${finalBase64.length} chars, ${finalMime}) via ${model}`);
+            console.log(`[Gemini TTS] ✅ Successfully generated genuine Gemini ${voice} [${voiceStyle}] Voice (${finalBase64.length} chars, ${finalMime}) via ${model}`);
             return { audioBase64: finalBase64, mimeType: finalMime, isGemini: true, provider: 'gemini', cached: false };
           }
           const finReason = data?.candidates?.[0]?.finishReason || 'NO_AUDIO';

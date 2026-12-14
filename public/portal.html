@@ -4119,12 +4119,13 @@ table tr:hover td {
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
           <div class="form-group">
-            <label class="form-label">Voice Profile (Gemini Voice)</label>
+            <label class="form-label">Voice Profile (All 30 Google Gemini Studio Voices)</label>
             <select id="setting-voice-profile" class="form-select">
-              <option value="Leda">Google Gemini Leda HD (Warm Female)</option>
-              <option value="Aoede">Google Gemini Aoede (Breezy Professional)</option>
-              <option value="Kore">Google Gemini Kore (Firm & Calm)</option>
-              <option value="Puck">Google Gemini Puck (Youthful & Energetic)</option>
+              <option value="Sulafat">Sulafat — Warm & Friendly Natural (⭐ Recommended)</option>
+              <option value="Leda" selected>Leda — Youthful & Soft Natural (⭐ Recommended)</option>
+              <option value="Aoede">Aoede — Breezy & Conversational (⭐ Recommended)</option>
+              <option value="Kore">Kore — Firm & Confident</option>
+              <option value="Puck">Puck — Upbeat & Youthful</option>
             </select>
           </div>
           <div class="form-group">
@@ -4136,6 +4137,42 @@ table tr:hover td {
               <option value="text">Text Only (Voice Note අක්‍රිය කරන්න - Text පමණි)</option>
             </select>
           </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px;">
+          <div class="form-group">
+            <label class="form-label">✨ Voice Delivery Style (කතා විලාසය - Natural Expressiveness)</label>
+            <select id="setting-voice-style" class="form-select">
+              <option value="super_natural" selected>Super-Natural Human (⭐ ස්වභාවික හිතවත් කතා විලාසය)</option>
+              <option value="warm_caring">Warm & Caring (සෙනෙහෙවන්ත හා මෘදු)</option>
+              <option value="cheerful_sales">Cheerful & Energetic (ප්‍රබෝධමත් අලෙවිකරණ)</option>
+              <option value="luxury_calm">Luxury & Refined (උසස් හා සන්සුන්)</option>
+              <option value="crisp_clear">Crisp & Concise (පැහැදිලි හා කෙටි)</option>
+              <option value="raw_neutral">Raw Standard (සාමාන්‍ය කියවීම)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">🎛️ Gemini Voice Quality Engine</label>
+            <select id="setting-voice-tts-quality" class="form-select">
+              <option value="flash_hd" selected>Gemini 2.5 Flash HD (⚡ වේගවත් + ස්වභාවික)</option>
+              <option value="pro_studio">Gemini 2.5 Pro Studio (✨ උපරිම ස්වභාවික Studio Quality)</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="background:#07080c;border:1px solid rgba(16,185,129,0.28);border-radius:12px;padding:12px 14px;margin-top:8px;margin-bottom:10px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <span style="font-size:0.82rem;font-weight:700;color:#34d399;">🎧 1-Click Live Voice Preview (හඬ පරීක්ෂා කරන්න)</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <select id="setting-voice-preview-lang" class="form-select" style="width:auto;min-width:115px;padding:6px 10px;font-size:0.8rem;">
+                <option value="si" selected>🇱🇰 සිංහල</option>
+                <option value="en">🇬🇧 English</option>
+                <option value="ta">🇱🇰 தமிழ்</option>
+              </select>
+              <button type="button" id="btn-preview-voice" class="btn-secondary" style="padding:7px 14px;font-size:0.8rem;" onclick="window.GeminiVoicesUI && window.GeminiVoicesUI.previewVoice()">🔊 Preview Voice</button>
+            </div>
+          </div>
+          <div id="voice-preview-player-wrap" style="display:none;margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);"></div>
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px;">
@@ -8284,7 +8321,15 @@ async function loadSettingsForm() {
       syncDeliveryDetailsUi(s.isDeliveryDetailsEnabled !== false);
       document.getElementById('setting-ai-name').value = s.aiName || 'Nethmi';
       document.getElementById('setting-ai-persona').value = s.aiPersona || 'FRIENDLY_CUSTOMER_CARE';
-      document.getElementById('setting-voice-profile').value = s.voiceProfile || 'Leda';
+      const voiceProfileSel = document.getElementById('setting-voice-profile');
+      if (voiceProfileSel) {
+        if (window.GeminiVoicesUI) window.GeminiVoicesUI.populateVoiceSelect(voiceProfileSel, s.voiceProfile || 'Leda');
+        else voiceProfileSel.value = s.voiceProfile || 'Leda';
+      }
+      const voiceStyleEl = document.getElementById('setting-voice-style');
+      if (voiceStyleEl) voiceStyleEl.value = s.voiceStyle || 'super_natural';
+      const voiceQualityEl = document.getElementById('setting-voice-tts-quality');
+      if (voiceQualityEl) voiceQualityEl.value = s.voiceTtsQuality || 'flash_hd';
       const voiceModeEl = document.getElementById('setting-voice-reply-mode');
       if (voiceModeEl) voiceModeEl.value = s.voiceReplyMode || 'auto';
       document.getElementById('setting-mute-duration').value = s.humanTakeoverDurationMinutes || 30;
@@ -8380,6 +8425,8 @@ async function saveSettings(e) {
     aiName: document.getElementById('setting-ai-name').value,
     aiPersona: document.getElementById('setting-ai-persona').value,
     voiceProfile: document.getElementById('setting-voice-profile').value,
+    voiceStyle: document.getElementById('setting-voice-style')?.value || 'super_natural',
+    voiceTtsQuality: document.getElementById('setting-voice-tts-quality')?.value || 'flash_hd',
     voiceReplyMode: document.getElementById('setting-voice-reply-mode')?.value || 'auto',
     humanTakeoverDurationMinutes: parseInt(document.getElementById('setting-mute-duration').value) || 30,
     ...((typeof window.collectWorkingHoursPayload === 'function') ? window.collectWorkingHoursPayload() : {}),
@@ -10395,6 +10442,7 @@ if (typeof Notification !== 'undefined' && Notification.permission === 'default'
 }
 </script>
 <script src="/pro-ui.js?v=2"></script>
+<script src="/gemini-voices-ui.js?v=1"></script>
 <script src="/working-hours-ui.js?v=3"></script>
 <script src="/pwa-install.js?v=2"></script>
 <script src="/mobile-app-ui.js?v=4"></script>

@@ -166,6 +166,8 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'aiName',
   'assistantTitle',
   'voiceProfile',
+  'voiceStyle',
+  'voiceTtsQuality',
   'voiceReplyMode',
   'ttsProvider',
   'ttsCacheEnabled',
