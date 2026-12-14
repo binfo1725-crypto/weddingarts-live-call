@@ -822,4 +822,286 @@ html[data-pro-theme="light"] *::-webkit-scrollbar-thumb:hover {
     padding-right: 6px !important;
     padding-bottom: 28px !important;
   }
+
+  /* Single-row Crisp Top Navbar & No-Duplicate Sidebar Header on Desktop */
+  header.navbar,
+  #admin-header {
+    flex-wrap: nowrap !important;
+    height: 56px !important;
+    min-height: 56px !important;
+    max-height: 56px !important;
+    padding: 0 18px !important;
+    gap: 10px !important;
+  }
+
+  header.navbar .nav-left,
+  header.navbar .nav-right,
+  #admin-header .nav-left,
+  #admin-header .nav-right {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 8px !important;
+    min-width: 0 !important;
+  }
+
+  .sidebar .whatzi-sidebar-brand {
+    display: none !important;
+  }
+}
+
+/* ─── Executive UI Polish: Sidebar Tools, Quick Menu Popover, Contrast & Sparkline ─── */
+.sidebar-top-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sidebar-top-tools .whatzi-search-box {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+.sidebar.collapsed .sidebar-top-tools {
+  justify-content: center;
+}
+
+.sidebar.collapsed .sidebar-top-tools .whatzi-search-box {
+  display: none !important;
+}
+
+.nav-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.nav-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  color: #cbd5e1 !important;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.nav-more-btn:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #ffffff !important;
+}
+
+.nav-more-popover {
+  display: none;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 280px;
+  padding: 10px;
+  background: #12141c;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
+  z-index: 9999;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nav-more-popover.open {
+  display: flex;
+}
+
+.nav-more-item {
+  width: 100%;
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px !important;
+  border-radius: 9px !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  color: #e2e8f0 !important;
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  cursor: pointer;
+  text-align: left;
+}
+
+.nav-more-item:hover {
+  background: rgba(16, 185, 129, 0.12) !important;
+  border-color: rgba(16, 185, 129, 0.3) !important;
+  color: #ffffff !important;
+}
+
+.nav-more-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 2px 0;
+}
+
+/* Tabular Numerals & Dark-Mode Contrast Polish */
+.metric-value,
+#roi-weekly-chats,
+#roi-confirmed-orders,
+#roi-revenue,
+#roi-hours-saved {
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-card {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.metric-card:hover {
+  border-color: rgba(16, 185, 129, 0.38) !important;
+}
+
+#roi-conversion-rate {
+  background: rgba(16, 185, 129, 0.16) !important;
+  color: #34d399 !important;
+  border: 1px solid rgba(16, 185, 129, 0.34) !important;
+}
+
+html[data-pro-theme="light"] #roi-conversion-rate {
+  background: #ecfdf5 !important;
+  color: #059669 !important;
+  border-color: #a7f3d0 !important;
+}
+
+html[data-pro-theme="light"] .nav-more-btn {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+html[data-pro-theme="light"] .nav-more-popover {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16);
+}
+
+html[data-pro-theme="light"] .nav-more-item {
+  background: #f8fafc !important;
+  border-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+html[data-pro-theme="light"] .nav-more-divider {
+  background: #e2e8f0;
+}
+
+/* Executive Pulse + 7-Day Activity Sparkline */
+.exec-pulse-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  background: rgba(16, 18, 27, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin-bottom: 18px;
+}
+
+.exec-pulse-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.exec-pulse-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.exec-sparkline-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.exec-sparkline-caption {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.exec-sparkline {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 36px;
+}
+
+.exec-spark-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 28px;
+}
+
+.exec-spark-track {
+  width: 14px;
+  height: 22px;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.exec-spark-bar {
+  width: 100%;
+  border-radius: 3px;
+  transition: height 0.25s ease;
+}
+
+.exec-spark-bar.active {
+  background: linear-gradient(180deg, #34d399 0%, #059669 100%);
+}
+
+.exec-spark-bar.idle {
+  background: rgba(148, 163, 184, 0.25);
+}
+
+.exec-spark-label {
+  font-size: 0.62rem;
+  color: #94a3b8;
+  font-weight: 600;
+  line-height: 1;
+}
+
+html[data-pro-theme="light"] .exec-pulse-bar {
+  background: #ffffff;
+  border-color: #e2e8f0;
+}
+
+html[data-pro-theme="light"] .exec-pulse-pill {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #334155;
+}
+
+html[data-pro-theme="light"] .exec-spark-track {
+  background: #f1f5f9;
 }
