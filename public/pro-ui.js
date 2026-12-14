@@ -199,7 +199,7 @@
     if (!chartEl) return;
 
     const dayBuckets = [];
-    const now = new Date();
+    const now = (typeof window.getOmniSixSyncedNow === 'function') ? window.getOmniSixSyncedNow() : new Date();
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const mapByKey = new Map();
     for (let i = 6; i >= 0; i--) {

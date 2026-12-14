@@ -121,7 +121,14 @@ const {
   verifyTotpCode
 } = require('./securityHardening.js');
 const commerce = require('./commerceIntegrations.js');
-const { evaluateBusinessOpenStatus, buildWorkingHoursPromptBlock } = require('./workingHoursEngine.js');
+const {
+  evaluateBusinessOpenStatus,
+  buildWorkingHoursPromptBlock,
+  getLocalDateTimeSnapshot,
+  syncNetworkTime,
+  startAutoClockSync,
+  getClockSyncState
+} = require('./workingHoursEngine.js');
 const { AgentFleetManager } = require('./agentTeam.js');
 const agentFleet = new AgentFleetManager(db);
 const { ControlRoomEngine } = require('./controlRoom.js');
@@ -3936,7 +3943,24 @@ app.post('/api/settings', requireSessionAuth, (req, res) => {
   return res.json({ ok: true, settings: maskSettingsForClient(updatedSettings) });
 });
 
+app.get('/api/time/now', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const tz = String(req.query.tz || 'Asia/Colombo').trim() || 'Asia/Colombo';
+  const syncState = getClockSyncState();
+  const snapshot = getLocalDateTimeSnapshot(tz);
+  res.json({ ok: true, ...syncState, snapshot });
+});
+
+app.post('/api/time/sync', requireSessionAuth, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const tz = String((req.body && req.body.tz) || req.query.tz || 'Asia/Colombo').trim() || 'Asia/Colombo';
+  const syncState = await syncNetworkTime(true);
+  const snapshot = getLocalDateTimeSnapshot(tz);
+  res.json({ ok: true, ...syncState, snapshot });
+});
+
 app.get('/api/working-hours/status', requireSessionAuth, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const bId = resolveReqBusinessId(req);
   const settings = (bId && db.getTenantSettings(bId)) || db.getSettings();
   const status = evaluateBusinessOpenStatus(settings);
@@ -8492,6 +8516,9 @@ if (require.main === module) {
     console.log(`\n🎙️  OmniSix Live Call Server running on port ${PORT}`);
     console.log(`📡  Call URL: ${CALL_SERVER_URL}/call?s=SESSION_ID`);
     console.log(`💚  Health:  ${CALL_SERVER_URL}/health\n`);
+
+    // Auto-sync server real-time clock with Google/Cloudflare internet time on boot & every 30m
+    startAutoClockSync();
 
     // Start WhatsApp Multi-Device Web Engine after MongoDB Atlas readiness check
     db.waitForMongoReady(12000)

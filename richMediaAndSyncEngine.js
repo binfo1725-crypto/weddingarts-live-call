@@ -3,6 +3,7 @@ const dns = require('dns').promises;
 const net = require('net');
 const pdfParse = require('pdf-parse');
 const { extractVideoKeyframes } = require('./audioTranscoder.js');
+const { getSyncedNowDate, getLocalDateTimeSnapshot } = require('./workingHoursEngine.js');
 
 // ─── 1. PDF Compatibility Extractor (pdf-parse v1 & v2) ──────────────────────
 async function extractPdfTextCompat(buffer) {
@@ -654,16 +655,16 @@ async function fetchAndSyncDatasetFromUrl(rawUrl, existingDataset = '', fetchFn 
   };
 }
 
-// ─── 7. Sri Lanka Quiet-Hours Guard (UTC+05:30) ───────────────────────────────
-function isWithinQuietHours(settings = {}, nowDate = new Date()) {
+// ─── 7. Sri Lanka Quiet-Hours Guard (Auto-Synced Real-Time UTC+05:30) ─────────
+function isWithinQuietHours(settings = {}, nowDate = null) {
   if (!settings || settings.quietHoursEnabled === false) return false;
   const start = Number.isFinite(Number(settings.quietHoursStart)) ? Number(settings.quietHoursStart) : 21;
   const end = Number.isFinite(Number(settings.quietHoursEnd)) ? Number(settings.quietHoursEnd) : 8;
   if (start === end) return false;
 
-  const d = nowDate instanceof Date ? nowDate : new Date(nowDate);
-  const slTotalMins = (d.getUTCHours() * 60 + d.getUTCMinutes() + 330) % 1440;
-  const slHour = slTotalMins / 60;
+  const d = getSyncedNowDate(nowDate);
+  const snap = getLocalDateTimeSnapshot(settings.businessTimezone || 'Asia/Colombo', d);
+  const slHour = snap.totalMinutes / 60;
 
   if (start > end) {
     return slHour >= start || slHour < end;

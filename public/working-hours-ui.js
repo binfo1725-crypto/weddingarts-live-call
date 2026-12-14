@@ -26,6 +26,73 @@
     sun: { open: false, start: '09:00', end: '17:00' }
   };
 
+  // Client-side Server-Time Auto-Sync Engine (immune to local PC/phone clock drift)
+  let serverOffsetMs = 0;
+  let isClockSynced = false;
+  let syncSource = 'server';
+  let lastSyncEpoch = 0;
+  let syncInFlight = null;
+
+  function getSyncedNow() {
+    return new Date(Date.now() + serverOffsetMs);
+  }
+  window.getOmniSixSyncedNow = getSyncedNow;
+
+  function buildAuthHeaders() {
+    const hdrs = {};
+    try {
+      const staffTok = sessionStorage.getItem('omnisix_staff_token') || localStorage.getItem('omnisix_staff_token');
+      const licKey = localStorage.getItem('omnisix_license_key') || sessionStorage.getItem('omnisix_license_key');
+      const portalTok = localStorage.getItem('omnisix_portal_token') || sessionStorage.getItem('omnisix_portal_token');
+      if (staffTok) hdrs['x-staff-token'] = staffTok;
+      if (licKey) hdrs['x-license-key'] = licKey;
+      if (portalTok) hdrs['x-portal-token'] = portalTok;
+    } catch (_) {}
+    return hdrs;
+  }
+
+  async function syncRealTimeClock(forceServerResync = false) {
+    if (syncInFlight && !forceServerResync) return syncInFlight;
+    const tzEl = document.getElementById('setting-biz-timezone');
+    const tz = encodeURIComponent((tzEl && tzEl.value) || 'Asia/Colombo');
+
+    const run = (async () => {
+      try {
+        const t0 = Date.now();
+        let res = null;
+        if (forceServerResync) {
+          res = await fetch(`/api/time/sync?tz=${tz}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+            cache: 'no-store'
+          }).catch(() => null);
+        }
+        if (!res || !res.ok) {
+          res = await fetch(`/api/time/now?tz=${tz}`, { cache: 'no-store' });
+        }
+        const t1 = Date.now();
+        if (!res || !res.ok) return false;
+        const data = await res.json();
+        if (data && Number.isFinite(Number(data.serverEpochMs))) {
+          const rttHalf = Math.round(Math.max(0, t1 - t0) / 2);
+          serverOffsetMs = Number(data.serverEpochMs) - (t0 + rttHalf);
+          isClockSynced = true;
+          syncSource = data.source || 'server';
+          lastSyncEpoch = Date.now();
+          updateClockAndStatus();
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    })();
+
+    syncInFlight = run.finally(() => {
+      syncInFlight = null;
+    });
+    return syncInFlight;
+  }
+  window.syncOmniSixClock = syncRealTimeClock;
+
   function injectStyles() {
     if (document.getElementById('omnisix-wh-styles')) return;
     const style = document.createElement('style');
@@ -388,6 +455,98 @@
         background: #059669;
         color: #ffffff;
       }
+      .wh-clock-meta-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .wh-sync-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 7px;
+        border-radius: 999px;
+        font-size: 0.66rem;
+        font-weight: 700;
+        background: rgba(16, 185, 129, 0.12);
+        border: 1px solid rgba(16, 185, 129, 0.28);
+        color: #34d399;
+        white-space: nowrap;
+      }
+      .wh-sync-badge.syncing {
+        background: rgba(245, 158, 11, 0.12);
+        border-color: rgba(245, 158, 11, 0.28);
+        color: #fbbf24;
+      }
+      .wh-resync-btn {
+        background: transparent;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #cbd5e1;
+        border-radius: 999px;
+        width: 24px;
+        height: 24px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        font-size: 0.78rem;
+        padding: 0;
+        transition: background-color 0.15s ease, color 0.15s ease;
+      }
+      .wh-resync-btn:hover {
+        background: rgba(16, 185, 129, 0.16);
+        color: #34d399;
+      }
+      #omnisix-nav-live-clock {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 20px;
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        color: #e4e4e7;
+        font-size: 0.73rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        cursor: pointer;
+        user-select: none;
+        flex-shrink: 0;
+      }
+      #omnisix-nav-live-clock:hover {
+        border-color: rgba(16, 185, 129, 0.45);
+      }
+      .omnisix-nav-clock-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #10b981;
+        box-shadow: 0 0 6px #10b981;
+        flex-shrink: 0;
+      }
+      html[data-pro-theme="light"] #omnisix-nav-live-clock {
+        background: #f1f5f9;
+        border-color: #cbd5e1;
+        color: #0f172a;
+      }
+      html[data-pro-theme="light"] .wh-resync-btn {
+        border-color: #cbd5e1;
+        color: #334155;
+      }
+      html[data-pro-theme="light"] .wh-sync-badge {
+        color: #047857;
+      }
+      @media (max-width: 760px) {
+        #omnisix-nav-live-clock .omnisix-nav-clock-date {
+          display: none;
+        }
+        #omnisix-nav-live-clock {
+          padding: 3px 8px;
+          font-size: 0.7rem;
+        }
+      }
     `;
     document.head.appendChild(style);
   }
@@ -400,7 +559,7 @@
 
   function getNowInTz(tz) {
     try {
-      const d = new Date();
+      const d = getSyncedNow();
       const dtf = new Intl.DateTimeFormat('en-GB', {
         timeZone: tz || 'Asia/Colombo',
         weekday: 'short',
@@ -419,32 +578,73 @@
       let hr = parseInt(map.hour || '0', 10);
       if (hr === 24) hr = 0;
       const mn = parseInt(map.minute || '0', 10);
+      const sec = String(parseInt(map.second || '0', 10)).padStart(2, '0');
       const dayKey = String(map.weekday || 'mon').slice(0, 3).toLowerCase();
-      const time24 = `${String(hr).padStart(2, '0')}:${String(mn).padStart(2, '0')}:${map.second || '00'}`;
+      const time24 = `${String(hr).padStart(2, '0')}:${String(mn).padStart(2, '0')}:${sec}`;
       const period = hr >= 12 ? 'PM' : 'AM';
       const h12 = hr % 12 === 0 ? 12 : hr % 12;
       return {
         dayKey,
         dateStr: `${map.year}-${map.month}-${map.day}`,
-        time12: `${h12}:${String(mn).padStart(2, '0')} ${period}`,
+        shortDateStr: `${map.month}/${map.day}`,
+        time12: `${h12}:${String(mn).padStart(2, '0')}:${sec} ${period}`,
         time24,
         totalMins: hr * 60 + mn
       };
     } catch (_) {
-      return { dayKey: 'mon', dateStr: 'Today', time12: '--:--', time24: '--:--', totalMins: 600 };
+      return { dayKey: 'mon', dateStr: 'Today', shortDateStr: '', time12: '--:--:--', time24: '--:--:--', totalMins: 600 };
+    }
+  }
+
+  function mountNavLiveClock() {
+    if (document.getElementById('omnisix-nav-live-clock')) return;
+    const navRight = document.querySelector('header.navbar .nav-right, #admin-header .nav-right');
+    if (!navRight) return;
+    const pill = document.createElement('div');
+    pill.id = 'omnisix-nav-live-clock';
+    pill.title = 'Real-Time Server Auto-Synced Clock (Click to Re-Sync)';
+    pill.innerHTML = '<span class="omnisix-nav-clock-dot"></span><span class="omnisix-nav-clock-date" id="omnisix-nav-clock-date"></span><span id="omnisix-nav-clock-time">--:--:--</span>';
+    pill.onclick = async () => {
+      const ok = await syncRealTimeClock(true);
+      if (ok && typeof window.showToast === 'function') {
+        window.showToast('🕒 Real-Time Clock synced with internet server!', 'success');
+      }
+    };
+    const themeBtn = document.getElementById('omnisix-theme-toggle-btn') || document.getElementById('nav-theme-slot');
+    const moreWrap = navRight.querySelector('.nav-more-wrap');
+    if (themeBtn && themeBtn.parentNode === navRight) {
+      navRight.insertBefore(pill, themeBtn);
+    } else if (moreWrap && moreWrap.parentNode === navRight) {
+      navRight.insertBefore(pill, moreWrap);
+    } else {
+      navRight.appendChild(pill);
     }
   }
 
   function updateClockAndStatus() {
-    const tzEl = document.getElementById('setting-biz-timezone');
-    const enEl = document.getElementById('setting-working-hours-enabled');
-    const clockText = document.getElementById('wh-live-clock-text');
-    const pill = document.getElementById('wh-live-status-pill');
-    if (!clockText || !pill) return;
+    injectStyles();
+    mountNavLiveClock();
 
+    const tzEl = document.getElementById('setting-biz-timezone');
     const tz = (tzEl && tzEl.value) || 'Asia/Colombo';
     const snap = getNowInTz(tz);
     const dayMeta = DAYS.find((d) => d.key === snap.dayKey) || DAYS[0];
+
+    const navDateEl = document.getElementById('omnisix-nav-clock-date');
+    const navTimeEl = document.getElementById('omnisix-nav-clock-time');
+    if (navDateEl) navDateEl.textContent = `${dayMeta.short}, ${snap.dateStr} ·`;
+    if (navTimeEl) navTimeEl.textContent = snap.time12;
+
+    const clockText = document.getElementById('wh-live-clock-text');
+    const pill = document.getElementById('wh-live-status-pill');
+    const syncBadge = document.getElementById('wh-sync-badge');
+    if (syncBadge) {
+      syncBadge.className = isClockSynced ? 'wh-sync-badge' : 'wh-sync-badge syncing';
+      syncBadge.textContent = isClockSynced ? '● Auto-Synced' : '○ Syncing...';
+      syncBadge.title = isClockSynced ? `Synced (${syncSource})` : 'Syncing real-time server clock';
+    }
+    if (!clockText || !pill) return;
+
     clockText.textContent = `${snap.dateStr} · ${dayMeta.short} (${dayMeta.si}) · ${snap.time12}`;
 
     DAYS.forEach((d) => {
@@ -456,6 +656,7 @@
       }
     });
 
+    const enEl = document.getElementById('setting-working-hours-enabled');
     const enabled = enEl ? enEl.checked : false;
     if (!enabled) {
       pill.className = 'wh-status-pill open';
@@ -551,7 +752,11 @@
 
         <div class="wh-clock-bar">
           <span id="wh-live-clock-text" class="wh-clock-text">Loading live timezone...</span>
-          <span id="wh-live-status-pill" class="wh-status-pill open"><span class="wh-dot"></span><span>24/7 Open</span></span>
+          <div class="wh-clock-meta-right">
+            <span id="wh-sync-badge" class="wh-sync-badge syncing">○ Syncing...</span>
+            <button type="button" id="wh-resync-btn" class="wh-resync-btn" title="Sync Real-Time Clock Now">↻</button>
+            <span id="wh-live-status-pill" class="wh-status-pill open"><span class="wh-dot"></span><span>24/7 Open</span></span>
+          </div>
         </div>
 
         <div class="wh-controls-row">
@@ -598,13 +803,39 @@
       };
     }
 
+    const resyncBtn = document.getElementById('wh-resync-btn');
+    if (resyncBtn) {
+      resyncBtn.onclick = async () => {
+        resyncBtn.disabled = true;
+        const ok = await syncRealTimeClock(true);
+        resyncBtn.disabled = false;
+        if (ok && typeof window.showToast === 'function') {
+          window.showToast('🕒 Real-Time Date & Time synced!', 'success');
+        }
+      };
+    }
+
     root.querySelectorAll('input, select').forEach((el) => {
       el.addEventListener('change', updateClockAndStatus);
     });
 
     updateClockAndStatus();
+    ensureClockAutoSyncTimers();
+  }
+
+  function ensureClockAutoSyncTimers() {
     if (!window.__omniSixWhClockTimer) {
-      window.__omniSixWhClockTimer = setInterval(updateClockAndStatus, 15000);
+      window.__omniSixWhClockTimer = setInterval(updateClockAndStatus, 1000);
+    }
+    if (!window.__omniSixClockResyncTimer) {
+      window.__omniSixClockResyncTimer = setInterval(() => syncRealTimeClock(false), 5 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && (Date.now() - lastSyncEpoch) > 30000) {
+          syncRealTimeClock(false);
+        }
+      });
+      window.addEventListener('online', () => syncRealTimeClock(true));
+      syncRealTimeClock(false);
     }
   }
 
@@ -655,8 +886,14 @@
   };
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', renderEditor);
+    document.addEventListener('DOMContentLoaded', () => {
+      renderEditor();
+      updateClockAndStatus();
+      ensureClockAutoSyncTimers();
+    });
   } else {
     renderEditor();
+    updateClockAndStatus();
+    ensureClockAutoSyncTimers();
   }
 })();

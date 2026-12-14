@@ -113,3 +113,77 @@ test('WorkingHours #4: buildSystemPrompt from server.js includes LIVE REAL-TIME 
   assert.match(prompt, /LIVE STORE STATUS RIGHT NOW:/);
   assert.match(prompt, /Weekly 7-Day Working Hours Schedule:/);
 });
+
+test('WorkingHours #5: Auto-sync computes offset from network HTTP Date header, feeds snapshots/prompts & survives offline failures', async () => {
+  const wh = require(path.join(SERVER_DIR, 'workingHoursEngine.js'));
+
+  try {
+    // Mock upstream returning a fixed future network UTC timestamp (+1 hour ahead of system clock)
+    const futureMs = Date.now() + 60 * 60 * 1000;
+    const futureHttpDate = new Date(futureMs).toUTCString();
+    const syncRes = await wh.syncNetworkTime(true, async () => ({
+      headers: { get: (k) => (k.toLowerCase() === 'date' ? futureHttpDate : null) }
+    }));
+
+    assert.equal(syncRes.synced, true);
+    assert.equal(syncRes.source, 'google-http-date');
+    assert.ok(Math.abs(syncRes.offsetMs - 60 * 60 * 1000) < 5000, `Expected ~+3600000ms offset, got ${syncRes.offsetMs}`);
+
+    const snap = wh.getLocalDateTimeSnapshot('Asia/Colombo');
+    assert.match(snap.time24WithSeconds, /^\d{2}:\d{2}:\d{2}$/);
+    assert.match(snap.time12WithSeconds, /^\d{1,2}:\d{2}:\d{2}\s(?:AM|PM)$/);
+    assert.match(snap.tomorrowIsoDate, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(snap.clockSynced, true);
+    assert.ok(Math.abs(snap.epochMs - futureMs) < 5000);
+
+    // Explicit nowDate must still override synced offset deterministically
+    const explicitSnap = wh.getLocalDateTimeSnapshot('Asia/Colombo', new Date('2026-12-09T19:00:00.000Z'));
+    assert.equal(explicitSnap.isoDate, '2026-12-10');
+    assert.equal(explicitSnap.time24, '00:30');
+
+    // Offline failure keeps last valid offset cleanly without throwing
+    const offlineRes = await wh.syncNetworkTime(true, async () => {
+      throw new Error('Network unreachable');
+    });
+    assert.equal(offlineRes.synced, true);
+    assert.match(String(offlineRes.lastError || ''), /Network unreachable|No reachable/);
+  } finally {
+    wh._setClockOffsetForTest(0, { synced: false, source: 'system-clock', lastSyncedAt: null, rttMs: 0, lastError: null });
+  }
+});
+
+test('WorkingHours #6: /api/time/now returns no-store real-time snapshot and frontend UI includes 1s live synced clock', async () => {
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  if (!process.env.ADMIN_PASSWORD) {
+    process.env.ADMIN_PASSWORD = 'TestWorkingHoursPin99!';
+  }
+  const { app } = require(path.join(SERVER_DIR, 'server.js'));
+
+  const uiSrc = fs.readFileSync(path.join(SERVER_DIR, 'public', 'working-hours-ui.js'), 'utf8');
+  assert.doesNotThrow(() => new vm.Script(uiSrc), 'public/working-hours-ui.js must compile cleanly');
+  assert.ok(uiSrc.includes('/api/time/now'), 'Frontend UI must sync from /api/time/now');
+  assert.ok(uiSrc.includes('omnisix-nav-live-clock'), 'Frontend UI must render global real-time navbar clock');
+  assert.ok(uiSrc.includes('setInterval(updateClockAndStatus, 1000)'), 'Frontend UI clock must tick every 1 second');
+
+  let srv;
+  try {
+    srv = app.listen(0);
+    await new Promise((resolve) => srv.once('listening', resolve));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    const res = await fetch(`${base}/api/time/now?tz=Asia/Colombo`);
+    assert.equal(res.status, 200);
+    assert.match(String(res.headers.get('cache-control') || ''), /no-store/);
+    const json = await res.json();
+    assert.equal(json.ok, true);
+    assert.ok(Number.isFinite(Number(json.serverEpochMs)));
+    assert.ok(json.snapshot && json.snapshot.timezone === 'Asia/Colombo');
+    assert.match(json.snapshot.time12WithSeconds, /^\d{1,2}:\d{2}:\d{2}\s(?:AM|PM)$/);
+  } finally {
+    if (srv) {
+      if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
+      await new Promise((resolve) => srv.close(resolve));
+    }
+  }
+});
