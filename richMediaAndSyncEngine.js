@@ -64,7 +64,7 @@ async function analyzeDocumentWithGemini(
   const textSnippet = extractedText.slice(0, 6000);
   const canInlinePdf = isPdf && Buffer.isBuffer(docBuffer) && docBuffer.length > 0 && docBuffer.length <= 3.5 * 1024 * 1024;
   const cleanBase = String(geminiApiBase || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-  const models = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.8-flash'];
+  const models = ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-lite-latest'];
 
   const promptText = [
     `Analyze this customer-sent WhatsApp document for "${storeName}".`,
@@ -363,7 +363,7 @@ async function analyzeVideoWithGemini(
   }
 
   const cleanBase = String(geminiApiBase || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-  const models = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.8-flash'];
+  const models = ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-lite-latest'];
   const promptText = [
     `Inspect these ${frames.length} video keyframes sent by a customer to "${storeName}".`,
     caption ? `Customer Caption: "${caption}"` : '',

@@ -83,14 +83,15 @@ Return strict JSON matching these keys:
   };
 
   const GEMINI_API_BASE = (process.env.GEMINI_API_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-  const models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
   for (const model of models) {
     for (const key of keys) {
       try {
         const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
+        const canZeroThink = /-flash/i.test(model) && !/^gemini-(?:1\.|2\.0)/i.test(model);
         const buildBody = (useThinkingCfg) => {
           const genCfg = { ...payload.generationConfig };
-          if (useThinkingCfg && /-flash/i.test(model) && !/-lite/i.test(model)) {
+          if (useThinkingCfg && canZeroThink) {
             genCfg.thinkingConfig = { thinkingBudget: 0 };
           }
           return JSON.stringify({ contents: payload.contents, generationConfig: genCfg });
@@ -103,11 +104,11 @@ Return strict JSON matching these keys:
             'x-goog-api-key': key
           },
           body: buildBody(true),
-          signal: AbortSignal.timeout(15000)
+          signal: AbortSignal.timeout(12000)
         });
 
         let data = await res.json();
-        if (data?.error?.code === 400 && /-flash/i.test(model) && !/-lite/i.test(model)) {
+        if (data?.error?.code === 400 && canZeroThink) {
           res = await fetchFn(url, {
             method: 'POST',
             headers: {

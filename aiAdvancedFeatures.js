@@ -5,7 +5,8 @@
 const { parseLkrAmount } = require('./commerceIntegrations.js');
 const { decryptSecret } = require('./securityHardening.js');
 
-const GEMINI_ADV_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+const GEMINI_ADV_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+const advUnavailableModels = new Map();
 
 async function callGeminiJsonOrText(prompt, apiKeyOrKeys, imagePart = null, expectJson = false) {
   const rawList = Array.isArray(apiKeyOrKeys)
@@ -33,15 +34,17 @@ async function callGeminiJsonOrText(prompt, apiKeyOrKeys, imagePart = null, expe
 
   const baseUrl = (process.env.GEMINI_API_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
   for (const model of GEMINI_ADV_MODELS) {
+    if ((advUnavailableModels.get(model) || 0) > Date.now()) continue;
     for (const key of keys) {
       try {
+        const canZeroThink = /-flash/i.test(model) && !/^gemini-(?:1\.|2\.0)/i.test(model);
         const buildBody = (withThinkingZero) => {
           const genCfg = {
             temperature: 0.4,
             maxOutputTokens: 1024,
             ...(expectJson ? { responseMimeType: 'application/json' } : {})
           };
-          if (withThinkingZero && /-flash/i.test(model) && !/-lite/i.test(model)) {
+          if (withThinkingZero && canZeroThink) {
             genCfg.thinkingConfig = { thinkingBudget: 0 };
           }
           return JSON.stringify({
@@ -57,10 +60,10 @@ async function callGeminiJsonOrText(prompt, apiKeyOrKeys, imagePart = null, expe
             'x-goog-api-key': key
           },
           body: buildBody(true),
-          signal: AbortSignal.timeout(15000)
+          signal: AbortSignal.timeout(12000)
         });
         let data = await res.json();
-        if (data?.error?.code === 400 && /-flash/i.test(model) && !/-lite/i.test(model)) {
+        if (data?.error?.code === 400 && canZeroThink) {
           res = await fetch(`${baseUrl}/v1beta/models/${model}:generateContent`, {
             method: 'POST',
             headers: {
@@ -68,12 +71,15 @@ async function callGeminiJsonOrText(prompt, apiKeyOrKeys, imagePart = null, expe
               'x-goog-api-key': key
             },
             body: buildBody(false),
-            signal: AbortSignal.timeout(15000)
+            signal: AbortSignal.timeout(12000)
           });
           data = await res.json();
         }
         if (!res.ok || data?.error) {
-          if (res.status === 404 || data?.error?.code === 404) break;
+          if (res.status === 404 || data?.error?.code === 404) {
+            advUnavailableModels.set(model, Date.now() + 30 * 60 * 1000);
+            break;
+          }
           continue;
         }
         const text = (data?.candidates?.[0]?.content?.parts || [])
@@ -427,28 +433,36 @@ function computePriceElasticityAdvice(orders = [], products = [], chats = []) {
 }
 
 // ─── 7. AI Voice-to-Structured-Checkout Card Extractor ───────────────────────
-async function extractStructuredOrderFromText(transcriptText, products = [], apiKey = '') {
+async function extractStructuredOrderFromText(transcriptText, products = [], apiKey = '', { fastRegexOnly = false } = {}) {
   const text = String(transcriptText || '').trim();
   if (!text) return null;
 
-  const catalogList = (products || []).map(p => `${p.name} (Rs. ${p.price})`).join(', ');
-  const prompt = `Extract order details from this Sri Lankan customer voice/chat message.
+  // Fast pre-screen: skip expensive Gemini round-trip when message has zero checkout/phone/order signals
+  const quickPhoneHit = /(?:\+?94|0)7\d[\s-]?\d{3}[\s-]?\d{4}/.test(text);
+  const quickProdHit = (products || []).some(p => p && p.name && text.toLowerCase().includes(p.name.toLowerCase()));
+  const quickOrderSignal = quickPhoneHit || quickProdHit || /(?:order|buy|purchase|ewanna|ganna|deliver|address|cod|ඇණවුම්|එවන්න|ගන්න|ලිපිනය|ஆர்டர்)/i.test(text);
+  if (!quickOrderSignal) return null;
+
+  if (!fastRegexOnly && apiKey && (Array.isArray(apiKey) ? apiKey.length > 0 : String(apiKey).trim().length >= 15)) {
+    const catalogList = (products || []).map(p => `${p.name} (Rs. ${p.price})`).join(', ');
+    const prompt = `Extract order details from this Sri Lankan customer voice/chat message.
 Catalog: ${catalogList || 'General store items'}
 Message: "${text}"
 Return JSON only:
 { "customerName": "", "customerPhone": "", "address": "", "item": "", "qty": 1, "amount": 0, "hasOrderIntent": false }`;
 
-  const aiJson = await callGeminiJsonOrText(prompt, apiKey, null, true);
-  if (aiJson && (aiJson.hasOrderIntent || aiJson.item || aiJson.customerPhone)) {
-    return {
-      customerName: String(aiJson.customerName || '').trim(),
-      customerPhone: String(aiJson.customerPhone || '').trim(),
-      address: String(aiJson.address || '').trim(),
-      item: String(aiJson.item || '').trim(),
-      qty: Math.max(1, parseInt(aiJson.qty, 10) || 1),
-      amount: Number(aiJson.amount) || 0,
-      source: 'gemini'
-    };
+    const aiJson = await callGeminiJsonOrText(prompt, apiKey, null, true);
+    if (aiJson && (aiJson.hasOrderIntent || aiJson.item || aiJson.customerPhone)) {
+      return {
+        customerName: String(aiJson.customerName || '').trim(),
+        customerPhone: String(aiJson.customerPhone || '').trim(),
+        address: String(aiJson.address || '').trim(),
+        item: String(aiJson.item || '').trim(),
+        qty: Math.max(1, parseInt(aiJson.qty, 10) || 1),
+        amount: Number(aiJson.amount) || 0,
+        source: 'gemini'
+      };
+    }
   }
 
   // Deterministic Sri Lankan regex fallback

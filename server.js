@@ -210,13 +210,20 @@ const CALL_SERVER_URL = process.env.CALL_SERVER_URL || `http://localhost:${PORT}
 
 const GEMINI_API_BASE = (process.env.GEMINI_API_BASE_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
 const GEMINI_TEXT_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-4-hydrogen',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
   'gemini-flash-latest',
   'gemini-flash-lite-latest'
 ];
 const modelUnavailableUntil = new Map(); // model -> epoch ms (skip 404 models for 30m)
+const modelsWithoutThinkingConfig = new Set(['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash']);
+function supportsZeroThinkingBudget(model) {
+  const m = String(model || '').toLowerCase();
+  if (!m || modelsWithoutThinkingConfig.has(m)) return false;
+  if (/^gemini-(?:1\.|2\.0)/.test(m)) return false;
+  return /-flash/i.test(m);
+}
 const GEMINI_TTS_MODELS = [
   'gemini-2.5-flash-preview-tts',
   'gemini-2.5-pro-preview-tts'
@@ -7153,7 +7160,8 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
   }
 
   const keysToTry = getOrderedKeys((sess && Array.isArray(sess.apiKeys) && sess.apiKeys.length > 0) ? sess.apiKeys : sess.apiKey);
-  const preferredModel = (controlRoom.getBrainConfig(false).primaryGeminiModel || 'auto').trim();
+  const rawPreferredModel = (controlRoom.getBrainConfig(false).primaryGeminiModel || 'auto').trim();
+  const preferredModel = /^gemini-(?:3\.|4-)/i.test(rawPreferredModel) ? 'auto' : rawPreferredModel;
   const modelsToTry = (preferredModel && preferredModel !== 'auto')
     ? [preferredModel, ...GEMINI_TEXT_MODELS.filter(m => m !== preferredModel)]
     : GEMINI_TEXT_MODELS;
@@ -7170,11 +7178,11 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
       const callStart = Date.now();
       const buildBody = (allowThinkingConfig, allowAudioInline = true) => {
         const generationConfig = {
-          temperature: 0.6,
-          maxOutputTokens: sess.isVoiceCall ? 450 : 2048
+          temperature: 0.55,
+          maxOutputTokens: sess.isVoiceCall ? 320 : (isVoiceReplyMode ? 360 : 1200)
         };
-        // Disable hidden thinking tokens on non-lite Flash chat models for fast, full-length (never cut-off) replies
-        if (allowThinkingConfig && /-flash/i.test(model) && !/-lite/i.test(model)) {
+        // Disable hidden thinking tokens on all Gemini 2.5 Flash & Flash-Lite models for sub-second replies
+        if (allowThinkingConfig && supportsZeroThinkingBudget(model)) {
           generationConfig.thinkingConfig = { thinkingBudget: 0 };
         }
         const userParts = [{ text: sanitizedUserMessage + turnInstruction }];
@@ -7212,8 +7220,9 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
         });
 
         let data = await response.json();
-        // If a Flash model rejects thinkingConfig with HTTP 400, immediately retry once without it
-        if (data.error && data.error.code === 400 && /-flash/i.test(model)) {
+        // If a Flash model rejects thinkingConfig with HTTP 400, remember it and immediately retry once without it
+        if (data.error && data.error.code === 400 && supportsZeroThinkingBudget(model)) {
+          modelsWithoutThinkingConfig.add(String(model).toLowerCase());
           response = await fetch(url, {
             method: 'POST',
             headers: {
@@ -7221,7 +7230,7 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
               'x-goog-api-key': key
             },
             body: buildBody(false, true),
-            signal: AbortSignal.timeout(18000)
+            signal: AbortSignal.timeout(14000)
           });
           data = await response.json();
         }
@@ -7455,22 +7464,28 @@ async function ensureSpokenScriptForLang(speechText, speechLang, keysToTry = [])
       ? 'Convert/rewrite this short customer reply into natural spoken Tamil Unicode script (தமிழ் எழுத்துகளில் மட்டும்) so voice synthesis reads it naturally. Keep exact prices, numbers, and store/product names intact. Return ONLY the rewritten spoken text, no markdown.'
       : 'Translate/rewrite this short customer reply into natural spoken English. Keep exact prices, numbers, and store/product names intact. Return ONLY the rewritten spoken text, no markdown.');
 
-  const model = GEMINI_TEXT_MODELS.find(m => (modelUnavailableUntil.get(m) || 0) <= Date.now()) || 'gemini-flash-latest';
+  const model = GEMINI_TEXT_MODELS.find(m => (modelUnavailableUntil.get(m) || 0) <= Date.now()) || 'gemini-2.5-flash';
   for (const key of keysToTry.slice(0, 2)) {
     try {
+      const genCfg = { temperature: 0.2, maxOutputTokens: 220 };
+      if (supportsZeroThinkingBudget(model)) genCfg.thinkingConfig = { thinkingBudget: 0 };
       const res = await fetch(`${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: `${langPrompt}\n\n${clean}` }] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 250 }
+          generationConfig: genCfg
         }),
-        signal: AbortSignal.timeout(8000)
+        signal: AbortSignal.timeout(6500)
       });
       const data = await res.json();
-      const out = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (out && out.trim().length > 2) {
-        return out.trim();
+      const out = (data?.candidates?.[0]?.content?.parts || [])
+        .filter(p => p && !p.thought && typeof p.text === 'string')
+        .map(p => p.text)
+        .join('')
+        .trim();
+      if (out && out.length > 2) {
+        return out;
       }
     } catch (_) {}
   }
@@ -7497,7 +7512,7 @@ async function requestGeminiTtsAudio(model, key, promptText, voice) {
       'x-goog-api-key': key
     },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(35000)
+    signal: AbortSignal.timeout(18000)
   });
   return res.json();
 }
@@ -8019,18 +8034,25 @@ function safeSend(ws, data) {
 async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=opus', sessionKey = null) {
   if (!audioBuffer || audioBuffer.length < 50) return '';
   let finalBuf = audioBuffer;
-  let finalMime = (mimeType || 'audio/ogg').split(';')[0].trim();
-  if (!/wav/i.test(finalMime)) {
+  let finalMime = (mimeType || 'audio/ogg').split(';')[0].trim().toLowerCase() || 'audio/ogg';
+  // Fast-path: Gemini 2.5 Flash & 2.0 Flash natively accept audio/ogg, audio/mpeg, audio/mp4, audio/aac, audio/flac, audio/wav!
+  // Only spawn ffmpeg WAV transcoding for unsupported exotic containers (e.g. raw pcm/amr/unknown).
+  const isNativelySupportedByGemini = /^audio\/(?:ogg|opus|wav|x-wav|mpeg|mp3|mp4|m4a|aac|flac|webm)$/i.test(finalMime);
+  if (!isNativelySupportedByGemini) {
     const wav16k = await transcodeToGeminiWav16k(audioBuffer).catch(() => null);
     if (wav16k) {
       finalBuf = wav16k;
       finalMime = 'audio/wav';
     }
+  } else if (finalMime === 'audio/opus') {
+    finalMime = 'audio/ogg';
   }
-  const audioBase64 = finalBuf.toString('base64');
+  let audioBase64 = finalBuf.toString('base64');
+  const fallbackSysSettings = db.getSettings ? db.getSettings() : null;
+  const fallbackActiveBiz = db.getActiveBusiness ? db.getActiveBusiness() : null;
   const mergedVoiceKeys = parseGeminiKeysList([
     ...(Array.isArray(sessionKey) ? sessionKey : (sessionKey ? [sessionKey] : [])),
-    ...collectTenantGeminiKeys(settings, null)
+    ...collectTenantGeminiKeys(fallbackSysSettings, fallbackActiveBiz)
   ], 25);
   const keysToTry = getOrderedKeys(mergedVoiceKeys);
   if (keysToTry.length === 0) return '';
@@ -8040,9 +8062,9 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
     if ((modelUnavailableUntil.get(model) || 0) > Date.now()) continue;
     for (const key of keysToTry) {
       const url = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
-      const buildBody = (useThinkingCfg) => {
-        const generationConfig = { temperature: 0.1, maxOutputTokens: 1024 };
-        if (useThinkingCfg && /-flash/i.test(model) && !/-lite/i.test(model)) {
+      const buildBody = (useThinkingCfg, mimeOverride = finalMime, b64Override = audioBase64) => {
+        const generationConfig = { temperature: 0.1, maxOutputTokens: 380 };
+        if (useThinkingCfg && supportsZeroThinkingBudget(model)) {
           generationConfig.thinkingConfig = { thinkingBudget: 0 };
         }
         return JSON.stringify({
@@ -8050,7 +8072,7 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
             role: 'user',
             parts: [
               { text: "Listen carefully to this Sri Lankan customer's WhatsApp voice note (Sinhala, Singlish, Tamil, or English). Accurately transcribe EVERY word spoken (product names, sizes, prices, delivery questions, bank details, greetings) verbatim. CRITICAL: If the customer speaks Sinhala, ALWAYS transcribe in Sinhala Unicode script (සිංහල අකුරින්), NEVER Latin Singlish. If Tamil, use Tamil Unicode script (தமிழ்). If English, use English. Only if the audio is completely silent or pure static, reply with empty text." },
-              { inlineData: { mimeType: finalMime, data: audioBase64 } }
+              { inlineData: { mimeType: mimeOverride, data: b64Override } }
             ]
           }],
           generationConfig
@@ -8065,10 +8087,11 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
             'x-goog-api-key': key
           },
           body: buildBody(true),
-          signal: AbortSignal.timeout(18000)
+          signal: AbortSignal.timeout(12000)
         });
         let data = await res.json();
-        if (data?.error?.code === 400 && /-flash/i.test(model) && !/-lite/i.test(model)) {
+        if (data?.error?.code === 400 && supportsZeroThinkingBudget(model)) {
+          modelsWithoutThinkingConfig.add(String(model).toLowerCase());
           res = await fetch(url, {
             method: 'POST',
             headers: {
@@ -8076,9 +8099,28 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
               'x-goog-api-key': key
             },
             body: buildBody(false),
-            signal: AbortSignal.timeout(18000)
+            signal: AbortSignal.timeout(12000)
           });
           data = await res.json();
+        }
+        // Fallback: if container wasn't accepted directly, transcode once to 16kHz WAV and retry
+        if (data?.error?.code === 400 && finalMime !== 'audio/wav') {
+          const wav16k = await transcodeToGeminiWav16k(audioBuffer).catch(() => null);
+          if (wav16k) {
+            finalBuf = wav16k;
+            finalMime = 'audio/wav';
+            audioBase64 = wav16k.toString('base64');
+            res = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': key
+              },
+              body: buildBody(false, 'audio/wav', audioBase64),
+              signal: AbortSignal.timeout(12000)
+            });
+            data = await res.json();
+          }
         }
         if (data?.error) {
           console.warn(`[voice-transcribe] ${model} API error (${data.error.code}): ${data.error.message}`);
@@ -8118,9 +8160,11 @@ async function transcribeAudioBuffer(audioBuffer, mimeType = 'audio/ogg; codecs=
 
 // ─── Gemini Multimodal Vision Analyzer for Incoming WhatsApp Images ──────────
 async function analyzeImageBuffer(imgBuffer, mimeType = 'image/jpeg', caption = '', storeName = 'OmniSix AI', sessionKey = null) {
+  const sysSettings = db.getSettings ? db.getSettings() : null;
+  const activeBiz = db.getActiveBusiness ? db.getActiveBusiness() : null;
   const mergedVoiceKeys = parseGeminiKeysList([
     ...(Array.isArray(sessionKey) ? sessionKey : (sessionKey ? [sessionKey] : [])),
-    ...collectTenantGeminiKeys(settings, null)
+    ...collectTenantGeminiKeys(sysSettings, activeBiz)
   ], 25);
   const keysToTry = getOrderedKeys(mergedVoiceKeys);
   if (!imgBuffer || keysToTry.length === 0) {
@@ -8136,9 +8180,11 @@ async function analyzeImageBuffer(imgBuffer, mimeType = 'image/jpeg', caption = 
 
 // ─── PDF / Document & Short Video Analyzers ───────────────────────────────────
 async function analyzeDocumentBuffer(docBuffer, mimeType = 'application/pdf', fileName = 'Document.pdf', caption = '', storeName = 'OmniSix AI', sessionKey = null) {
+  const sysSettings = db.getSettings ? db.getSettings() : null;
+  const activeBiz = db.getActiveBusiness ? db.getActiveBusiness() : null;
   const mergedVoiceKeys = parseGeminiKeysList([
     ...(Array.isArray(sessionKey) ? sessionKey : (sessionKey ? [sessionKey] : [])),
-    ...collectTenantGeminiKeys(settings, null)
+    ...collectTenantGeminiKeys(sysSettings, activeBiz)
   ], 25);
   const keysToTry = getOrderedKeys(mergedVoiceKeys);
   const start = Date.now();
@@ -8155,9 +8201,11 @@ async function analyzeDocumentBuffer(docBuffer, mimeType = 'application/pdf', fi
 }
 
 async function analyzeVideoBuffer(videoBuffer, caption = '', storeName = 'OmniSix AI', sessionKey = null) {
+  const sysSettings = db.getSettings ? db.getSettings() : null;
+  const activeBiz = db.getActiveBusiness ? db.getActiveBusiness() : null;
   const mergedVoiceKeys = parseGeminiKeysList([
     ...(Array.isArray(sessionKey) ? sessionKey : (sessionKey ? [sessionKey] : [])),
-    ...collectTenantGeminiKeys(settings, null)
+    ...collectTenantGeminiKeys(sysSettings, activeBiz)
   ], 25);
   const keysToTry = getOrderedKeys(mergedVoiceKeys);
   const start = Date.now();

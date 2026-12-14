@@ -93,7 +93,7 @@ ${memoryBlock}`;
       let parsed = null;
       let usedModel = null;
 
-      for (const model of (GEMINI_TEXT_MODELS || ['gemini-3.8-flash', 'gemini-3.5-flash-lite'])) {
+      for (const model of (GEMINI_TEXT_MODELS || ['gemini-2.5-flash', 'gemini-2.5-flash-lite'])) {
         if (parsed) break;
         for (const key of keys) {
           try {

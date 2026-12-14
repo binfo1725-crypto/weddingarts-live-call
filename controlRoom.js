@@ -188,10 +188,15 @@ class ControlRoomEngine {
   // ─── #5 MULTI-BRAIN AUTO-FALLBACK CONFIG & EXECUTION ────────────────────────
   getBrainConfig(maskKeys = false) {
     const saved = (this.db && this.db.data && this.db.data.brainConfig) || {};
+    const rawModel = saved.primaryGeminiModel || 'auto';
+    const cleanPrimaryModel = /^gemini-(?:3\.|4-)/i.test(rawModel) ? 'auto' : rawModel;
+    const rawBatch = typeof saved.waBatchWindowMs === 'number' ? saved.waBatchWindowMs : 120;
+    // Migrate legacy default 800ms / 2500ms high-latency debounce down to fast 120ms coalescing
+    const cleanBatchMs = (rawBatch === 800 || rawBatch === 2500) ? 120 : rawBatch;
     const cfg = {
-      primaryGeminiModel: saved.primaryGeminiModel || 'auto',
+      primaryGeminiModel: cleanPrimaryModel,
       autoFallback: saved.autoFallback !== false,
-      waBatchWindowMs: typeof saved.waBatchWindowMs === 'number' ? saved.waBatchWindowMs : 800,
+      waBatchWindowMs: cleanBatchMs,
       autoCompactThreshold: typeof saved.autoCompactThreshold === 'number' ? saved.autoCompactThreshold : 10,
       groqApiKey: saved.groqApiKey || process.env.GROQ_API_KEY || '',
       groqModel: saved.groqModel || 'llama-3.3-70b-versatile',

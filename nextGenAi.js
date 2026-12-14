@@ -286,7 +286,7 @@ Run a fast 3-agent internal debate and output STRICT VALID JSON ONLY (no markdow
   let result = null;
   let usedModel = 'local-consensus';
 
-  for (const model of (GEMINI_TEXT_MODELS || ['gemini-3.8-flash', 'gemini-3.5-flash-lite'])) {
+  for (const model of (GEMINI_TEXT_MODELS || ['gemini-2.5-flash', 'gemini-2.5-flash-lite'])) {
     if (result) break;
     for (const key of keys) {
       try {

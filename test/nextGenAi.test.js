@@ -33,6 +33,8 @@ test('All 7 Next-Gen AI endpoints (Copilot, Photo-to-Product, Ask Data, Insights
 
   let srv;
   try {
+    db.data.orders = (db.data.orders || []).filter(o => o.businessId !== 'ai7_biz');
+    db.data.products = (db.data.products || []).filter(p => p.businessId !== 'ai7_biz');
     db.saveBusiness({ id: 'ai7_biz', name: 'AI7 Store', phone: '0771234567' });
     db.addProduct({ id: 'ai7_p1', businessId: 'ai7_biz', name: 'UV Frame 16x24', category: 'Frames', price: 7800, cost: 4000, stockQty: 2, lowStockThreshold: 3 });
     db.addOrder({ id: 'ORD-AI7-1', businessId: 'ai7_biz', customerName: 'Nimal', customerPhone: '0771112233', item: 'UV Frame 16x24', amount: 7800, status: 'Confirmed' });

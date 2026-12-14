@@ -11,7 +11,7 @@ try {
   if (staticPath) ffmpegPath = staticPath;
 } catch (_) {}
 
-const MAX_CONCURRENT_FFMPEG = Math.max(1, Math.min(4, Number(process.env.MAX_CONCURRENT_FFMPEG) || 2));
+const MAX_CONCURRENT_FFMPEG = Math.max(1, Math.min(6, Number(process.env.MAX_CONCURRENT_FFMPEG) || 4));
 let activeFfmpegCount = 0;
 const ffmpegWaitQueue = [];
 
@@ -105,7 +105,7 @@ async function runFfmpeg(inputBuffer, args, timeoutMs = 25000) {
 async function transcodeToWhatsAppOggOpus(inputBuffer, inputMime = '') {
   let buf = Buffer.isBuffer(inputBuffer) ? inputBuffer : Buffer.from(inputBuffer || '');
   const isOggMagic = buf.length > 4 && buf.slice(0, 4).toString('ascii') === 'OggS';
-  if (isOggMagic && /ogg/i.test(inputMime || '')) {
+  if (isOggMagic) {
     return { buffer: buf, mimeType: 'audio/ogg; codecs=opus', ptt: true, transcoded: false };
   }
 
@@ -137,9 +137,10 @@ async function transcodeToWhatsAppOggOpus(inputBuffer, inputMime = '') {
     '-fflags', '+genpts',
     '-i', 'pipe:0',
     '-vn',
-    '-threads', '1',
+    '-threads', '2',
     '-af', studioFilter,
     '-c:a', 'libopus',
+    '-compression_level', '4',
     '-b:a', '48k',
     '-ar', '48000',
     '-ac', '1',
@@ -155,8 +156,9 @@ async function transcodeToWhatsAppOggOpus(inputBuffer, inputMime = '') {
       '-fflags', '+genpts',
       '-i', 'pipe:0',
       '-vn',
-      '-threads', '1',
+      '-threads', '2',
       '-c:a', 'libopus',
+      '-compression_level', '4',
       '-b:a', '48k',
       '-ar', '48000',
       '-ac', '1',

@@ -760,10 +760,7 @@ class WhatsAppAccountSession {
                 console.log(`[whatsapp-acc:${this.id}] 🎙️ Downloaded voice buffer: ${buffer ? buffer.length : 0} bytes (${audioMsg.mimetype || 'audio/ogg'})`);
                 if (buffer && buffer.length > 0) {
                   rawAudioBuffer = buffer;
-                  const wav16 = await transcodeToGeminiWav16k(buffer).catch(() => null);
-                  if (wav16) {
-                    voiceWavBase64 = wav16.toString('base64');
-                  }
+                  // Fast-path: send native WhatsApp OGG/Opus directly to Gemini 2.5 Flash STT (0ms ffmpeg overhead!)
                   if (this.manager.audioTranscribeHandler) {
                     const activeBizV = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
                     const settingsV = (this.businessId && db.getTenantSettings(this.businessId)) || db.getSettings();
@@ -773,6 +770,13 @@ class WhatsAppAccountSession {
                       text = transcribed.trim();
                       isVoiceTranscribed = true;
                       console.log(`[whatsapp-acc:${this.id}] 📝 Transcribed Voice Note: "${text}"`);
+                    }
+                  }
+                  // Only spawn ffmpeg 16kHz WAV transcoding if direct OGG STT did not produce a transcript
+                  if (!isVoiceTranscribed) {
+                    const wav16 = await transcodeToGeminiWav16k(buffer).catch(() => null);
+                    if (wav16) {
+                      voiceWavBase64 = wav16.toString('base64');
                     }
                   }
                 }
@@ -991,10 +995,8 @@ class WhatsAppAccountSession {
             const storedText = isVoiceNote
               ? `🎤 ${text.trim()}`
               : (isImage ? (customerOriginalCaption ? `📷 ${customerOriginalCaption}` : '📷 [Customer Sent an Image]') : text.trim());
-            const preSettings = (db.getTenantSettings && db.getTenantSettings(activeBiz.id)) || db.getSettings();
-            const preKeys = resolveStoreGeminiKeys(preSettings, activeBiz);
-            const voiceExtractedOrder = (isVoiceNote && !isVoiceUnclear)
-              ? await extractStructuredOrderFromText(text.trim(), db.getProducts(activeBiz.id), preKeys).catch(() => null)
+            const voiceExtractedOrder = (isVoiceNote && isVoiceTranscribed && !isVoiceUnclear)
+              ? await extractStructuredOrderFromText(text.trim(), db.getProducts(activeBiz.id), null, { fastRegexOnly: true }).catch(() => null)
               : null;
             db.addChatMessage(
               senderPhone,
@@ -1034,19 +1036,34 @@ class WhatsAppAccountSession {
               return;
             }
 
-            // 💬 Feature #4: WhatsApp Message Batching / Debounce Queue
-            // Merges rapid consecutive text messages (e.g. "hi" -> "price kiyada" -> "delivery free da") into 1 smart AI reply.
-            const batchWindowMs = (db.data && db.data.brainConfig && typeof db.data.brainConfig.waBatchWindowMs === 'number')
+            // 💬 Feature #4: Smart Instant-First WhatsApp Message Batching / Debounce Queue
+            // Single messages pass with ultra-low latency (<=60ms); rapid consecutive bursts coalesce cleanly into 1 AI reply.
+            const rawCfgBatchMs = (db.data && db.data.brainConfig && typeof db.data.brainConfig.waBatchWindowMs === 'number')
               ? db.data.brainConfig.waBatchWindowMs
-              : 800;
+              : 120;
+            const batchWindowMs = (rawCfgBatchMs === 800 || rawCfgBatchMs === 2500) ? 120 : rawCfgBatchMs;
             if (!isImage && !isVoiceNote && batchWindowMs > 0) {
               if (!this._msgBatchBuffer) this._msgBatchBuffer = new Map();
+              if (!this._lastInboundAtBySender) this._lastInboundAtBySender = new Map();
+              const nowInTs = Date.now();
+              const prevSeenAt = this._lastInboundAtBySender.get(senderPhone) || 0;
+              this._lastInboundAtBySender.set(senderPhone, nowInTs);
+              if (this._lastInboundAtBySender.size > 2000) {
+                const oldestK = this._lastInboundAtBySender.keys().next().value;
+                if (oldestK) this._lastInboundAtBySender.delete(oldestK);
+              }
+              const hasActiveBatch = this._msgBatchBuffer.has(senderPhone);
+              const isRapidFollowup = hasActiveBatch || ((nowInTs - prevSeenAt) < 2200);
+              const effectiveWaitMs = isRapidFollowup ? Math.min(Math.max(batchWindowMs, 150), 450) : Math.min(batchWindowMs, 35);
+
               const prevEntry = this._msgBatchBuffer.get(senderPhone) || { texts: [], gen: 0 };
               const myGen = prevEntry.gen + 1;
               prevEntry.texts.push(text.trim());
               prevEntry.gen = myGen;
               this._msgBatchBuffer.set(senderPhone, prevEntry);
-              await new Promise(r => setTimeout(r, batchWindowMs));
+              if (effectiveWaitMs > 0) {
+                await new Promise(r => setTimeout(r, effectiveWaitMs));
+              }
               const latest = this._msgBatchBuffer.get(senderPhone);
               if (!latest || latest.gen !== myGen) {
                 return; // Newer message arrived within batch window; let the latest handler reply once for all
@@ -1173,7 +1190,8 @@ class WhatsAppAccountSession {
                 };
                 try {
                   if (this.sock && this.connected) {
-                    await this.sock.sendPresenceUpdate('composing', remoteJid);
+                    const presenceType = willReplyWithVoice ? 'recording' : 'composing';
+                    Promise.resolve(this.sock.sendPresenceUpdate(presenceType, remoteJid)).catch(() => {});
                     composingSent = true;
                   }
                 } catch (_) {}
@@ -1350,6 +1368,10 @@ class WhatsAppAccountSession {
               let voiceMimeType = 'audio/wav';
               if (shouldReplyVoice && this.manager.voiceSynthesizeHandler) {
                 try {
+                  if (this.sock && this.connected) {
+                    Promise.resolve(this.sock.sendPresenceUpdate('recording', remoteJid)).catch(() => {});
+                    composingSent = true;
+                  }
                   const preferredVoice = settings.voiceProfile || activeBiz.voice || 'Leda';
                   const customKeys = resolveStoreGeminiKeys(settings, activeBiz);
                   const voiceRes = await this.manager.voiceSynthesizeHandler(cleanSpokenReply || aiReply, preferredVoice, customKeys.length > 0 ? customKeys : null, settings, effectiveLang);
@@ -1367,10 +1389,10 @@ class WhatsAppAccountSession {
                 try {
                   await this._waitForConnectionReady(5500);
                   try {
-                    await this.sock.sendPresenceUpdate('recording', remoteJid);
-                    await delay(400);
-                    await this.sock.sendPresenceUpdate('paused', remoteJid);
-                    composingSent = false;
+                    if (this.sock) {
+                      Promise.resolve(this.sock.sendPresenceUpdate('paused', remoteJid)).catch(() => {});
+                      composingSent = false;
+                    }
                   } catch (_) {}
 
                   const rawVoiceBuf = Buffer.from(voiceAudioBase64, 'base64');
@@ -1387,7 +1409,6 @@ class WhatsAppAccountSession {
 
                   let textFallbackRes = null;
                   if (!voiceSendRes || !voiceSendRes.ok || voiceMode === 'both' || !isVoiceNote) {
-                    await delay(400);
                     textFallbackRes = await this.sendInteractiveMessage(remoteJid, aiReply, effectiveLang, settings, remoteJidAlt, { customerPhone: senderPhone });
                   }
 
@@ -1421,7 +1442,7 @@ class WhatsAppAccountSession {
               } else {
                 try {
                   if (composingSent && this.sock) {
-                    await this.sock.sendPresenceUpdate('paused', remoteJid);
+                    Promise.resolve(this.sock.sendPresenceUpdate('paused', remoteJid)).catch(() => {});
                     composingSent = false;
                   }
                 } catch (_) {}
@@ -1461,7 +1482,7 @@ class WhatsAppAccountSession {
             }
             } finally {
               if (composingSent && this.sock) {
-                try { await this.sock.sendPresenceUpdate('paused', remoteJid); } catch (_) {}
+                try { Promise.resolve(this.sock.sendPresenceUpdate('paused', remoteJid)).catch(() => {}); } catch (_) {}
               }
             }
             }; // end executeAiTurn
@@ -1643,7 +1664,7 @@ class WhatsAppAccountSession {
 
   // Serialized per-account outbound queue + automatic Signal session re-assertion retry on new-contact decrypt/MAC issues
   async _sendMessagePaced(targetJid, payload) {
-    const minGapMs = Math.max(50, Number(process.env.MIN_WA_SEND_GAP_MS) || 250);
+    const minGapMs = Math.max(40, Number(process.env.MIN_WA_SEND_GAP_MS) || 80);
     const runSend = async () => {
       if (!this.sock) throw new Error('WhatsApp socket unavailable');
       const since = Date.now() - (this._lastOutboundSentAt || 0);
@@ -1698,13 +1719,14 @@ class WhatsAppAccountSession {
     const jid = this.resolveJid(toPhone);
     try {
       try {
-        await this.sock.sendPresenceUpdate('recording', jid);
-        await delay(400);
-        await this.sock.sendPresenceUpdate('paused', jid);
+        Promise.resolve(this.sock.sendPresenceUpdate('recording', jid)).catch(() => {});
       } catch (_) {}
 
       const rawBuf = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer, 'base64');
       const prepared = await transcodeToWhatsAppOggOpus(rawBuf, mimeType);
+      try {
+        Promise.resolve(this.sock.sendPresenceUpdate('paused', jid)).catch(() => {});
+      } catch (_) {}
       if (!prepared.ptt && /(l16|pcm|webm)/i.test(prepared.mimeType || '')) {
         return { ok: false, error: `Failed to transcode audio (${prepared.mimeType}) to WhatsApp OGG/Opus format` };
       }
@@ -1746,8 +1768,7 @@ class WhatsAppAccountSession {
 
       const targetJid = this.resolveJid(toPhone);
       try {
-        await this.sock.sendPresenceUpdate('composing', targetJid);
-        await delay(500);
+        Promise.resolve(this.sock.sendPresenceUpdate('composing', targetJid)).catch(() => {});
       } catch (_) {}
 
       const res = await this.sendWithJidFallback(toPhone, async () => ({
