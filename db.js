@@ -1897,28 +1897,140 @@ class Database {
     };
   }
 
-  addSubscriptionRequest({ businessId, storeName, planId, clientPhone, clientName, notes }) {
+  addSubscriptionRequest({
+    businessId,
+    storeName,
+    planId,
+    clientPhone,
+    clientName,
+    notes,
+    slipBase64 = null,
+    slipMimeType = null,
+    visionVerification = null,
+    durationDays = 30,
+    licenseKey = null,
+    source = 'portal'
+  }) {
     if (!this.data.subscriptionRequests) this.data.subscriptionRequests = [];
+    const cleanDuration = Math.max(1, Math.min(3650, parseInt(durationDays, 10) || 30));
+    const planMeta = SUBSCRIPTION_PLANS[planId];
+    const months = Math.max(1, Math.round(cleanDuration / 30));
+    const expectedPrice = planMeta ? (planMeta.price * (cleanDuration >= 360 ? 10 : months)) : 0;
     const entry = {
-      id: 'REQ-' + Date.now(),
+      id: 'REQ-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase(),
       businessId,
       storeName,
       planId,
-      planName: SUBSCRIPTION_PLANS[planId]?.name || planId,
-      price: SUBSCRIPTION_PLANS[planId]?.price || 0,
+      planName: planMeta?.name || planId,
+      price: expectedPrice,
+      monthlyPrice: planMeta?.price || 0,
+      durationDays: cleanDuration,
+      licenseKey: licenseKey || null,
       clientPhone,
       clientName,
       notes: notes || '',
+      source: source || 'portal',
+      hasSlip: Boolean(slipBase64),
+      slipBase64: slipBase64 ? String(slipBase64).slice(0, 2_800_000) : null,
+      slipMimeType: slipMimeType || (slipBase64 ? 'image/jpeg' : null),
+      visionVerification: visionVerification || null,
       status: 'Pending',
       createdAt: new Date().toISOString()
     };
     this.data.subscriptionRequests.unshift(entry);
+    if (this.data.subscriptionRequests.length > 500) {
+      this.data.subscriptionRequests = this.data.subscriptionRequests.slice(0, 500);
+    }
     this.save();
     return entry;
   }
 
-  getSubscriptionRequests() {
-    return this.data.subscriptionRequests || [];
+  getSubscriptionRequests(businessId = null) {
+    const list = this.data.subscriptionRequests || [];
+    if (!businessId || businessId === 'all') return list;
+    return list.filter(r => r && r.businessId === businessId);
+  }
+
+  approveSubscriptionRequest(reqId, { approvedBy = 'Admin', durationDays = null, adminNote = '' } = {}) {
+    if (!this.data.subscriptionRequests) this.data.subscriptionRequests = [];
+    const entry = this.data.subscriptionRequests.find(r => r && r.id === reqId);
+    if (!entry) return { ok: false, error: 'Subscription request not found' };
+    if (entry.status === 'Approved') {
+      return { ok: false, error: 'This subscription request was already approved' };
+    }
+
+    const biz = this.getBusiness(entry.businessId);
+    if (!biz) return { ok: false, error: 'Target store not found' };
+
+    const cleanTier = SUBSCRIPTION_PLANS[entry.planId] ? entry.planId : 'starter';
+    const addDays = Math.max(1, Math.min(3650, parseInt(durationDays || entry.durationDays || 30, 10) || 30));
+    const planCode = cleanTier === 'enterprise'
+      ? (addDays >= 360 ? '1Y' : '1M_ENT')
+      : (cleanTier === 'pro' ? '1M_PRO' : '1M_STARTER');
+
+    biz.isSuspended = false;
+    biz.subscriptionPlan = cleanTier;
+    if (biz.isFreeTrial) biz.isFreeTrial = false;
+
+    const storeLics = (this.data.licenses || []).filter(l => l && l.businessId === biz.id);
+    let targetLic = (entry.licenseKey && storeLics.find(l => (l.key || '').toUpperCase() === String(entry.licenseKey).toUpperCase()))
+      || storeLics.find(l => l.isActive !== false)
+      || storeLics[0]
+      || null;
+
+    if (targetLic) {
+      const nowMs = Date.now();
+      const currExpMs = new Date(targetLic.expiresAt || 0).getTime();
+      const baseMs = (!isNaN(currExpMs) && currExpMs > nowMs && !String(targetLic.plan || '').toUpperCase().includes('TRIAL'))
+        ? currExpMs
+        : nowMs;
+      targetLic.isActive = true;
+      targetLic.plan = planCode;
+      targetLic.planTier = cleanTier;
+      targetLic.planLabel = SUBSCRIPTION_PLANS[cleanTier].name;
+      targetLic.limits = SUBSCRIPTION_PLANS[cleanTier].limits;
+      targetLic.expiresAt = new Date(baseMs + addDays * 24 * 60 * 60 * 1000).toISOString();
+      targetLic.expiryReminderSentFor = null;
+    } else {
+      targetLic = this.generateLicense({
+        plan: planCode,
+        clientName: entry.clientName || biz.ownerName || biz.name,
+        clientPhone: entry.clientPhone || biz.phone || biz.whatsappPhone || '',
+        notes: `Approved upgrade request ${entry.id}`,
+        businessId: biz.id
+      });
+      const rawCreated = (this.data.licenses || []).find(l => l && l.key === targetLic.key);
+      if (rawCreated) {
+        rawCreated.expiresAt = new Date(Date.now() + addDays * 24 * 60 * 60 * 1000).toISOString();
+      }
+    }
+
+    entry.status = 'Approved';
+    entry.approvedAt = new Date().toISOString();
+    entry.approvedBy = approvedBy;
+    entry.approvedDays = addDays;
+    entry.adminNote = adminNote || '';
+    entry.activatedLicenseKey = targetLic.key;
+
+    this.save();
+    return {
+      ok: true,
+      request: entry,
+      business: this.getBusiness(biz.id),
+      license: this.getLicenseByKey(targetLic.key)
+    };
+  }
+
+  rejectSubscriptionRequest(reqId, { rejectedBy = 'Admin', reason = '' } = {}) {
+    if (!this.data.subscriptionRequests) this.data.subscriptionRequests = [];
+    const entry = this.data.subscriptionRequests.find(r => r && r.id === reqId);
+    if (!entry) return { ok: false, error: 'Subscription request not found' };
+    entry.status = 'Rejected';
+    entry.rejectedAt = new Date().toISOString();
+    entry.rejectedBy = rejectedBy;
+    entry.rejectionReason = reason || '';
+    this.save();
+    return { ok: true, request: entry };
   }
 
   getLicenses() {
@@ -1972,9 +2084,41 @@ class Database {
     return digits;
   }
 
+  extractNormalizedPhones(rawField) {
+    if (!rawField) return [];
+    const results = new Set();
+    const parts = String(rawField).split(/[\/,|;\n\r]+/);
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const norm = this.normalizePhoneNumber(trimmed);
+      if (norm && norm.length >= 9 && norm.length <= 15) {
+        results.add(norm);
+      }
+      // Also extract individual Sri Lankan mobile numbers embedded inside text labels (e.g. "Sales 078 153 0827 (WhatsApp)")
+      const embedded = trimmed.match(/(?:\+?94|0)?7\d(?:[\s-]*\d){7}/g) || [];
+      for (const m of embedded) {
+        const emNorm = this.normalizePhoneNumber(m);
+        if (emNorm && emNorm.length >= 9 && emNorm.length <= 15) {
+          results.add(emNorm);
+        }
+      }
+    }
+    return Array.from(results);
+  }
+
   findLicensesByPhone(rawPhone) {
     const cleanPhone = this.normalizePhoneNumber(rawPhone);
     if (!cleanPhone || cleanPhone.length < 9) return [];
+    const last9 = cleanPhone.slice(-9);
+    const matchesPhoneField = (val) => {
+      for (const candidate of this.extractNormalizedPhones(val)) {
+        if (candidate === cleanPhone || (cleanPhone.startsWith('94') && candidate.startsWith('94') && candidate.slice(-9) === last9)) {
+          return true;
+        }
+      }
+      return false;
+    };
 
     const seenKeys = new Set();
     const matched = [];
@@ -1983,14 +2127,40 @@ class Database {
       const upperKey = String(raw.key).trim().toUpperCase();
       if (seenKeys.has(upperKey)) continue;
 
-      let isMatch = this.normalizePhoneNumber(raw.clientPhone) === cleanPhone;
+      let isMatch = matchesPhoneField(raw.clientPhone);
       if (!isMatch && raw.businessId) {
         const biz = this.getBusiness(raw.businessId);
         if (biz) {
           isMatch =
-            this.normalizePhoneNumber(biz.phone) === cleanPhone ||
-            this.normalizePhoneNumber(biz.whatsappPhone) === cleanPhone ||
-            this.normalizePhoneNumber(biz.trialPhone) === cleanPhone;
+            matchesPhoneField(biz.phone) ||
+            matchesPhoneField(biz.whatsappPhone) ||
+            matchesPhoneField(biz.trialPhone) ||
+            matchesPhoneField(biz.ownerPhone) ||
+            matchesPhoneField(biz.settings?.ownerAlertPhone) ||
+            matchesPhoneField(biz.settings?.supportPhone);
+        }
+        if (!isMatch) {
+          const ts = (this.data.tenantSettings && this.data.tenantSettings[raw.businessId]) || null;
+          if (ts) {
+            isMatch =
+              matchesPhoneField(ts.ownerAlertPhone) ||
+              matchesPhoneField(ts.supportPhone) ||
+              matchesPhoneField(ts.whatsappPhone);
+          }
+        }
+        if (!isMatch && Array.isArray(this.data.whatsappAccounts)) {
+          isMatch = this.data.whatsappAccounts.some(acc =>
+            acc &&
+            (acc.businessId === raw.businessId || acc.id === 'wa_' + raw.businessId) &&
+            matchesPhoneField(acc.phoneNumber)
+          );
+        }
+        if (!isMatch && Array.isArray(this.data.staff)) {
+          isMatch = this.data.staff.some(st =>
+            st &&
+            st.businessId === raw.businessId &&
+            (matchesPhoneField(st.phone) || matchesPhoneField(st.username))
+          );
         }
       }
       if (!isMatch) continue;
@@ -3680,6 +3850,227 @@ class Database {
       return biz;
     }
     return null;
+  }
+
+  // ─── 🔔 Web Push (VAPID) Subscriptions & Keys ───────────────────────────────
+  getVapidKeys() {
+    return this.data.vapidKeys || null;
+  }
+
+  saveVapidKeys(keys) {
+    this.data.vapidKeys = keys;
+    this.save();
+    return keys;
+  }
+
+  getPushSubscriptions(businessId = null) {
+    const list = Array.isArray(this.data.pushSubscriptions) ? this.data.pushSubscriptions : [];
+    if (!businessId || businessId === 'all') return list;
+    return list.filter(s => s && (s.businessId === businessId || s.role === 'super_admin'));
+  }
+
+  upsertPushSubscription({ endpoint, keys, businessId = null, role = 'tenant', userAgent = '' }) {
+    if (!endpoint || !keys || !keys.p256dh || !keys.auth) {
+      throw new Error('Valid Web Push subscription endpoint and keys (p256dh, auth) are required');
+    }
+    if (!Array.isArray(this.data.pushSubscriptions)) this.data.pushSubscriptions = [];
+    const existingIdx = this.data.pushSubscriptions.findIndex(s => s && s.endpoint === endpoint);
+    const record = {
+      id: existingIdx >= 0 ? this.data.pushSubscriptions[existingIdx].id : ('PUSH-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
+      endpoint: String(endpoint),
+      keys: {
+        p256dh: String(keys.p256dh),
+        auth: String(keys.auth)
+      },
+      businessId: businessId || 'weddingarts',
+      role: role || 'tenant',
+      userAgent: String(userAgent || '').slice(0, 180),
+      updatedAt: new Date().toISOString()
+    };
+    if (existingIdx >= 0) {
+      this.data.pushSubscriptions[existingIdx] = record;
+    } else {
+      this.data.pushSubscriptions.push(record);
+      if (this.data.pushSubscriptions.length > 1000) {
+        this.data.pushSubscriptions = this.data.pushSubscriptions.slice(-1000);
+      }
+    }
+    this.save();
+    return record;
+  }
+
+  removePushSubscription(endpoint, businessId = null) {
+    if (!Array.isArray(this.data.pushSubscriptions)) return false;
+    const before = this.data.pushSubscriptions.length;
+    this.data.pushSubscriptions = this.data.pushSubscriptions.filter(s => {
+      if (!s || s.endpoint !== endpoint) return true;
+      if (businessId && s.businessId !== businessId && s.role !== 'super_admin') return true;
+      return false;
+    });
+    if (this.data.pushSubscriptions.length !== before) {
+      this.save();
+      return true;
+    }
+    return false;
+  }
+
+  // ─── 💾 Per-Store 1-Click Full Backup, Restore & Clone ──────────────────────
+  exportStoreBackup(businessId, { includeSecrets = false } = {}) {
+    const biz = this.getBusiness(businessId);
+    if (!biz) throw new Error('Store not found for backup');
+
+    const bizClone = JSON.parse(JSON.stringify(biz));
+    const rawTenantSettings = JSON.parse(JSON.stringify((this.data.tenantSettings && this.data.tenantSettings[businessId]) || {}));
+    const stripSecrets = (obj) => {
+      if (!obj || typeof obj !== 'object') return obj;
+      const secretKeys = ['geminiApiKey', 'geminiApiKeys', 'elevenLabsApiKey', 'azureSpeechKey', 'payhereMerchantSecret', 'kokoApiKey'];
+      for (const k of secretKeys) delete obj[k];
+      if (obj.metaCloudApi && typeof obj.metaCloudApi === 'object') {
+        delete obj.metaCloudApi.token;
+        delete obj.metaCloudApi.appSecret;
+      }
+      if (obj.metaOmnichannel && typeof obj.metaOmnichannel === 'object') {
+        delete obj.metaOmnichannel.pageAccessToken;
+        delete obj.metaOmnichannel.appSecret;
+      }
+      return obj;
+    };
+
+    if (!includeSecrets) {
+      stripSecrets(bizClone.settings);
+      stripSecrets(rawTenantSettings);
+    }
+
+    return {
+      schemaVersion: 'omnisix-store-backup-v1',
+      exportedAt: new Date().toISOString(),
+      sourceBusinessId: businessId,
+      store: bizClone,
+      tenantSettings: rawTenantSettings,
+      products: JSON.parse(JSON.stringify((this.data.products || []).filter(p => p && p.businessId === businessId))),
+      orders: JSON.parse(JSON.stringify((this.data.orders || []).filter(o => o && o.businessId === businessId))),
+      leads: JSON.parse(JSON.stringify((this.data.leads || []).filter(l => l && l.businessId === businessId))),
+      broadcasts: JSON.parse(JSON.stringify((this.data.broadcasts || []).filter(b => b && b.businessId === businessId))),
+      webhooks: JSON.parse(JSON.stringify((this.data.webhooks || []).filter(w => w && w.businessId === businessId))),
+      abTests: JSON.parse(JSON.stringify((this.data.abTests || []).filter(t => t && t.businessId === businessId)))
+    };
+  }
+
+  restoreStoreBackup(targetBusinessId, backupPayload, { mode = 'merge' } = {}) {
+    const biz = this.getBusiness(targetBusinessId);
+    if (!biz) throw new Error('Target store not found');
+    if (!backupPayload || typeof backupPayload !== 'object' || !backupPayload.store) {
+      throw new Error('Invalid OmniSix Store Backup JSON');
+    }
+
+    const cleanMode = mode === 'replace' ? 'replace' : 'merge';
+    const srcStore = backupPayload.store || {};
+
+    if (typeof srcStore.dataset === 'string' && srcStore.dataset.trim()) biz.dataset = srcStore.dataset;
+    if (typeof srcStore.category === 'string' && srcStore.category.trim()) biz.category = srcStore.category;
+    if (typeof srcStore.voice === 'string' && srcStore.voice.trim()) biz.voice = srcStore.voice;
+    if (typeof srcStore.greeting === 'string') biz.greeting = srcStore.greeting;
+    if (srcStore.workingHours && typeof srcStore.workingHours === 'object') {
+      biz.workingHours = JSON.parse(JSON.stringify(srcStore.workingHours));
+    }
+
+    if (!this.data.tenantSettings) this.data.tenantSettings = {};
+    if (backupPayload.tenantSettings && typeof backupPayload.tenantSettings === 'object') {
+      const incomingTs = JSON.parse(JSON.stringify(backupPayload.tenantSettings));
+      // Never allow backup restore to overwrite live API keys with empty/masked strings
+      for (const k of ['geminiApiKey', 'geminiApiKeys', 'elevenLabsApiKey', 'azureSpeechKey']) {
+        if (!incomingTs[k]) delete incomingTs[k];
+      }
+      if (incomingTs.metaCloudApi && !incomingTs.metaCloudApi.token && this.data.tenantSettings[targetBusinessId]?.metaCloudApi?.token) {
+        incomingTs.metaCloudApi.token = this.data.tenantSettings[targetBusinessId].metaCloudApi.token;
+      }
+      this.data.tenantSettings[targetBusinessId] = {
+        ...(this.data.tenantSettings[targetBusinessId] || {}),
+        ...incomingTs
+      };
+    }
+
+    const restoreScopedCollection = (collectionKey, incomingArr) => {
+      if (!Array.isArray(incomingArr)) return 0;
+      if (!Array.isArray(this.data[collectionKey])) this.data[collectionKey] = [];
+      if (cleanMode === 'replace') {
+        this.data[collectionKey] = this.data[collectionKey].filter(item => !item || item.businessId !== targetBusinessId);
+      }
+      const existingIds = new Set(
+        this.data[collectionKey]
+          .filter(item => item && item.businessId === targetBusinessId)
+          .map(item => item.id)
+      );
+      let count = 0;
+      for (const rawItem of incomingArr) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const cloned = JSON.parse(JSON.stringify(rawItem));
+        cloned.businessId = targetBusinessId;
+        if (!cloned.id || (existingIds.has(cloned.id) && cleanMode === 'merge')) {
+          if (existingIds.has(cloned.id)) {
+            const idx = this.data[collectionKey].findIndex(x => x && x.businessId === targetBusinessId && x.id === cloned.id);
+            if (idx >= 0) {
+              this.data[collectionKey][idx] = { ...this.data[collectionKey][idx], ...cloned, businessId: targetBusinessId };
+              count++;
+              continue;
+            }
+          }
+          cloned.id = `${collectionKey.slice(0, 4).toUpperCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        }
+        existingIds.add(cloned.id);
+        this.data[collectionKey].push(cloned);
+        count++;
+      }
+      return count;
+    };
+
+    const stats = {
+      mode: cleanMode,
+      productsRestored: restoreScopedCollection('products', backupPayload.products),
+      ordersRestored: restoreScopedCollection('orders', backupPayload.orders),
+      leadsRestored: restoreScopedCollection('leads', backupPayload.leads),
+      broadcastsRestored: restoreScopedCollection('broadcasts', backupPayload.broadcasts),
+      webhooksRestored: restoreScopedCollection('webhooks', backupPayload.webhooks),
+      abTestsRestored: restoreScopedCollection('abTests', backupPayload.abTests)
+    };
+    this.save();
+    return stats;
+  }
+
+  cloneStore(sourceBusinessId, { newName, newOwnerName = '', newPhone = '', planTier = 'starter' } = {}) {
+    const srcBiz = this.getBusiness(sourceBusinessId);
+    if (!srcBiz) throw new Error('Source store not found');
+    const cleanName = String(newName || `${srcBiz.name} (Clone)`).trim();
+    const baseSlug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 18) || 'store';
+    const newId = `${baseSlug}_${Math.random().toString(36).slice(2, 6)}`;
+
+    const createdBiz = this.saveBusiness({
+      id: newId,
+      name: cleanName,
+      category: srcBiz.category || 'OTHER',
+      ownerName: newOwnerName || srcBiz.ownerName || cleanName,
+      phone: newPhone || '',
+      whatsappPhone: newPhone || '',
+      voice: srcBiz.voice || 'Sulafat',
+      greeting: srcBiz.greeting || '',
+      dataset: srcBiz.dataset || '',
+      subscriptionPlan: SUBSCRIPTION_PLANS[planTier] ? planTier : (srcBiz.subscriptionPlan || 'starter'),
+      workingHours: srcBiz.workingHours ? JSON.parse(JSON.stringify(srcBiz.workingHours)) : undefined
+    });
+
+    const backup = this.exportStoreBackup(sourceBusinessId, { includeSecrets: false });
+    // Clone catalog, dataset, settings & A/B templates (not old customer orders/leads)
+    const cloneStats = this.restoreStoreBackup(createdBiz.id, {
+      store: backup.store,
+      tenantSettings: backup.tenantSettings,
+      products: (backup.products || []).map(p => ({ ...p, id: `PROD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` })),
+      abTests: (backup.abTests || []).map(t => ({ ...t, id: `AB-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` }))
+    }, { mode: 'replace' });
+
+    return {
+      business: this.getBusiness(createdBiz.id),
+      stats: cloneStats
+    };
   }
 }
 

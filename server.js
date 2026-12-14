@@ -143,6 +143,12 @@ const {
   detectVoiceEmotion
 } = require('./nextGenAi.js');
 const { registerNextGenAiRoutes } = require('./routes/nextGenAi.js');
+const {
+  createFastHtmlSender,
+  sendWebPushNotification,
+  dispatchOrderStatusLifecycleAlert,
+  registerSaasPowerRoutes
+} = require('./saasPowerUpgrades.js');
 const { transcodeToGeminiWav16k, transcodeToWhatsAppOggOpus } = require('./audioTranscoder.js');
 const voiceUpgradeEngine = require('./voiceUpgradeEngine.js');
 const {
@@ -373,10 +379,14 @@ app.use((req, res, next) => {
   next();
 });
 
-// ─── ⚡ Zero-Dep Gzip Response Compression (~85% smaller HTML/JSON) ──────────
+// ─── ⚡ Zero-Dep Brotli + Gzip Response Compression (~85–90% smaller HTML/JSON) ─
+const { sendFastHtml } = createFastHtmlSender(path.join(__dirname, 'public'));
+
 app.use((req, res, next) => {
   const acceptEnc = req.headers['accept-encoding'] || '';
-  if (!acceptEnc.includes('gzip') || req.headers.upgrade) return next();
+  const supportsBr = /\bbr\b/.test(acceptEnc);
+  const supportsGzip = /\bgzip\b/.test(acceptEnc);
+  if ((!supportsBr && !supportsGzip) || req.headers.upgrade) return next();
 
   const origWrite = res.write.bind(res);
   const origEnd = res.end.bind(res);
@@ -384,36 +394,54 @@ app.use((req, res, next) => {
   let skipCompress = false;
 
   const shouldCompress = () => {
-    if (res.headersSent && res.getHeader('Content-Encoding')) return false;
+    if (res.getHeader('Content-Encoding')) return false;
     const ct = String(res.getHeader('Content-Type') || '').toLowerCase();
     return ct.includes('text/') || ct.includes('json') || ct.includes('javascript') || ct.includes('svg');
   };
 
   res.write = (chunk, encoding, cb) => {
-    if (skipCompress) return origWrite(chunk, encoding, cb);
+    if (skipCompress || res.getHeader('Content-Encoding')) return origWrite(chunk, encoding, cb);
     if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
     if (typeof cb === 'function') cb();
     return true;
   };
 
   res.end = (chunk, encoding, cb) => {
-    if (skipCompress) return origEnd(chunk, encoding, cb);
+    if (skipCompress || res.getHeader('Content-Encoding')) return origEnd(chunk, encoding, cb);
     if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
     const body = Buffer.concat(chunks);
     if (body.length < 1024 || !shouldCompress()) {
       skipCompress = true;
       return origEnd(body, cb);
     }
+    const finishCompressed = (encName, compressed) => {
+      res.setHeader('Content-Encoding', encName);
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', compressed.length);
+      skipCompress = true;
+      origEnd(compressed, cb);
+    };
+    if (supportsBr && typeof zlib.brotliCompress === 'function') {
+      zlib.brotliCompress(body, {
+        params: {
+          [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+          [zlib.constants.BROTLI_PARAM_QUALITY]: 4
+        }
+      }, (err, compressed) => {
+        if (err) {
+          skipCompress = true;
+          return origEnd(body, cb);
+        }
+        finishCompressed('br', compressed);
+      });
+      return;
+    }
     zlib.gzip(body, { level: 6 }, (err, compressed) => {
       if (err) {
         skipCompress = true;
         return origEnd(body, cb);
       }
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Vary', 'Accept-Encoding');
-      res.setHeader('Content-Length', compressed.length);
-      skipCompress = true;
-      origEnd(compressed, cb);
+      finishCompressed('gzip', compressed);
     });
   };
   next();
@@ -625,10 +653,9 @@ app.use((req, res, next) => {
   next();
 });
 
-// Root Hero Landing Page (3D/8D Animated Showcase); Live Voice Call stays at /call
+// Root Hero Landing Page (Pre-Compressed Brotli/Gzip RAM Cache + ETag 304); Live Voice Call stays at /call
 app.get('/', (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-  res.sendFile(path.join(__dirname, 'public', 'landing.html'));
+  sendFastHtml(req, res, 'landing.html');
 });
 
 // Production Static Asset Caching vs Dynamic Route No-Cache
@@ -657,40 +684,33 @@ app.get('/api/audit-logs', requireSessionAuth, (req, res) => {
   res.json({ ok: true, logs });
 });
 
-// ─── SaaS Multi-Tenant Routes & Omnichannel UI ─────────────────────────────
+// ─── SaaS Multi-Tenant Routes & Omnichannel UI (Pre-Compressed RAM Cache) ───
 app.get(['/admin', '/super-admin', '/dashboard'], (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-  res.sendFile(path.join(__dirname, 'public', 'admin.html'));
+  sendFastHtml(req, res, 'admin.html');
 });
 
 app.get('/login', (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-  res.sendFile(path.join(__dirname, 'public', 'login.html'));
+  sendFastHtml(req, res, 'login.html');
 });
 
 app.get(['/portal-login', '/portal/login', '/portal-login.html'], (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-  res.sendFile(path.join(__dirname, 'public', 'portal-login.html'));
+  sendFastHtml(req, res, 'portal-login.html');
 });
 
 app.get(['/portal-signup', '/portal/signup', '/signup', '/portal-signup.html'], (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-  res.sendFile(path.join(__dirname, 'public', 'portal-signup.html'));
+  sendFastHtml(req, res, 'portal-signup.html');
 });
 
 app.get(['/forgot-license', '/forgot-key', '/portal-forgot-key', '/forgot-license.html'], (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-  res.sendFile(path.join(__dirname, 'public', 'forgot-license.html'));
+  sendFastHtml(req, res, 'forgot-license.html');
 });
 
 app.get('/portal', (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-  res.sendFile(path.join(__dirname, 'public', 'portal.html'));
+  sendFastHtml(req, res, 'portal.html');
 });
 
 app.get(['/free', '/free.html'], (req, res) => {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-  res.sendFile(path.join(__dirname, 'public', 'free.html'));
+  sendFastHtml(req, res, 'free.html');
 });
 
 function ensureLicenseBusiness(lic) {
@@ -1039,6 +1059,37 @@ app.post('/api/auth/forgot-license/request', licenseRecoveryRequestLimiter, asyn
     sendRes = await waEngine.sendTextMessage(cleanPhone, otpText);
   } catch (err) {
     sendRes = { ok: false, error: (err && err.message) ? err.message : 'send exception' };
+  }
+
+  // Fallback 1: Try matched store's own connected WhatsApp QR or Store Meta Cloud API
+  if ((!sendRes || !sendRes.ok) && Array.isArray(matches)) {
+    for (const m of matches) {
+      if (!m || !m.businessId) continue;
+      try {
+        const tenantAttempt = await waEngine.sendTextMessage(cleanPhone, otpText, 'wa_' + m.businessId, { businessId: m.businessId });
+        if (tenantAttempt && tenantAttempt.ok) {
+          sendRes = tenantAttempt;
+          break;
+        }
+      } catch (_) {}
+    }
+  }
+
+  // Fallback 2: Try any configured Official Meta Cloud API directly (Global or Tenant)
+  if ((!sendRes || !sendRes.ok) && waEngine && typeof waEngine.sendMetaCloudMessage === 'function') {
+    const candidateMetaCfgs = [
+      db.getSettings()?.metaCloudApi,
+      ...matches.map(m => m?.businessId ? db.getTenantSettings(m.businessId)?.metaCloudApi : null)
+    ].filter(cfg => cfg && cfg.enabled && cfg.phoneNumberId && cfg.token);
+    for (const cfg of candidateMetaCfgs) {
+      try {
+        const metaAttempt = await waEngine.sendMetaCloudMessage(cleanPhone, otpText, cfg);
+        if (metaAttempt && metaAttempt.ok) {
+          sendRes = metaAttempt;
+          break;
+        }
+      } catch (_) {}
+    }
   }
 
   if (!sendRes || !sendRes.ok) {
@@ -2255,28 +2306,71 @@ app.post('/api/subscription/select-plan', requireAdminAuth, (req, res) => {
   });
 });
 
-// Client Portal Plan Upgrade Request (Requires Authenticated Session)
-app.post('/api/subscription/request-upgrade', requireSessionAuth, (req, res) => {
-  const { planId, clientPhone, clientName, notes } = req.body || {};
-  if (!db.SUBSCRIPTION_PLANS[planId]) {
-    return res.status(400).json({ ok: false, error: 'Invalid subscription plan selected' });
+// Client Portal Plan Upgrade Request (Supports Bank Slip Upload + Gemini Vision Auto-Verification)
+app.post('/api/subscription/request-upgrade', requireSessionAuth, async (req, res) => {
+  try {
+    const { planId, clientPhone, clientName, notes, durationDays = 30, slipDataUrl = '', slipMimeType = '' } = req.body || {};
+    if (!db.SUBSCRIPTION_PLANS[planId]) {
+      return res.status(400).json({ ok: false, error: 'Invalid subscription plan selected' });
+    }
+    const bId = resolveReqBusinessId(req);
+    const biz = db.getBusiness(bId) || db.getActiveBusiness();
+    const supportNum = process.env.SUPPORT_WHATSAPP_NUMBER || '076 210 7803';
+
+    let parsedSlip = null;
+    let visionVerification = null;
+    if (slipDataUrl && typeof saasPowerHelpers?.parseSlipDataUrl === 'function') {
+      parsedSlip = saasPowerHelpers.parseSlipDataUrl(slipDataUrl, slipMimeType);
+      if (parsedSlip && parsedSlip.buffer.length > 2 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Bank slip image must be under 2 MB.' });
+      }
+      visionVerification = await saasPowerHelpers.verifyUploadedSubscriptionSlip(parsedSlip, planId, biz.name);
+    }
+
+    const reqEntry = db.addSubscriptionRequest({
+      businessId: biz.id,
+      storeName: biz.name,
+      planId,
+      durationDays,
+      clientPhone: clientPhone || biz.phone || biz.whatsappPhone || '',
+      clientName: clientName || biz.ownerName || '',
+      notes,
+      source: 'portal',
+      slipBase64: parsedSlip ? parsedSlip.base64 : null,
+      slipMimeType: parsedSlip ? parsedSlip.mimeType : null,
+      visionVerification
+    });
+
+    sendWebPushNotification(db, 'weddingarts', {
+      title: `💰 Plan Upgrade Request: ${biz.name}`,
+      body: `${db.SUBSCRIPTION_PLANS[planId].name}${visionVerification?.isBankSlip ? ` — Slip Rs.${visionVerification.amount}` : ''}`,
+      tag: `sub-upgrade-${reqEntry.id}`,
+      url: '/admin'
+    }).catch(() => {});
+
+    const adminAlertPhone = process.env.SUPPORT_WHATSAPP_NUMBER || db.getSettings()?.ownerAlertPhone || '';
+    if (adminAlertPhone && waEngine) {
+      const alertTxt =
+        `💰 *New Portal Upgrade Request (${reqEntry.id})*\n` +
+        `🏪 Store: *${biz.name}* (${biz.id})\n` +
+        `💎 Plan: *${reqEntry.planName}* (${reqEntry.durationDays}d)\n` +
+        `📞 Contact: ${reqEntry.clientPhone || 'N/A'}\n` +
+        (visionVerification ? `🤖 AI Slip Check: ${visionVerification.isBankSlip ? `✅ ${visionVerification.bankName} Rs.${visionVerification.amount}` : '⚠️ Check slip manually'}\n` : '') +
+        `_Admin Panel -> Plan Renewals තුළින් 1-Click Approve කරන්න._`;
+      waEngine.sendTextMessage(adminAlertPhone, alertTxt).catch(() => {});
+    }
+
+    res.json({
+      ok: true,
+      message: parsedSlip
+        ? `✅ ඔබගේ ${db.SUBSCRIPTION_PLANS[planId].name} Upgrade ඉල්ලීම සහ බැංකු රිසිට්පත ලැබිණි! Admin තහවුරු කළ සැණින් ස්වයංක්‍රීයව සක්‍රීය වේ.`
+        : `ඔබගේ ${db.SUBSCRIPTION_PLANS[planId].name} Upgrade ඉල්ලීම ලැබිණි. කරුණාකර බැංකු රිසිට්පත Portal එකෙන් Upload කරන්න හෝ ${supportNum} වෙත WhatsApp කරන්න.`,
+      request: { ...reqEntry, slipBase64: undefined },
+      visionVerification
+    });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
   }
-  const bId = resolveReqBusinessId(req);
-  const biz = db.getBusiness(bId) || db.getActiveBusiness();
-  const supportNum = process.env.SUPPORT_WHATSAPP_NUMBER || '076 210 7803';
-  const reqEntry = db.addSubscriptionRequest({
-    businessId: biz.id,
-    storeName: biz.name,
-    planId,
-    clientPhone: clientPhone || biz.phone || '',
-    clientName: clientName || biz.ownerName || '',
-    notes
-  });
-  res.json({
-    ok: true,
-    message: `ඔබගේ ${db.SUBSCRIPTION_PLANS[planId].name} Upgrade ඉල්ලීම ලැබිණි. කරුණාකර බැංකු රිසිට්පත ${supportNum} WhatsApp කරන්න. පරිපාලක තහවුරු කළ වහාම සක්‍රීය වේ.`,
-    request: reqEntry
-  });
 });
 
 // Orders Pipeline & Slips
@@ -2289,25 +2383,35 @@ app.get('/api/orders', requireSessionAuth, (req, res) => {
 });
 
 app.post(['/api/orders/status', '/api/orders/update-status'], requireSessionAuth, async (req, res) => {
-  const { id, status, trackingNumber } = req.body;
-  const order = db.updateOrderStatus(id, status, trackingNumber);
-
-  // Auto-Dispatch Customer WhatsApp Tracking Notification
-  if (order && status === 'Dispatched' && order.customerPhone && waEngine) {
-    const trackMsg = `🚚 *ඇණවුම බෙදාහැරීම සඳහා භාර දෙන ලදී (Order Dispatched)!*\n\n` +
-      `👤 පාරිභෝගික නම: *${order.customerName || 'Customer'}*\n` +
-      `📦 ඇණවුම් අංකය: *#${order.id}*\n` +
-      (trackingNumber ? `🚚 කුරියර් Tracking අංකය: *${trackingNumber}*\n` : '') +
-      `📍 ලැබිය යුතු ලිපිනය: ${order.address || 'Standard Delivery'}\n\n` +
-      `_දින 2-3ක් ඇතුළත කුරියර් නිලධාරියා ඔබව අමතා පාර්සලය භාරදෙනු ඇත. අප හා සම්බන්ධ වූවාට ස්තූතියි!_ 🙏✨`;
-    waEngine.sendTextMessage(order.customerPhone, trackMsg).catch(() => {});
+  const { id, status, trackingNumber, notifyCustomer = true } = req.body || {};
+  const existingOrder = (db.data.orders || []).find(o => o && o.id === id);
+  if (!existingOrder) {
+    return res.status(404).json({ ok: false, error: 'Order not found' });
+  }
+  if (!isOwnedByCaller(req, existingOrder)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden: order belongs to another store' });
   }
 
-  // Real-Time Google Sheets Auto-Sync
+  const order = db.updateOrderStatus(id, status, trackingNumber);
+  const orderBizId = order.businessId || resolveReqBusinessId(req) || db.getActiveBusiness().id;
+
+  // Multi-Tenant Lifecycle Customer WhatsApp Alerts (Confirmed + PDF Invoice / Dispatched + Tracking / Delivered + Review)
+  if (order && notifyCustomer !== false && order.customerPhone && waEngine) {
+    dispatchOrderStatusLifecycleAlert({
+      order,
+      status,
+      trackingNumber,
+      db,
+      waEngine,
+      generateInvoicePdf
+    }).catch(() => {});
+  }
+
+  // Real-Time Tenant-Scoped Google Sheets Auto-Sync
   try {
-    const settings = db.getSettings();
-    if (settings.googleSheets && settings.googleSheets.enabled && settings.googleSheets.webhookUrl) {
-      fetch(settings.googleSheets.webhookUrl, {
+    const tenantSettings = db.getTenantSettings(orderBizId) || db.getSettings();
+    if (tenantSettings.googleSheets && tenantSettings.googleSheets.enabled && tenantSettings.googleSheets.webhookUrl) {
+      fetch(tenantSettings.googleSheets.webhookUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ event: 'order_status_update', order }),
@@ -2330,9 +2434,9 @@ app.post('/api/orders/create', requireSessionAuth, (req, res) => {
   const biz = db.getBusiness(bId) || db.getActiveBusiness();
   notifyOwnerOfNewOrder(order, biz);
 
-  // Real-Time Google Sheets Auto-Sync for New Orders
+  // Real-Time Tenant-Scoped Google Sheets Auto-Sync for New Orders
   try {
-    const settings = db.getSettings();
+    const settings = db.getTenantSettings(bId) || db.getSettings();
     if (settings.googleSheets && settings.googleSheets.enabled && settings.googleSheets.webhookUrl) {
       fetch(settings.googleSheets.webhookUrl, {
         method: 'POST',
@@ -3438,6 +3542,17 @@ registerNextGenAiRoutes(app, {
   resolveReqBusinessId,
   requireSessionAuth,
   requireAdminAuth
+});
+const saasPowerHelpers = registerSaasPowerRoutes(app, {
+  db,
+  waEngine,
+  requireSessionAuth,
+  requireAdminAuth,
+  isAdminReq,
+  isTenantReq,
+  resolveReqBusinessId,
+  analyzeImageWithGeminiVision,
+  collectTenantGeminiKeys
 });
 
 // Wire Telegram incoming messages directly into Shared Inbox + 20 AI Agents + Gemini pipeline
@@ -4706,10 +4821,21 @@ async function executeBroadcastCampaign(broadcast) {
   for (const recipient of targetContacts) {
     try {
       const personalizedText = interpolateBroadcastTemplate(broadcast.message || '', recipient);
-      const sendRes = broadcast.imageUrl
-        ? await waEngine.sendImageMessage(recipient.phone, broadcast.imageUrl, targetAccId, personalizedText)
-        : await waEngine.sendTextMessage(recipient.phone, personalizedText, targetAccId);
-      if (sendRes.ok) {
+      const tenantMetaCfg = db.getTenantSettings(bId)?.metaCloudApi || (!bId || bId === 'weddingarts' ? db.getSettings()?.metaCloudApi : null);
+      let sendRes = null;
+      if (broadcast.metaTemplateName && tenantMetaCfg && tenantMetaCfg.enabled && tenantMetaCfg.phoneNumberId && tenantMetaCfg.token) {
+        sendRes = await waEngine.sendMetaCloudTemplate(recipient.phone, {
+          templateName: broadcast.metaTemplateName,
+          languageCode: broadcast.metaTemplateLang || 'en_US',
+          bodyParameters: recipient.name ? [recipient.name] : [],
+          headerImageUrl: broadcast.imageUrl || ''
+        }, tenantMetaCfg);
+      } else {
+        sendRes = broadcast.imageUrl
+          ? await waEngine.sendImageMessage(recipient.phone, broadcast.imageUrl, targetAccId, personalizedText, { businessId: bId })
+          : await waEngine.sendTextMessage(recipient.phone, personalizedText, targetAccId, { businessId: bId });
+      }
+      if (sendRes && sendRes.ok) {
         sent++;
         db.addChatMessage(recipient.phone, 'ai', personalizedText || '📷 [Broadcast Image]', recipient.name, recipient.phone, bId, {
           accountId: targetAccId || undefined
@@ -4975,8 +5101,47 @@ app.post('/api/webhook/meta', async (req, res) => {
                 ? `Bank Slip Verified (${vis.amount || 'Amount N/A'})`
                 : vis.imageDescription;
               extractedText = `[📷 Image Content: ${vis.imageDescription}]${rawCaption ? `\nCustomer Caption: ${rawCaption}` : ''}`;
+              if (vis.isBankSlip) {
+                const custDigits = String(from || '').replace(/\D/g, '').slice(-9);
+                const pendingOrd = (db.getOrders(targetBiz.id) || []).find(o =>
+                  o && custDigits && String(o.customerPhone || '').replace(/\D/g, '').slice(-9) === custDigits &&
+                  !['Delivered', 'Cancelled'].includes(o.status)
+                );
+                if (pendingOrd) {
+                  pendingOrd.slipVerified = true;
+                  pendingOrd.slipSummary = `${vis.bankName || 'Bank'} Rs. ${vis.amount || 0} (Ref: ${vis.referenceNumber || 'N/A'})`;
+                  db.save();
+                }
+                sendWebPushNotification(db, targetBiz.id, {
+                  title: `🧾 Bank Slip Received — ${customerName}`,
+                  body: `${vis.bankName || 'Bank'} Rs. ${vis.amount || 0} (${targetBiz.name})`,
+                  tag: `slip-${from}`,
+                  url: '/portal'
+                }).catch(() => {});
+              }
             } else if (!extractedText) {
               extractedText = '[📷 Customer Sent Image]';
+            }
+          }
+        } else if (message.type === 'document' && message.document?.id && metaCfg?.token) {
+          const dl = await waEngine.downloadMetaCloudMedia(message.document.id, metaCfg);
+          if (dl.ok && dl.buffer) {
+            const docFileName = message.document.filename || 'Document.pdf';
+            const docCaption = message.document.caption || '';
+            const docRes = await analyzeDocumentBuffer(dl.buffer, dl.mimeType || message.document.mime_type || 'application/pdf', docFileName, docCaption, targetBiz.name, tenantKeys);
+            if (docRes && docRes.summary) {
+              extraMsgData.visionSummary = docRes.isBankSlip ? `PDF Bank Slip (Rs. ${docRes.amount || 'N/A'})` : docRes.summary;
+              extractedText = `[📄 Document "${docFileName}": ${docRes.summary}]${docCaption ? `\nCaption: ${docCaption}` : ''}`;
+              if (docRes.isBankSlip) {
+                sendWebPushNotification(db, targetBiz.id, {
+                  title: `🧾 PDF Bank Receipt — ${customerName}`,
+                  body: `Rs. ${docRes.amount || 0} (${docFileName})`,
+                  tag: `pdf-slip-${from}`,
+                  url: '/portal'
+                }).catch(() => {});
+              }
+            } else if (!extractedText) {
+              extractedText = `[📄 Customer Sent Document: ${docFileName}]`;
             }
           }
         } else if (isVoiceNote && message.audio?.id && metaCfg?.token) {
@@ -7811,10 +7976,19 @@ async function analyzeVideoBuffer(videoBuffer, caption = '', storeName = 'OmniSi
 }
 
 // ─── Attach Handlers to WhatsApp Multi-Device Engine ────────────────────────
-// ─── 🔔 Store Owner Instant WhatsApp Alert ─────────────────────────────────────
+// ─── 🔔 Store Owner Instant WhatsApp & Native Web Push Alert ─────────────────
 async function notifyOwnerOfNewOrder(order, biz) {
   try {
-    const settings = db.getTenantSettings(biz.id) || db.getSettings();
+    const targetBiz = biz || db.getActiveBusiness();
+    const cleanAmt = parseFloat(String(order.amount || order.totalAmount || 0).replace(/[^0-9.]/g, '') || 0).toLocaleString();
+    sendWebPushNotification(db, targetBiz.id, {
+      title: `🛒 New Order #${order.id} — Rs. ${cleanAmt}`,
+      body: `${order.customerName || 'Customer'} • ${order.item || 'New Order'} (${targetBiz.name})`,
+      tag: `order-${order.id}`,
+      url: '/portal'
+    }).catch(() => {});
+
+    const settings = db.getTenantSettings(targetBiz.id) || db.getSettings();
     const ownerPhone = (settings.ownerAlertPhone || '').replace(/\D/g, '');
     if (!settings.isOwnerAlertEnabled || !ownerPhone || ownerPhone.length < 9) return;
 
@@ -7822,20 +7996,20 @@ async function notifyOwnerOfNewOrder(order, biz) {
       ? `\n\n⚠️ *LOW STOCK ALERT:* ${order.lowStockTriggered.name} (Remaining Qty: ${order.lowStockTriggered.remaining})`
       : '';
     const alertMsg = `🚨 *NEW ORDER NOTIFICATION!*\n\n` +
-      `🏪 *Store:* ${biz.name}\n` +
+      `🏪 *Store:* ${targetBiz.name}\n` +
       `📦 *Item:* ${order.item}\n` +
-      `💰 *Amount:* Rs. ${parseFloat(String(order.amount).replace(/[^0-9.]/g, '') || 0).toLocaleString()}\n` +
+      `💰 *Amount:* Rs. ${cleanAmt}\n` +
       `👤 *Customer:* ${order.customerName} (${order.customerPhone || 'N/A'})\n` +
       `📍 *Address:* ${order.address || 'Standard Delivery'}\n` +
       `💳 *Status:* ${order.status}\n` +
       `⏰ *Time:* ${new Date().toLocaleTimeString()}${stockWarn}\n\n` +
       `_Check your OmniSix Dashboard to review and dispatch._ 📱`;
 
-    let targetAccId = null;
-    const accounts = waEngine.getAccounts(biz.id);
+    let targetAccId = 'wa_' + targetBiz.id;
+    const accounts = waEngine.getAccounts(targetBiz.id);
     if (accounts.length > 0 && accounts[0].connected) targetAccId = accounts[0].id;
 
-    await waEngine.sendTextMessage(ownerPhone, alertMsg, targetAccId);
+    await waEngine.sendTextMessage(ownerPhone, alertMsg, targetAccId, { businessId: targetBiz.id });
     console.log(`[owner-alert] Sent order alert for #${order.id} to owner ${ownerPhone}`);
   } catch(e) {
     console.error('[owner-alert] Failed to notify owner:', e.message);

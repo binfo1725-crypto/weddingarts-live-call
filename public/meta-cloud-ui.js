@@ -173,10 +173,56 @@
               <li><a href="https://developers.facebook.com/apps" target="_blank" rel="noopener" style="color:#34d399;font-weight:600;">developers.facebook.com</a> හි Business App එකක් සාදා <strong>WhatsApp</strong> product එක Add කරන්න.</li>
               <li><strong>API Setup</strong> වෙතින් <strong>Phone Number ID</strong> සහ <strong>System User Permanent Token</strong> මෙහි ඇතුළත් කර <strong>Save &amp; Verify</strong> click කරන්න.</li>
               <li><strong>WhatsApp → Configuration → Webhook</strong> තුළ ඉහත <strong>Callback URL</strong> සහ <strong>Verify Token</strong> ඇතුළත් කර Verify කරන්න.</li>
-              <li>Webhook Fields වල <strong>messages</strong> subscribe කළ සැණින් AI Auto-Replies සහ Voice Notes 24/7 ක්‍රියාත්මක වේ!</li>
+              <li>Webhook Fields වල <strong>messages</strong> subscribe කළ සැණින් AI Auto-Replies, Bank Slips, PDF Invoices සහ Voice Notes 24/7 ක්‍රියාත්මක වේ!</li>
             </ol>
           </div>
         </div>
+      </div>
+
+      <!-- 5. Official Meta Message Templates Manager (24-Hour Outbound Window) -->
+      <div style="background:#0c0c10;border:1px solid var(--card-border);border-radius:14px;padding:18px;margin-bottom:18px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+          <div>
+            <div style="font-size:0.94rem;font-weight:700;">5. Approved Meta Message Templates (24h Outbound &amp; Broadcasts)</div>
+            <p style="font-size:0.78rem;color:var(--text-secondary);margin-top:3px;">
+              පැය 24කට පසු පාරිභෝගිකයන්ට යවන Follow-ups, OTP හෝ Broadcasts සඳහා Meta Approved Templates (WABA ID මඟින්) Sync කර යවන්න.
+            </p>
+          </div>
+          <button type="button" id="mc-btn-sync-tpl" class="btn-secondary" onclick="window.MetaCloudUI.syncTemplates()" style="padding:8px 14px;font-size:0.8rem;">Sync Meta Templates</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+          <div>
+            <label class="form-label" style="font-size:0.76rem;">Approved Template Name</label>
+            <select id="mc-tpl-select" class="form-input" onchange="window.MetaCloudUI.onTemplateSelect()" style="font-size:0.82rem;">
+              <option value="hello_world" data-lang="en_US" data-vars="0" data-body="Welcome and congratulations! (Default Meta Test Template)">hello_world (en_US · Default)</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label" style="font-size:0.76rem;">Language Code</label>
+            <input type="text" id="mc-tpl-lang" class="form-input" value="en_US" placeholder="en_US" style="font-family:'JetBrains Mono',monospace;font-size:0.82rem;" />
+          </div>
+          <div>
+            <label class="form-label" style="font-size:0.76rem;">Recipient WhatsApp Number</label>
+            <input type="tel" id="mc-tpl-phone" class="form-input" placeholder="0771234567 or 94771234567" />
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:10px;">
+          <div>
+            <label class="form-label" style="font-size:0.76rem;">Body Variables ({{1}}, {{2}} — comma separated)</label>
+            <input type="text" id="mc-tpl-vars" class="form-input" placeholder="e.g. Kasun, #ORD-1024" style="font-size:0.82rem;" />
+          </div>
+          <div>
+            <label class="form-label" style="font-size:0.76rem;">Header Image HTTPS URL (Optional)</label>
+            <input type="url" id="mc-tpl-header-img" class="form-input" placeholder="https://..." style="font-size:0.82rem;" />
+          </div>
+        </div>
+        <div id="mc-tpl-preview" style="font-size:0.78rem;color:var(--text-muted);background:#09090b;border:1px solid rgba(255,255,255,0.06);border-radius:9px;padding:9px 12px;margin-top:10px;">
+          Template Preview: Welcome and congratulations! (Default Meta Test Template)
+        </div>
+        <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <button type="button" id="mc-btn-send-tpl" class="btn-primary" onclick="window.MetaCloudUI.sendTemplateMessage()" style="padding:9px 16px;font-size:0.83rem;">Send Approved Template</button>
+        </div>
+        <div id="mc-tpl-feedback" style="display:none;margin-top:12px;"></div>
       </div>
     `;
   }
@@ -337,11 +383,102 @@
     if (input) input.value = `omnisix_meta_${rand}`;
   }
 
+  let syncedTemplates = [];
+
+  async function syncTemplates() {
+    const btn = byId('mc-btn-sync-tpl');
+    const orig = btn ? btn.textContent : 'Sync Meta Templates';
+    if (btn) { btn.disabled = true; btn.textContent = 'Syncing from Meta...'; }
+    try {
+      const res = await fetch('/api/meta-cloud/templates');
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showFeedback('mc-tpl-feedback', false, data?.error || 'Failed to sync Meta templates. Save WABA ID & Token first.');
+        return;
+      }
+      syncedTemplates = Array.isArray(data.templates) ? data.templates : [];
+      const sel = byId('mc-tpl-select');
+      if (sel) {
+        sel.innerHTML = '';
+        if (syncedTemplates.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = 'hello_world';
+          opt.dataset.lang = 'en_US';
+          opt.dataset.body = 'Default hello_world template';
+          opt.textContent = 'hello_world (en_US)';
+          sel.appendChild(opt);
+        } else {
+          syncedTemplates.forEach((t) => {
+            const opt = document.createElement('option');
+            opt.value = t.name;
+            opt.dataset.lang = t.language || 'en_US';
+            opt.dataset.body = t.bodyText || '';
+            opt.dataset.vars = String(t.variableCount || 0);
+            opt.textContent = `${t.name} (${t.language} · ${t.status})`;
+            sel.appendChild(opt);
+          });
+        }
+        onTemplateSelect();
+      }
+      showFeedback('mc-tpl-feedback', true, `Synced ${syncedTemplates.length} official template(s) from Meta WABA!`);
+    } catch (e) {
+      showFeedback('mc-tpl-feedback', false, 'Template sync error: ' + (e?.message || 'Network error'));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
+  }
+
+  function onTemplateSelect() {
+    const sel = byId('mc-tpl-select');
+    if (!sel || !sel.selectedOptions || !sel.selectedOptions[0]) return;
+    const opt = sel.selectedOptions[0];
+    if (byId('mc-tpl-lang') && opt.dataset.lang) byId('mc-tpl-lang').value = opt.dataset.lang;
+    if (byId('mc-tpl-preview')) {
+      byId('mc-tpl-preview').textContent = 'Template Preview: ' + (opt.dataset.body || opt.value);
+    }
+  }
+
+  async function sendTemplateMessage() {
+    const btn = byId('mc-btn-send-tpl');
+    const orig = btn ? btn.textContent : 'Send Approved Template';
+    const to = byId('mc-tpl-phone')?.value?.trim() || '';
+    const templateName = byId('mc-tpl-select')?.value?.trim() || '';
+    const languageCode = byId('mc-tpl-lang')?.value?.trim() || 'en_US';
+    const rawVars = byId('mc-tpl-vars')?.value?.trim() || '';
+    const headerImageUrl = byId('mc-tpl-header-img')?.value?.trim() || '';
+    if (!to) {
+      showFeedback('mc-tpl-feedback', false, 'Enter recipient WhatsApp number first.');
+      return;
+    }
+    const bodyParameters = rawVars ? rawVars.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending Template...'; }
+    try {
+      const res = await fetch('/api/meta-cloud/send-template', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to, templateName, languageCode, bodyParameters, headerImageUrl })
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        showFeedback('mc-tpl-feedback', true, `Template "${templateName}" delivered! Message ID: ${data.id || 'accepted'}`);
+      } else {
+        showFeedback('mc-tpl-feedback', false, data?.error || 'Meta rejected the template send.');
+      }
+    } catch (e) {
+      showFeedback('mc-tpl-feedback', false, 'Template send error: ' + (e?.message || 'Network error'));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
+  }
+
   global.MetaCloudUI = {
     loadConfig,
     saveConfig,
     testConnection,
     sendTestMessage,
+    syncTemplates,
+    onTemplateSelect,
+    sendTemplateMessage,
     copyField,
     generateVerifyToken
   };

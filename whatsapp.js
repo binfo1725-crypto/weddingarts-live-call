@@ -2531,6 +2531,196 @@ class MultiAccountWhatsAppManager {
     }
   }
 
+  async sendMetaCloudDocument(toPhone, docInput, fileName = 'Invoice.pdf', caption = '', metaCfg) {
+    try {
+      const cfg = metaCfg || db.getSettings()?.metaCloudApi;
+      if (!cfg || !cfg.phoneNumberId || !cfg.token) {
+        return { ok: false, error: 'Meta Cloud API credentials missing' };
+      }
+      const cleanTo = String(toPhone || '').split('@')[0].replace(/\D/g, '');
+      const safeFileName = String(fileName || 'Document.pdf').replace(/[^\w.\- ()]/g, '_') || 'Document.pdf';
+      let docPayload = null;
+
+      if (typeof docInput === 'string' && /^https?:\/\//i.test(docInput)) {
+        docPayload = { link: docInput, filename: safeFileName, caption: caption || '' };
+      } else {
+        let buf = null;
+        let mimeType = safeFileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream';
+        if (Buffer.isBuffer(docInput)) {
+          buf = docInput;
+        } else if (typeof docInput === 'string' && docInput.startsWith('data:')) {
+          const match = /^data:([^;]+);base64,(.+)$/s.exec(docInput);
+          if (match) {
+            mimeType = match[1].trim();
+            buf = Buffer.from(match[2], 'base64');
+          }
+        } else if (typeof docInput === 'string') {
+          buf = Buffer.from(docInput, 'base64');
+        }
+        if (!buf || buf.length === 0) {
+          return { ok: false, error: 'Empty document buffer for Meta Cloud upload' };
+        }
+
+        const form = new FormData();
+        form.append('messaging_product', 'whatsapp');
+        form.append('file', new Blob([buf], { type: mimeType }), safeFileName);
+
+        const uploadRes = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/media`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${cfg.token}` },
+          body: form,
+          signal: AbortSignal.timeout(15000)
+        });
+        const uploadData = await uploadRes.json();
+        if (!uploadRes.ok || !uploadData.id) {
+          return { ok: false, error: uploadData?.error?.message || `Meta document upload HTTP ${uploadRes.status}` };
+        }
+        docPayload = { id: uploadData.id, filename: safeFileName, caption: caption || '' };
+      }
+
+      const sendRes = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: cleanTo,
+          type: 'document',
+          document: docPayload
+        }),
+        signal: AbortSignal.timeout(12000)
+      });
+      const sendData = await sendRes.json();
+      if (!sendRes.ok) {
+        return { ok: false, error: sendData?.error?.message || `Meta document HTTP ${sendRes.status}` };
+      }
+      return { ok: true, id: sendData?.messages?.[0]?.id, provider: 'meta_cloud_api' };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
+  async listMetaCloudTemplates(metaCfg) {
+    try {
+      const cfg = metaCfg || db.getSettings()?.metaCloudApi;
+      if (!cfg || !cfg.token) {
+        return { ok: false, error: 'Meta Cloud API Access Token is required' };
+      }
+      const wabaId = String(cfg.wabaId || '').trim();
+      if (!wabaId) {
+        return { ok: false, error: 'WhatsApp Business Account ID (WABA ID) is required to sync Meta Message Templates' };
+      }
+      const url = `https://graph.facebook.com/${META_GRAPH_VERSION}/${encodeURIComponent(wabaId)}/message_templates?fields=name,status,category,language,components&limit=100`;
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { 'Authorization': `Bearer ${cfg.token}` },
+        signal: AbortSignal.timeout(12000)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: data?.error?.message || `Meta templates HTTP ${res.status}` };
+      }
+      const templates = (Array.isArray(data?.data) ? data.data : []).map(t => {
+        const comps = Array.isArray(t.components) ? t.components : [];
+        const bodyComp = comps.find(c => String(c.type || '').toUpperCase() === 'BODY');
+        const headerComp = comps.find(c => String(c.type || '').toUpperCase() === 'HEADER');
+        const bodyText = bodyComp?.text || '';
+        const paramMatches = bodyText.match(/\{\{\d+\}\}/g) || [];
+        return {
+          name: t.name,
+          status: t.status || 'UNKNOWN',
+          category: t.category || 'UTILITY',
+          language: t.language || 'en_US',
+          headerFormat: headerComp?.format || null,
+          bodyText,
+          variableCount: new Set(paramMatches).size
+        };
+      });
+      return { ok: true, templates };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
+  async sendMetaCloudTemplate(toPhone, templateOpts = {}, metaCfg) {
+    try {
+      const cfg = metaCfg || db.getSettings()?.metaCloudApi;
+      if (!cfg || !cfg.phoneNumberId || !cfg.token) {
+        return { ok: false, error: 'Meta Cloud API credentials missing' };
+      }
+      const cleanTo = String(toPhone || '').split('@')[0].replace(/\D/g, '');
+      const templateName = String(templateOpts.templateName || templateOpts.name || '').trim();
+      const languageCode = String(templateOpts.languageCode || templateOpts.language || 'en_US').trim();
+      if (!cleanTo || cleanTo.length < 9) {
+        return { ok: false, error: 'Valid recipient phone number is required' };
+      }
+      if (!templateName) {
+        return { ok: false, error: 'Meta templateName is required' };
+      }
+
+      const components = [];
+      if (templateOpts.headerImageUrl && /^https:\/\//i.test(String(templateOpts.headerImageUrl))) {
+        components.push({
+          type: 'header',
+          parameters: [{ type: 'image', image: { link: String(templateOpts.headerImageUrl) } }]
+        });
+      } else if (templateOpts.headerDocumentUrl && /^https:\/\//i.test(String(templateOpts.headerDocumentUrl))) {
+        components.push({
+          type: 'header',
+          parameters: [{
+            type: 'document',
+            document: {
+              link: String(templateOpts.headerDocumentUrl),
+              filename: String(templateOpts.headerFileName || 'Invoice.pdf')
+            }
+          }]
+        });
+      }
+
+      const bodyParams = Array.isArray(templateOpts.bodyParameters)
+        ? templateOpts.bodyParameters.map(v => String(v ?? ''))
+        : [];
+      if (bodyParams.length > 0) {
+        components.push({
+          type: 'body',
+          parameters: bodyParams.map(val => ({ type: 'text', text: val }))
+        });
+      }
+
+      const tplObj = {
+        name: templateName,
+        language: { code: languageCode }
+      };
+      if (components.length > 0) tplObj.components = components;
+
+      const res = await fetch(`https://graph.facebook.com/${META_GRAPH_VERSION}/${cfg.phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: cleanTo,
+          type: 'template',
+          template: tplObj
+        }),
+        signal: AbortSignal.timeout(12000)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: data?.error?.message || `Meta template HTTP ${res.status}` };
+      }
+      return { ok: true, id: data?.messages?.[0]?.id, provider: 'meta_cloud_api', templateName };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
   async downloadMetaCloudMedia(mediaId, metaCfg) {
     try {
       const cfg = metaCfg || db.getSettings()?.metaCloudApi;
@@ -2642,17 +2832,33 @@ class MultiAccountWhatsAppManager {
       : { ok: false, error: targetBizId ? 'Store WhatsApp line and Meta Cloud API are not connected.' : 'No connected WhatsApp account or Meta Cloud API available' };
   }
 
-  // Send PDF document (with optional scoped store failover or system default)
+  // Send PDF document (with optional scoped store failover or Official Meta Cloud API v22.0 fallback)
   async sendDocumentMessage(toPhone, docInput, fileName = 'Document.pdf', caption = '', accountId = null, opts = {}) {
     const targetBizId = opts && opts.businessId ? String(opts.businessId) : null;
     const session = this._resolveScopedMediaSession(accountId, targetBizId);
-    if (!session || !session.connected) {
-      return {
-        ok: false,
-        error: targetBizId ? 'No connected WhatsApp line found for this store.' : 'No connected WhatsApp account available'
-      };
+    let sendRes = { ok: false };
+    if (session && session.connected) {
+      sendRes = await session.sendDocumentMessage(toPhone, docInput, fileName, caption);
+      if (sendRes && sendRes.ok) return sendRes;
+      console.warn(`[whatsapp-manager] Baileys document send failed (${sendRes?.error || 'error'}). Checking Meta Cloud API fallback...`);
     }
-    return await session.sendDocumentMessage(toPhone, docInput, fileName, caption);
+
+    try {
+      const metaCfg = this._resolveMetaCfg(targetBizId ? ('wa_' + targetBizId) : accountId);
+      if (metaCfg && metaCfg.enabled && metaCfg.phoneNumberId && metaCfg.token) {
+        console.log('[whatsapp-manager] Triggering Meta Cloud API document fallback for ' + toPhone);
+        return await this.sendMetaCloudDocument(toPhone, docInput, fileName, caption, metaCfg);
+      }
+    } catch (e) {
+      console.error('[whatsapp-manager] Meta Cloud document fallback error:', e.message);
+    }
+
+    return sendRes && sendRes.error
+      ? sendRes
+      : {
+          ok: false,
+          error: targetBizId ? 'No connected WhatsApp line or Meta Cloud API found for this store.' : 'No connected WhatsApp account or Meta Cloud API available'
+        };
   }
 
   async toggleBot(accountId, botActive) {
@@ -3035,14 +3241,6 @@ class MultiAccountWhatsAppManager {
         }
       }
     };
-  }
-
-  async sendMetaCloudInteractiveMessage(toPhone, text, buttons = [], metaCfg) {
-    const primary = this.getSession('default') || [...this.sessions.values()][0];
-    if (primary) {
-      return await primary.sendMetaCloudInteractiveMessage(toPhone, text, buttons, metaCfg);
-    }
-    return { ok: false, error: 'No WhatsApp session initialized' };
   }
 
   shutdownGracefully() {

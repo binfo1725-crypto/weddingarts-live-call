@@ -420,9 +420,35 @@
       </div>
     </div>
 
+    <div id="pl-expired-renew-box" class="hidden" style="margin-top:16px;padding:14px;background:var(--pl-surface);border:1px solid rgba(16,185,129,0.35);border-radius:12px;">
+      <div style="font-size:0.86rem;font-weight:700;color:#34d399;margin-bottom:6px;">💰 Renew / Upgrade Plan (Upload Bank Slip)</div>
+      <div style="font-size:0.76rem;color:var(--pl-muted);line-height:1.45;margin-bottom:10px;">
+        පැකේජය තෝරා බැංකු රිසිට්පත Upload කරන්න. Gemini Vision AI මඟින් පරීක්ෂා කර Admin තහවුරු කළ සැණින් ස්වයංක්‍රීයව සක්‍රීය වේ.
+      </div>
+      <div style="margin-bottom:9px;">
+        <select id="pl-renew-plan" class="pl-input" style="height:40px;font-size:0.82rem;">
+          <option value="starter">Starter Plan — Rs. 1,900 / Month</option>
+          <option value="pro" selected>Pro Plan — Rs. 2,900 / Month (Recommended)</option>
+          <option value="enterprise">Enterprise VIP — Rs. 3,500 / Month</option>
+        </select>
+      </div>
+      <div style="margin-bottom:9px;">
+        <input type="tel" id="pl-renew-phone" class="pl-input" style="height:40px;font-size:0.82rem;" placeholder="WhatsApp Number for Activation Receipt (07XXXXXXXX)" />
+      </div>
+      <div style="margin-bottom:10px;">
+        <input type="file" id="pl-renew-slip" accept="image/*" class="pl-input" style="height:auto;padding:8px 10px;font-size:0.78rem;" />
+      </div>
+      <button type="button" id="btn-submit-expired-renew" class="pl-btn-primary" style="height:40px;font-size:0.84rem;" onclick="submitExpiredRenewal()">
+        <span>Submit Bank Slip &amp; Activate</span>
+      </button>
+    </div>
+
     <div class="pl-footer">
       <div>New store? <a href="/portal-signup">Sign Up (Create Account)</a></div>
       <div style="margin-top:6px;">නව පාරිභෝගිකයෙක්ද? <a href="/free">Free 3-Day Trial</a> ලබාගන්න</div>
+      <div style="margin-top:6px;">
+        Trial හෝ Plan එක කල් ඉකුත් වීද? <button type="button" class="pl-link-btn" onclick="toggleExpiredRenewBox()">Renew Plan (Upload Slip)</button>
+      </div>
       <div style="margin-top:4px;">
         License උදව් සඳහා <a href="https://wa.me/94762107801" target="_blank" rel="noopener noreferrer">WhatsApp Support (+94 76 210 7801)</a>
       </div>
@@ -541,6 +567,9 @@
         setTimeout(() => { window.location.href = '/portal'; }, 550);
       } catch (err) {
         showPortalAlert('error', err.message);
+        if (/expired/i.test(String(err.message || ''))) {
+          document.getElementById('pl-expired-renew-box')?.classList.remove('hidden');
+        }
         btn.disabled = false;
         btn.innerHTML = '<span>Sign In to Portal</span>';
       }
@@ -611,9 +640,76 @@
         document.getElementById('portal-key-activated-choice').classList.remove('hidden');
       } catch (err) {
         showPortalAlert('error', err.message);
+        if (/expired/i.test(String(err.message || ''))) {
+          document.getElementById('pl-expired-renew-box')?.classList.remove('hidden');
+        }
       } finally {
         btn.disabled = false;
         btn.innerHTML = '<span>Verify License Key</span>';
+      }
+    }
+
+    function toggleExpiredRenewBox() {
+      const box = document.getElementById('pl-expired-renew-box');
+      if (box) box.classList.toggle('hidden');
+    }
+
+    function readFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read slip file'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function submitExpiredRenewal() {
+      const btn = document.getElementById('btn-submit-expired-renew');
+      const planId = document.getElementById('pl-renew-plan').value;
+      const clientPhone = document.getElementById('pl-renew-phone').value.trim();
+      const fileInput = document.getElementById('pl-renew-slip');
+      const username = document.getElementById('login-username').value.trim();
+      const password = document.getElementById('login-password').value;
+      const licenseKey = document.getElementById('portal-lic-key').value.trim();
+
+      if (!licenseKey && (!username || !password)) {
+        showPortalAlert('error', 'ඉහළින් ඔබේ Username & Password හෝ License Key එක ඇතුළත් කර රිසිට්පත යොමු කරන්න.');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.innerHTML = '<span>Uploading &amp; Verifying Slip...</span>';
+      try {
+        let slipDataUrl = '';
+        let slipMimeType = '';
+        if (fileInput.files && fileInput.files[0]) {
+          slipMimeType = fileInput.files[0].type || 'image/jpeg';
+          slipDataUrl = await readFileAsDataUrl(fileInput.files[0]);
+        }
+        const res = await fetch('/api/subscription/renew-expired', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            licenseKey: licenseKey || undefined,
+            username: username || undefined,
+            password: password || undefined,
+            planId,
+            clientPhone,
+            slipDataUrl,
+            slipMimeType
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Renewal request failed.');
+        }
+        showPortalAlert('success', data.message || '✅ බැංකු රිසිට්පත ලැබිණි! Admin තහවුරු කළ වහාම සක්‍රීය වේ.');
+        document.getElementById('pl-expired-renew-box')?.classList.add('hidden');
+      } catch (e) {
+        showPortalAlert('error', e.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Submit Bank Slip &amp; Activate</span>';
       }
     }
 

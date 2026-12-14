@@ -1,4 +1,4 @@
-const CACHE_NAME = 'omnisix-pwa-v34';
+const CACHE_NAME = 'omnisix-pwa-v35';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/app-icon.png',
@@ -7,6 +7,7 @@ const STATIC_ASSETS = [
   '/pro-ui.js',
   '/gemini-voices-ui.js',
   '/meta-cloud-ui.js',
+  '/saas-power-ui.js',
   '/whatzi_theme.css',
   '/whatzi_suite.css',
   '/mobile-fix.css',
@@ -62,14 +63,46 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'OmniSix AI Cloud Alert',
+    body: 'New customer activity received.',
+    tag: 'omnisix-push',
+    url: '/portal',
+    icon: '/app-icon.png',
+    badge: '/app-icon-round.png'
+  };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = Object.assign(payload, parsed || {});
+    } catch (_) {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title || 'OmniSix AI', {
+      body: payload.body || '',
+      icon: payload.icon || '/app-icon.png',
+      badge: payload.badge || '/app-icon-round.png',
+      tag: payload.tag || 'omnisix-push',
+      renotify: true,
+      data: { url: payload.url || '/portal' }
+    })
+  );
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const targetUrl = (event.notification && event.notification.data && event.notification.data.url) || '/portal';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsArr) => {
-      if (clientsArr.length > 0) {
-        return clientsArr[0].focus();
+      for (const client of clientsArr) {
+        if (client && 'focus' in client) {
+          return client.focus();
+        }
       }
-      return self.clients.openWindow('/portal.html');
+      return self.clients.openWindow(targetUrl);
     })
   );
 });
