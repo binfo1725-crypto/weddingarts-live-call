@@ -82,6 +82,8 @@
     const voiceStyle = styleEl?.value || 'super_natural';
     const voiceTtsQuality = qualityEl?.value || 'flash_hd';
     const lang = langEl?.value || 'si';
+    const aiPersona = document.getElementById('setting-ai-persona')?.value || '';
+    const aiName = document.getElementById('setting-ai-name')?.value?.trim() || '';
 
     const origLabel = btn ? btn.textContent : '🔊 Preview Voice';
     if (btn) {
@@ -97,7 +99,7 @@
       const res = await fetch('/api/voice/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ voice, voiceStyle, voiceTtsQuality, lang })
+        body: JSON.stringify({ voice, voiceStyle, voiceTtsQuality, aiPersona, aiName, lang })
       });
       const data = await res.json();
       if (!wrap) return data;
@@ -152,9 +154,30 @@
     }
   }
 
+  const PERSONA_TO_VOICE_STYLE = {
+    FRIENDLY_CUSTOMER_CARE: 'super_natural',
+    LUXURY_EXECUTIVE: 'luxury_calm',
+    ENERGETIC_SALES: 'cheerful_sales',
+    DIRECT_CRISP: 'crisp_clear'
+  };
+
+  function bindPersonaToVoiceStyleSync() {
+    const personaEl = document.getElementById('setting-ai-persona');
+    const styleEl = document.getElementById('setting-voice-style');
+    if (!personaEl || !styleEl || personaEl.dataset.voiceStyleBound === '1') return;
+    personaEl.dataset.voiceStyleBound = '1';
+    personaEl.addEventListener('change', () => {
+      const mapped = PERSONA_TO_VOICE_STYLE[personaEl.value];
+      if (mapped && styleEl.value !== mapped) {
+        styleEl.value = mapped;
+      }
+    });
+  }
+
   function autoPopulateAll() {
     populateVoiceSelect(document.getElementById('setting-voice-profile'));
     populateVoiceSelect(document.getElementById('sim-voice-profile'));
+    bindPersonaToVoiceStyleSync();
   }
 
   global.GeminiVoicesUI = {

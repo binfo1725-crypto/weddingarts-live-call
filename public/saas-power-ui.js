@@ -467,9 +467,101 @@
     }
   }
 
+  // ─── 5. Instant Auto-Save & Top Save Bar for AI Persona / Voice Settings ──
+  let autoSaveTimer = null;
+  function wireInstantAiSettingsSync() {
+    const settingsSec = byId('tab-settings');
+    if (!settingsSec || settingsSec.dataset.instantSyncWired === '1') return;
+    settingsSec.dataset.instantSyncWired = '1';
+
+    // Inject convenient top "Save Settings" action button beside heading
+    const firstH2 = settingsSec.querySelector('h2');
+    if (firstH2 && !byId('sp-top-save-settings-btn')) {
+      const topBar = document.createElement('div');
+      topBar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:6px;';
+      firstH2.parentNode.insertBefore(topBar, firstH2);
+      topBar.appendChild(firstH2);
+
+      const btnWrap = document.createElement('div');
+      btnWrap.style.cssText = 'display:flex;align-items:center;gap:8px;';
+      btnWrap.innerHTML = `
+        <span id="sp-autosave-status" style="font-size:0.74rem;font-weight:600;color:#34d399;display:none;">✓ Synced Live</span>
+        <button type="button" id="sp-top-save-settings-btn" class="btn-primary" style="padding:7px 14px;font-size:0.8rem;" onclick="const f=document.getElementById('settings-form'); if(f) f.requestSubmit();">💾 Save Settings</button>
+      `;
+      topBar.appendChild(btnWrap);
+    }
+
+    const coreFields = [
+      'setting-ai-name',
+      'setting-ai-persona',
+      'setting-voice-profile',
+      'setting-voice-style',
+      'setting-voice-tts-quality',
+      'setting-voice-reply-mode',
+      'setting-lang-mode'
+    ];
+
+    const flushQuickSave = async () => {
+      const payload = {};
+      const nameEl = byId('setting-ai-name');
+      const personaEl = byId('setting-ai-persona');
+      const voiceEl = byId('setting-voice-profile');
+      const styleEl = byId('setting-voice-style');
+      const qualEl = byId('setting-voice-tts-quality');
+      const modeEl = byId('setting-voice-reply-mode');
+      const langEl = byId('setting-lang-mode');
+
+      if (nameEl && nameEl.value.trim()) payload.aiName = nameEl.value.trim();
+      if (personaEl && personaEl.value) payload.aiPersona = personaEl.value;
+      if (voiceEl && voiceEl.value) payload.voiceProfile = voiceEl.value;
+      if (styleEl && styleEl.value) payload.voiceStyle = styleEl.value;
+      if (qualEl && qualEl.value) payload.voiceTtsQuality = qualEl.value;
+      if (modeEl && modeEl.value) payload.voiceReplyMode = modeEl.value;
+      if (langEl && langEl.value) payload.languageReplyMode = langEl.value;
+
+      if (Object.keys(payload).length === 0) return;
+
+      const badge = byId('sp-autosave-status');
+      if (badge) {
+        badge.style.display = 'inline';
+        badge.style.color = '#38bdf8';
+        badge.textContent = '⟳ Syncing...';
+      }
+      try {
+        const res = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (res.ok && data && data.ok) {
+          if (payload.voiceProfile && typeof global.updateActiveVoiceBadge === 'function') {
+            global.updateActiveVoiceBadge(payload.voiceProfile);
+          }
+          if (badge) {
+            badge.style.color = '#34d399';
+            badge.textContent = '✓ Live Applied';
+          }
+        }
+      } catch (_) {
+        if (badge) badge.style.display = 'none';
+      }
+    };
+
+    coreFields.forEach((id) => {
+      const el = byId(id);
+      if (!el) return;
+      el.addEventListener('change', () => {
+        clearTimeout(autoSaveTimer);
+        autoSaveTimer = setTimeout(flushQuickSave, 180);
+      });
+    });
+  }
+
   function init() {
     enhancePortalUpgradeModal();
     injectSettingsPowerCard();
+    wireInstantAiSettingsSync();
     if (isAdminPage) {
       injectAdminRenewalQueue();
       setTimeout(loadSubscriptionQueue, 1200);

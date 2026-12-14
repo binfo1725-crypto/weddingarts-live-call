@@ -311,3 +311,55 @@ test('Upgrade #7: Pre-Compressed Brotli + Gzip Fast HTML Sender serves br/gzip f
   assert.equal(r2.statusCode, 304);
   assert.equal(r2.bodyBuf.length, 0);
 });
+
+test('AI Settings & Behavioral Persona changes take effect strictly in buildSystemPrompt & Voice Style sync', () => {
+  const fs = require('node:fs');
+  const { buildSystemPrompt } = require('../server.js');
+  const bizId = 'test_persona_biz_' + Date.now();
+  db.saveBusiness({ id: bizId, name: 'Royal Gem Boutique', dataset: 'Sapphire Ring - Rs. 95,000' });
+
+  db.updateTenantSettings(bizId, {
+    aiName: 'Kavindi Concierge',
+    aiPersona: 'LUXURY_EXECUTIVE',
+    voiceProfile: 'Aoede',
+    voiceStyle: 'luxury_calm'
+  });
+
+  const luxPrompt = buildSystemPrompt(
+    { businessId: bizId, storeName: 'Royal Gem Boutique', customerName: 'Dr. Silva' },
+    'Sapphire Ring - Rs. 95,000',
+    'si',
+    'මිල කීයද?',
+    'Sinhala'
+  );
+  assert.match(luxPrompt, /You are "Kavindi Concierge"/);
+  assert.match(luxPrompt, /CONFIGURED AI PERSONA: LUXURY EXECUTIVE CONCIERGE/);
+  assert.match(luxPrompt, /ඔබතුමාට/);
+
+  db.updateTenantSettings(bizId, {
+    aiName: 'Kasun Quick',
+    aiPersona: 'DIRECT_CRISP'
+  });
+  const crispPrompt = buildSystemPrompt(
+    { businessId: bizId, storeName: 'Royal Gem Boutique', customerName: 'Nimal' },
+    'Sapphire Ring - Rs. 95,000',
+    'en',
+    'Price?',
+    'English'
+  );
+  assert.match(crispPrompt, /You are "Kasun Quick"/);
+  assert.match(crispPrompt, /CONFIGURED AI PERSONA: DIRECT & CRISP SPECIALIST/);
+  assert.match(crispPrompt, /maximum 1–3 short sentences/);
+
+  // Mobile scroll-trap & lag regression assertions
+  const adminHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin.html'), 'utf8');
+  const portalHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'portal.html'), 'utf8');
+  const whatziCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'whatzi_suite.css'), 'utf8');
+
+  assert.ok(!adminHtml.includes('div[style*="max-width:880px"]'), 'Wildcard max-width scroll trap must be removed from admin.html');
+  assert.ok(!portalHtml.includes('div[style*="max-width:880px"]'), 'Wildcard max-width scroll trap must be removed from portal.html');
+  assert.ok(!whatziCss.includes('div[style*="max-width:880px"]'), 'Wildcard max-width scroll trap must be removed from whatzi_suite.css');
+  assert.ok(adminHtml.includes('walkOncePerLang'), 'admin.html tab switch i18n must use cached walkOncePerLang');
+  assert.ok(adminHtml.includes("currentTab !== 'agents'"), '3D agent canvas loop must pause when not on agents tab');
+});
+

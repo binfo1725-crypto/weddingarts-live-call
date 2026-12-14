@@ -1283,21 +1283,14 @@
   .modal-overlay.hidden {
     display: none !important;
   }
-  .modal-card,
+  .modal-overlay > .modal-card,
   .modal-overlay > div,
-  .whatzi-modal-content,
-  div[class*="modal-card"],
-  div[class*="modal-content"],
-  div[style*="max-width:880px"],
-  div[style*="max-width:680px"],
-  div[style*="max-width:650px"],
-  div[style*="max-width:700px"] {
-    max-height: 85vh !important;
+  .modal-overlay .whatzi-modal-content {
+    max-height: 86dvh !important;
     overflow-y: auto !important;
     overflow-x: hidden !important;
     -webkit-overflow-scrolling: touch !important;
     overscroll-behavior-y: contain !important;
-    touch-action: pan-y !important;
     width: 96vw !important;
     max-width: 96vw !important;
     margin: 8px auto !important;
@@ -1306,7 +1299,7 @@
 }
 
 </style>
-  <link rel="stylesheet" href="/whatzi_suite.css">
+  <link rel="stylesheet" href="/whatzi_suite.css?v=2">
   <style id="whatzi-theme-inline">
 /* ═══════════════════════════════════════════════════════════════════════════ */
 /* OmniSix AI v6.2.0 PIXEL-PERFECT THEME ENGINE                                */
@@ -3026,7 +3019,7 @@ table tr:hover td {
 </style>
 <link rel="stylesheet" href="/pro-theme.css?v=7">
 <link rel="stylesheet" href="/mobile-fix.css?v=3">
-<link rel="stylesheet" href="/mobile-app-ui.css?v=4">
+<link rel="stylesheet" href="/mobile-app-ui.css?v=5">
 <link rel="stylesheet" href="/whatsapp-inbox.css?v=5">
 </head>
 <body style="background:#09090b;color:#fafafa;">
@@ -7955,6 +7948,7 @@ function startAgentLiveStream() {
       } catch (_) {}
     });
     agentStreamSource.addEventListener('decision', (e) => {
+      if (document.hidden || currentTab !== 'agents') return;
       setAgentStreamStatus('● LIVE STREAM', '#34d399', 'rgba(16,185,129,0.16)');
       wakeFromStandby();
       try {
@@ -7986,7 +7980,7 @@ function startAgentLiveStream() {
 function startAgentFallbackPolling() {
   if (agentStreamFallbackTimer) return;
   agentStreamFallbackTimer = setInterval(async () => {
-    if (agentStreamPaused || document.hidden) return;
+    if (agentStreamPaused || document.hidden || currentTab !== 'agents') return;
     try {
       const res = await fetch('/api/agents/decisions');
       const data = await res.json();
@@ -8016,6 +8010,8 @@ function clearAgentLiveFeed() {
 let crActiveIncidents = [];
 let crMapBeams = [];
 let crMapAnimStarted = false;
+let crMapLoopActive = false;
+let crResumeDrawFn = null;
 let crStandbyMode = false;
 let crIdleTimer = null;
 
@@ -8099,8 +8095,8 @@ function startSectorMapLoop() {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
 
-  // HiDPI scaling for razor-sharp 3D rendering
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // HiDPI scaling on desktop; 1x DPR on mobile to avoid 4x pixel fill-rate lag
+  const dpr = window.innerWidth <= 991 ? 1 : Math.min(window.devicePixelRatio || 1, 2);
   const logicalW = 720, logicalH = 300;
   canvas.width = logicalW * dpr;
   canvas.height = logicalH * dpr;
@@ -8186,9 +8182,20 @@ function startSectorMapLoop() {
     ctx.globalAlpha = 1;
   }
 
+  let lastMobileFrameTs = 0;
   function draw(now) {
+    // Completely pause rAF loop whenever user is NOT viewing #tab-agents or tab is hidden
+    if (document.hidden || crStandbyMode || currentTab !== 'agents') {
+      crMapLoopActive = false;
+      return;
+    }
+    crMapLoopActive = true;
     requestAnimationFrame(draw);
-    if (document.hidden || crStandbyMode) return;
+
+    if (window.innerWidth <= 991 && (now - lastMobileFrameTs) < 34) {
+      return; // Smooth 30fps cap on mobile to preserve touch responsiveness & battery
+    }
+    lastMobileFrameTs = now;
     if (!dragging) rotY += 0.0042; // Smooth continuous 3D rotation
 
     ctx.clearRect(0, 0, logicalW, logicalH);
@@ -8358,7 +8365,13 @@ function startSectorMapLoop() {
       ctx.beginPath(); ctx.arc(bx, by, 4.5, 0, Math.PI * 2); ctx.fill();
     }
   }
-  requestAnimationFrame(draw);
+  crResumeDrawFn = () => {
+    if (!crMapLoopActive && !document.hidden && !crStandbyMode && currentTab === 'agents') {
+      crMapLoopActive = true;
+      requestAnimationFrame(draw);
+    }
+  };
+  crResumeDrawFn();
 }
 
 function renderControlRoomIncidents(incidents) {
@@ -8702,13 +8715,12 @@ function showTab(tabName) {
   };
   const curLang = localStorage.getItem('omnisix_ui_lang') || 'en';
   const langTitles = omnisixTitlesByLang[curLang] || omnisixTitlesByLang['en'];
-  applyFullPageLanguage(); // Re-apply language on tab change
+  currentTab = tabName;
+  applyFullPageLanguage(); // Fast cached i18n check for newly active tab only
   const bTitle = document.getElementById('whatzi-cur-page-title');
   if (bTitle) {
     bTitle.textContent = langTitles[tabName] || (tabName.charAt(0).toUpperCase() + tabName.slice(1));
   }
-
-  currentTab = tabName;
   // SYNC_MOBILE_BOTTOM_NAV
   if (typeof closeMobileDrawer === 'function') closeMobileDrawer();
   document.querySelectorAll('.mobile-bottom-nav .mob-tab-btn').forEach(btn => {
@@ -8741,7 +8753,10 @@ function showTab(tabName) {
     renderStoresHub();
   }
 
-  if (tabName === 'agents') loadAgentFleet();
+  if (tabName === 'agents') {
+    loadAgentFleet();
+    if (typeof crResumeDrawFn === 'function') crResumeDrawFn();
+  }
   if (tabName === 'agency') loadAgencyPanel();
   if (tabName === 'nextgen' && typeof window.loadNextGenLab === 'function') window.loadNextGenLab();
   if (tabName === 'roi') calculateROI();
@@ -8782,7 +8797,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   const isAuth = await checkAdminAuth();
   if (isAuth) {
     await fetchBusinesses();
-    Promise.all([loadSettingsForm(), loadAgentFleet(), fetchProducts(), fetchOverview()]).catch(() => {});
+    fetchOverview().catch(() => {});
+    // Stagger background caches so initial mobile touch/scroll has zero main-thread lag
+    setTimeout(() => {
+      Promise.all([loadSettingsForm(), fetchProducts()]).catch(() => {});
+    }, 260);
     initInboxWebSocket();
     setInterval(() => {
       if (!document.hidden && currentTab === 'overview') fetchOverview();
@@ -13802,9 +13821,9 @@ function applyFullPageLanguage(lang) {
       }
     }
 
-    // Options
+    // Options (use textContent instead of innerText to prevent synchronous layout reflow!)
     if (tag === 'OPTION') {
-      const text = el.innerText || el.textContent;
+      const text = el.textContent;
       if (text && el.value !== 'en' && el.value !== 'si' && el.value !== 'ta') {
         if (!el.getAttribute('data-orig-opt')) el.setAttribute('data-orig-opt', text.trim());
         const origOpt = el.getAttribute('data-orig-opt');
@@ -13818,29 +13837,31 @@ function applyFullPageLanguage(lang) {
     }
   }
 
-  // 1. Sidebar Walk
-  const sidebar = document.querySelector('.sidebar');
-  if (sidebar) walkElement(sidebar);
+  function walkOncePerLang(el) {
+    if (!el) return;
+    if (el._omnisixAppliedLang === lang) return;
+    if (lang === 'en' && !el._omnisixAppliedLang) {
+      el._omnisixAppliedLang = 'en';
+      return;
+    }
+    walkElement(el);
+    el._omnisixAppliedLang = lang;
+  }
 
-  // 2. Top Nav Walk
-  const topNav = document.querySelector('.whatzi-top-nav') || document.querySelector('header') || document.querySelector('.nav-right')?.parentElement;
-  if (topNav) walkElement(topNav);
+  // 1. Sidebar & Top Nav (only walk on desktop or when language actually changes)
+  if (window.innerWidth > 991) {
+    const sidebar = document.querySelector('.sidebar');
+    if (sidebar) walkOncePerLang(sidebar);
+    const topNav = document.querySelector('.whatzi-top-nav') || document.querySelector('header') || document.querySelector('.nav-right')?.parentElement;
+    if (topNav) walkOncePerLang(topNav);
+  }
 
-  // 3. Current Tab & Overview Walk
+  // 2. Only translate the CURRENT visible tab (never walk 15,000 hidden nodes on tab tap!)
   const curTabEl = document.getElementById('tab-' + (typeof currentTab !== 'undefined' ? currentTab : 'overview'));
-  if (curTabEl) walkElement(curTabEl);
+  if (curTabEl) walkOncePerLang(curTabEl);
 
-  const overviewTab = document.getElementById('tab-overview');
-  if (overviewTab && overviewTab !== curTabEl) walkElement(overviewTab);
-
-  const agentsTab = document.getElementById('tab-agents');
-  if (agentsTab && agentsTab !== curTabEl) walkElement(agentsTab);
-
-  const storesTab = document.getElementById('tab-stores');
-  if (storesTab && storesTab !== curTabEl) walkElement(storesTab);
-
-  // 4. Modals
-  document.querySelectorAll('.modal-overlay').forEach(m => walkElement(m));
+  // 3. Only walk currently open modals
+  document.querySelectorAll('.modal-overlay:not(.hidden)').forEach(m => walkOncePerLang(m));
 
   // 5. Breadcrumb & Title Sync
   if (typeof currentTab !== 'undefined' && typeof omnisixTitlesByLang !== 'undefined') {
@@ -15328,12 +15349,12 @@ async function logoutAllAdminDevices() {
 }
 </script>
 <script src="/pro-ui.js?v=3"></script>
-<script src="/gemini-voices-ui.js?v=1"></script>
+<script src="/gemini-voices-ui.js?v=2"></script>
 <script src="/meta-cloud-ui.js?v=2"></script>
-<script src="/saas-power-ui.js?v=1"></script>
+<script src="/saas-power-ui.js?v=2"></script>
 <script src="/working-hours-ui.js?v=3"></script>
 <script src="/pwa-install.js?v=2"></script>
-<script src="/mobile-app-ui.js?v=5"></script>
+<script src="/mobile-app-ui.js?v=6"></script>
 <script src="/whatsapp-inbox.js?v=5"></script>
 <script src="/nextgen-lab.js?v=1"></script>
 </body>

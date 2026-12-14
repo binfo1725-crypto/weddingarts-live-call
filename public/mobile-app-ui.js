@@ -97,11 +97,14 @@
 
   function isElementVisible(el) {
     if (!el) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+    if (el.hidden) return false;
+    if (el.classList && el.classList.contains('hidden')) return false;
+    const inlineDisplay = el.style && el.style.display;
+    const inlineVis = el.style && el.style.visibility;
+    if (inlineDisplay === 'none' || inlineVis === 'hidden' || (el.style && el.style.opacity === '0')) {
       return false;
     }
-    return el.classList && !el.classList.contains('hidden');
+    return true;
   }
 
   function syncLockState() {
@@ -338,12 +341,20 @@
     });
   }
 
+  function releaseStuckBodyScrollIfNoModal() {
+    document.body.classList.remove('mob-sheet-open');
+    const anyOpenModal = document.querySelector('.modal-overlay:not(.hidden)');
+    if (!anyOpenModal && document.body.style.overflow === 'hidden') {
+      document.body.style.overflow = '';
+    }
+  }
+
   function openSheet() {
     const sheet = document.getElementById('omnisix-mob-sheet');
     const backdrop = document.getElementById('omnisix-mob-sheet-backdrop');
     if (sheet) sheet.classList.add('open');
     if (backdrop) backdrop.classList.add('open');
-    document.body.style.overflow = 'hidden';
+    document.body.classList.add('mob-sheet-open');
     syncStoreMetadata();
   }
 
@@ -352,7 +363,7 @@
     const backdrop = document.getElementById('omnisix-mob-sheet-backdrop');
     if (sheet) sheet.classList.remove('open');
     if (backdrop) backdrop.classList.remove('open');
-    document.body.style.overflow = '';
+    releaseStuckBodyScrollIfNoModal();
   }
 
   function toggleSheet() {
@@ -556,12 +567,18 @@
     if (typeof window.showTab === 'function' && !window.__omniSixMobWrappedShowTab) {
       const origShowTab = window.showTab;
       window.showTab = function (tabName) {
+        releaseStuckBodyScrollIfNoModal();
         const res = origShowTab.apply(this, arguments);
         syncActiveTabUI(tabName);
         return res;
       };
       window.__omniSixMobWrappedShowTab = true;
     }
+
+    window.addEventListener('pageshow', releaseStuckBodyScrollIfNoModal, { passive: true });
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 991) closeSheet();
+    }, { passive: true });
 
     if (typeof window.changeUILanguage === 'function' && !window.__omniSixMobWrappedLang) {
       const origChangeLang = window.changeUILanguage;

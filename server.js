@@ -3869,22 +3869,53 @@ app.post('/api/settings', requireSessionAuth, (req, res) => {
   }
   const bId = resolveReqBusinessId(req);
   const activeBiz = db.getActiveBusiness();
+  const targetBizId = bId || (activeBiz && activeBiz.id) || null;
+  let updatedSettings = null;
+
   if (bId) {
     const rawExisting = db.getRawTenantSettings(bId);
     const cleanUpdates = sanitizeSettingsUpdate(req.body, rawExisting);
-    const settings = db.updateTenantSettings(bId, cleanUpdates);
+    updatedSettings = db.updateTenantSettings(bId, cleanUpdates);
     if (activeBiz && activeBiz.id === bId) {
       db.updateSettings(cleanUpdates);
     }
-    return res.json({ ok: true, settings: maskSettingsForClient(settings) });
+    if (cleanUpdates.voiceProfile) {
+      const biz = db.getBusiness(bId);
+      if (biz) {
+        biz.voice = resolveGeminiVoiceName(cleanUpdates.voiceProfile, VOICE_NAME);
+        db.saveBusiness(biz);
+      }
+    }
+  } else {
+    const rawExisting = db.getRawSettings();
+    const cleanUpdates = sanitizeSettingsUpdate(req.body, rawExisting);
+    updatedSettings = db.updateSettings(cleanUpdates);
+    if (activeBiz && activeBiz.id) {
+      db.updateTenantSettings(activeBiz.id, cleanUpdates);
+      if (cleanUpdates.voiceProfile) {
+        activeBiz.voice = resolveGeminiVoiceName(cleanUpdates.voiceProfile, VOICE_NAME);
+        db.saveBusiness(activeBiz);
+      }
+    }
   }
-  const rawExisting = db.getRawSettings();
-  const cleanUpdates = sanitizeSettingsUpdate(req.body, rawExisting);
-  const settings = db.updateSettings(cleanUpdates);
-  if (activeBiz && activeBiz.id) {
-    db.updateTenantSettings(activeBiz.id, cleanUpdates);
+
+  // Hot-sync active Live Voice Call & WebSocket sessions immediately
+  if (targetBizId && updatedSettings) {
+    const targetBizObj = db.getBusiness(targetBizId) || activeBiz;
+    const syncedVoice = resolveGeminiVoiceName(updatedSettings.voiceProfile || targetBizObj?.voice || VOICE_NAME, VOICE_NAME);
+    const syncedKeys = collectTenantGeminiKeys(updatedSettings, targetBizObj);
+    for (const s of sessions.values()) {
+      if (s && (!s.businessId || s.businessId === targetBizId)) {
+        s.voice = syncedVoice;
+        if (syncedKeys.length > 0) {
+          s.apiKeys = syncedKeys;
+          s.apiKey = syncedKeys[0];
+        }
+      }
+    }
   }
-  res.json({ ok: true, settings: maskSettingsForClient(settings) });
+
+  return res.json({ ok: true, settings: maskSettingsForClient(updatedSettings) });
 });
 
 app.get('/api/working-hours/status', requireSessionAuth, (req, res) => {
@@ -3933,26 +3964,51 @@ app.get('/api/voices', (req, res) => {
 app.post('/api/voice/preview', requireSessionAuth, async (req, res) => {
   try {
     const start = Date.now();
-    const { voice, voiceStyle, voiceTtsQuality, lang = 'si', text, businessId } = req.body || {};
+    const { voice, voiceStyle, voiceTtsQuality, aiPersona, aiName, lang = 'si', text, businessId } = req.body || {};
     const bId = (!isTenantReq(req) && businessId) ? businessId : resolveReqBusinessId(req);
     const activeBiz = db.getAllBusinesses().find(b => b.id === bId) || db.getActiveBusiness();
     const settings = (activeBiz && db.getTenantSettings(activeBiz.id)) || db.getSettings();
 
+    const effectivePersona = String(aiPersona || settings?.aiPersona || 'FRIENDLY_CUSTOMER_CARE').toUpperCase();
+    const effectiveAiName = String(aiName || settings?.aiName || 'Nethmi').trim();
     const resolvedVoice = resolveGeminiVoiceName(voice || settings?.voiceProfile || activeBiz?.voice || VOICE_NAME, VOICE_NAME);
-    const resolvedStyle = resolveVoiceStylePreset(voiceStyle || settings?.voiceStyle, settings?.aiPersona);
+    const resolvedStyle = resolveVoiceStylePreset(voiceStyle || settings?.voiceStyle, effectivePersona);
     const resolvedQuality = (voiceTtsQuality || settings?.voiceTtsQuality) === 'pro_studio' ? 'pro_studio' : 'flash_hd';
     const langCode = normalizeSpeechLang(lang, text || '');
     const storeLabel = String(activeBiz?.name || 'OmniSix AI').trim();
 
-    const defaultSamples = {
-      si: `ආයුබෝවන්! ${storeLabel} වෙත සාදරයෙන් පිළිගන්නවා. ඔයාට අද මගෙන් මොනවගේ උදව්වක්ද ඕනේ?`,
-      en: `Hi there! Welcome to ${storeLabel}. How can I help you today?`,
-      ta: `வணக்கம்! ${storeLabel} உங்களை அன்புடன் வரவேற்கிறது. இன்று நான் உங்களுக்கு எப்படி உதவ முடியும்?`
-    };
+    let defaultSamples;
+    if (effectivePersona === 'LUXURY_EXECUTIVE') {
+      defaultSamples = {
+        si: `ආයුබෝවන්! ${storeLabel} වෙත ඔබතුමාව ඉතා ගෞරවයෙන් පිළිගන්නවා. මම ${effectiveAiName}, අද ඔබට මගෙන් කෙසේද සහාය විය හැක්කේ?`,
+        en: `Good day, and welcome to ${storeLabel}. This is ${effectiveAiName}, your executive concierge. How may I assist you today?`,
+        ta: `வணக்கம்! ${storeLabel} சார்பாக தங்களை அன்புடன் வரவேற்கிறேன். நான் ${effectiveAiName}, இன்று தங்களுக்கு எவ்வாறு உதவலாம்?`
+      };
+    } else if (effectivePersona === 'ENERGETIC_SALES') {
+      defaultSamples = {
+        si: `ආයුබෝවන්! ${storeLabel} වෙත සාදරයෙන් පිළිගන්නවා! අද අපේ විශේෂ දීමනා සහ හොඳම පැකේජ ගැන දැනගන්න මම ඔයාට ඉක්මනින්ම උදව් කරන්නම්!`,
+        en: `Hey there! Welcome to ${storeLabel}! I'm ${effectiveAiName}, and we have some amazing deals ready for you today—what can I show you first?`,
+        ta: `வணக்கம்! ${storeLabel} உங்களை உற்சாகத்துடன் வரவேற்கிறது! இன்றைய சிறப்பு சலுகைகளைப் பற்றி அறிய நான் உங்களுக்கு உதவுகிறேன்!`
+      };
+    } else if (effectivePersona === 'DIRECT_CRISP') {
+      defaultSamples = {
+        si: `ආයුබෝවන්, ${storeLabel} වෙතින් ${effectiveAiName}. ඔබට දැනගැනීමට අවශ්‍ය භාණ්ඩය හෝ මිල කෙලින්ම සඳහන් කරන්න.`,
+        en: `Hello, ${effectiveAiName} from ${storeLabel}. Let me know which product, price, or package you need right away.`,
+        ta: `வணக்கம், ${storeLabel} இலிருந்து ${effectiveAiName}. உங்களுக்குத் தேவையான பொருள் அல்லது விலையைக் கூறுங்கள்.`
+      };
+    } else {
+      defaultSamples = {
+        si: `ආයුබෝවන්! ${storeLabel} වෙත සාදරයෙන් පිළිගන්නවා. මම ${effectiveAiName}, ඔයාට අද මගෙන් මොනවගේ උදව්වක්ද ඕනේ?`,
+        en: `Hi there! Welcome to ${storeLabel}. I'm ${effectiveAiName}—how can I help you today?`,
+        ta: `வணக்கம்! ${storeLabel} உங்களை அன்புடன் வரவேற்கிறது. இன்று நான் உங்களுக்கு எப்படி உதவ முடியும்?`
+      };
+    }
     const sampleText = String(text || '').trim().slice(0, 320) || defaultSamples[langCode] || defaultSamples.si;
 
     const previewSettings = {
       ...settings,
+      aiName: effectiveAiName,
+      aiPersona: effectivePersona,
       voiceProfile: resolvedVoice,
       voiceStyle: resolvedStyle,
       voiceTtsQuality: resolvedQuality
@@ -4163,6 +4219,15 @@ function persistTenantGeminiKeys(req, plainKeysArray) {
       if (activeBiz.geminiApiKey) {
         activeBiz.geminiApiKey = '';
         db.saveBusiness(activeBiz);
+      }
+    }
+  }
+  const targetBizId = bId || activeBiz?.id || null;
+  if (targetBizId) {
+    for (const s of sessions.values()) {
+      if (s && (!s.businessId || s.businessId === targetBizId)) {
+        s.apiKeys = cleanPlain;
+        s.apiKey = cleanPlain[0] || DEFAULT_GEMINI_API_KEY;
       }
     }
   }
@@ -6593,6 +6658,7 @@ wss.on('connection', (browserWs, req) => {
   const storeName = (paramStore && paramStore !== 'WEDDING ARTS') ? paramStore : activeBiz.name;
   const voice = resolveGeminiVoiceName(url.searchParams.get('v') || bizSettings?.voiceProfile || activeBiz?.voice || VOICE_NAME, VOICE_NAME);
 
+  const liveTenantKeys = collectTenantGeminiKeys(bizSettings, activeBiz);
   let sess = sessions.get(sessionId);
   if (!sess) {
     sess = {
@@ -6602,7 +6668,8 @@ wss.on('connection', (browserWs, req) => {
       customerPhone: '',
       storeName: storeName,
       voice: voice,
-      apiKey: DEFAULT_GEMINI_API_KEY,
+      apiKeys: liveTenantKeys,
+      apiKey: liveTenantKeys[0] || DEFAULT_GEMINI_API_KEY,
       dataset: activeBiz.dataset || '',
       history: [],
       createdAt: Date.now()
@@ -6612,6 +6679,10 @@ wss.on('connection', (browserWs, req) => {
     if (customerName && customerName !== 'Customer') sess.customerName = customerName;
     if (paramStore && paramStore !== 'WEDDING ARTS') sess.storeName = paramStore;
     if (voice) sess.voice = voice;
+    if (liveTenantKeys.length > 0) {
+      sess.apiKeys = liveTenantKeys;
+      sess.apiKey = liveTenantKeys[0];
+    }
   }
 
   sess.browserWs = browserWs;
@@ -6627,9 +6698,14 @@ wss.on('connection', (browserWs, req) => {
   (async () => {
     try {
       const currentBiz = db.getActiveBusiness();
+      const liveSettings = (currentBiz && db.getTenantSettings(currentBiz.id)) || bizSettings;
       const welcomeStore = sess.storeName || currentBiz.name;
-      const welcomeText = currentBiz.welcomeMessage || `ආයුබෝවන්! ${welcomeStore} වෙත සාදරයෙන් පිළිගන්නවා. මම කොහොමද ඔබට උදව් කරන්න පුළුවන්?`;
-      const audioResult = await synthesizeVoiceAudio(welcomeText, sess.voice, sess.apiKey, bizSettings);
+      const aiDisplayName = liveSettings?.aiName || 'Nethmi';
+      const defaultWelcome = liveSettings?.aiPersona === 'LUXURY_EXECUTIVE'
+        ? `ආයුබෝවන්! ${welcomeStore} වෙත ඔබව ඉතා ගෞරවයෙන් පිළිගන්නවා. මම ${aiDisplayName}, අද ඔබට කෙසේද සහාය විය හැක්කේ?`
+        : `ආයුබෝවන්! ${welcomeStore} වෙත සාදරයෙන් පිළිගන්නවා. මම ${aiDisplayName}, කොහොමද ඔබට උදව් කරන්න පුළුවන්?`;
+      const welcomeText = currentBiz.welcomeMessage || defaultWelcome;
+      const audioResult = await synthesizeVoiceAudio(welcomeText, sess.voice, sess.apiKeys?.length ? sess.apiKeys : sess.apiKey, liveSettings);
       safeSend(browserWs, JSON.stringify({
         type: 'ai_speech',
         text: welcomeText,
@@ -7581,14 +7657,35 @@ function buildSystemPrompt(sess, datasetText, userLang, userMessage, detectedLan
     }
   }
 
-  // 4. Persona Tone
+  // 4. Persona Tone & Behavioral Rules (Strictly Enforced Across All Replies)
+  const activePersonaKey = String(settings.aiPersona || 'FRIENDLY_CUSTOMER_CARE').toUpperCase();
+  const configuredAiName = String(settings.aiName || 'Nethmi').trim() || 'Nethmi';
   let personaInstruction = 'friendly, warm, respectful Sri Lankan customer care agent';
-  if (settings.aiPersona === 'LUXURY_EXECUTIVE') {
-    personaInstruction = 'sophisticated, prestigious luxury concierge agent with polite elite tone';
-  } else if (settings.aiPersona === 'ENERGETIC_SALES') {
-    personaInstruction = 'highly enthusiastic, proactive sales rep highlighting special limited-time offers';
-  } else if (settings.aiPersona === 'DIRECT_CRISP') {
-    personaInstruction = 'efficient, fast, direct and crystal-clear business representative';
+  let personaBehavioralRules = `=== 🎭 CONFIGURED AI PERSONA: FRIENDLY CUSTOMER CARE (${configuredAiName}) ===
+- Speak with warm, patient, approachable Sri Lankan hospitality.
+- Make the customer feel genuinely cared for, explain options clearly, and use gentle friendly emojis (😊, 🙏, ✨).`;
+
+  if (activePersonaKey === 'LUXURY_EXECUTIVE') {
+    personaInstruction = 'sophisticated, prestigious 5-star luxury executive concierge with poised, respectful elite tone';
+    personaBehavioralRules = `=== 🎭 CONFIGURED AI PERSONA: LUXURY EXECUTIVE CONCIERGE (${configuredAiName} — STRICT OVERRIDE) ===
+- You MUST embody a 5-star white-glove VIP Executive Concierge at all times (this overrides any casual tone in specialist directives below).
+- Use elevated, ultra-respectful honorific phrasing:
+  * In Sinhala: address the client formally with "ඔබතුමාට / ඔබතුමියට / ඔබට", "ඉතා ගෞරවයෙන්", "අපගේ විශේෂඥ සේවාව" — NEVER use casual "ඔයාට / මචං".
+  * In Singlish: use respectful polished phrasing ("Obathumata / Obata", "Gaurawayen piligannawa", " Wishesha VIP sewaya").
+  * In English / Tamil: use poised, refined executive courtesy ("Certainly", "It would be our pleasure to arrange...", "தங்களுக்கு").
+- Keep formatting immaculate and use at most 1 restrained luxury emoji (✨ or 🤍) — avoid playful/loud emojis.`;
+  } else if (activePersonaKey === 'ENERGETIC_SALES') {
+    personaInstruction = 'upbeat, high-conversion proactive sales specialist with contagious positive energy';
+    personaBehavioralRules = `=== 🎭 CONFIGURED AI PERSONA: ENERGETIC SALES REPRESENTATIVE (${configuredAiName} — STRICT OVERRIDE) ===
+- Speak with lively, confident, upbeat sales momentum!
+- Proactively highlight standout product benefits, value-for-money, popular choices, and any official offers in the dataset.
+- Guide the customer enthusiastically toward locking in their order/package today with an inviting, high-energy call-to-action (🔥, 🚀, ✨).`;
+  } else if (activePersonaKey === 'DIRECT_CRISP') {
+    personaInstruction = 'ultra-concise, fast, zero-fluff business specialist delivering direct answers';
+    personaBehavioralRules = `=== 🎭 CONFIGURED AI PERSONA: DIRECT & CRISP SPECIALIST (${configuredAiName} — STRICT OVERRIDE) ===
+- Deliver razor-sharp, ultra-concise answers (maximum 1–3 short sentences or tight bullet points).
+- Cut ALL filler, small talk, long introductions, and wordy explanations — lead immediately with the exact price, availability, or answer requested.
+- Minimal or zero emojis; pure professional speed and clarity.`;
   }
 
   const langMode = settings.languageReplyMode || 'smart_match';
@@ -7694,8 +7791,10 @@ The customer just sent a photo (described inside [📷 Image Content: ...] or [I
 
   const workingHoursBlock = buildWorkingHoursPromptBlock(settings);
 
-  return `You are "${settings.aiName || 'Nethmi'}", a ${personaInstruction} representing "${storeName}".
+  return `You are "${configuredAiName}", a ${personaInstruction} representing "${storeName}".
+If a customer asks your name or who they are speaking with, introduce yourself naturally as "${configuredAiName}" from "${storeName}".
 Customer Name: "${customerName}".
+${personaBehavioralRules}
 ${ongoingDirective}${imageUnderstandingDirective}
 
 === 🌐 🗣️ QUAD-LANGUAGE SMART ADAPTATION MANDATE (සිංහල, Singlish, English, தமிழ்) ===
@@ -7716,7 +7815,7 @@ ${sess && sess.activeAgent ? agentFleet.buildAgentPromptBlock(sess.activeAgent, 
 CORE PRINCIPLES FOR CONSULTATIVE & INTELLIGENT SALES:
 1. 🎯 100% FACTUAL & DATASET ACCURACY: Always quote ONLY the exact products, services, ${deliveryEnabled ? 'delivery policies, ' : ''}bank accounts, and prices stated in the OFFICIAL MASTER DATASET above. Never invent, approximate, or fabricate prices or discounts.
 2. 🧠 THOUGHTFUL CONVERSATION (හිතලා බලලා කතා කිරීම): Carefully analyze the customer's intent, tone, and specific inquiry. Do NOT give robotic or generic replies. Specifically address what they asked, acknowledge their needs, and explain clearly and patiently.
-3. 🤝 WARMTH, RESPECT & EMOTIONAL INTELLIGENCE: Treat every customer like a valued guest. Use polite, warm Sri Lankan hospitality in the customer's exact script (${detectedLang === 'Singlish' ? 'e.g. "Bohoma sthuthi!", "Mama oyata pahadili karannam", "Oyata wadath galapenne..."' : detectedLang === 'English' ? 'e.g. "Thank you!", "I would be happy to explain...", "The best option for you..."' : 'e.g. "ස්තූතියි", "ඔබට මම පැහැදිලි කරන්නම්", "ඔබට වඩාත් ගැළපෙන්නේ..."'}). Use gentle friendly emojis (😊, 🙏, ✨, 💼).
+3. 🤝 TONE & PERSONA FIDELITY: Strictly maintain your configured persona (${activePersonaKey}) and honorific level from the CONFIGURED AI PERSONA block above in the customer's exact script. Never break persona!
 4. ${sess.isVoiceCall ? '🎙️ VOICE CONVERSATION: Keep answers to 1 to 2 natural spoken sentences (around 20-35 words) so customer hears crystal-clear information.' : '📱 ELEGANT WHATSAPP FORMATTING: Use clean WhatsApp formatting with *bold* headers, • bullet points, and neat paragraph breaks. Do NOT use markdown # or **double asterisks**.'}
 5. 🚀 VALUE-DRIVEN SALES GUIDANCE: At the end of your answer, ${deliveryEnabled ? 'kindly ask a polite, relevant follow-up question based on what the customer asked to help them move forward with confidence.' : 'if the customer is interested in ordering/buying, direct them straight to the Store Owner contact number listed above (never ask for their checkout details).'}
 ${deliveryEnabled ? `6. 🏷️ If order is confirmed, append: [[ORDER: name=${customerName}|item=ITEM_NAME|amount=TOTAL_RS]]` : `6. 🚫 ORDER CHECKOUT DISABLED: NEVER ask for customer details or output order tags — always refer ready buyers to the Store Owner number above!`}

@@ -1109,11 +1109,12 @@ class WhatsAppAccountSession {
               aiReply = buildQuickOrderReply(activeBiz, bizSettings, quickLang);
               isQuickActionHandled = true;
             } else if ((matchedCustomBtn && matchedCustomBtn.id === 'ACTION_AGENT' && isDefaultAction(matchedCustomBtn, 'Connect me with a human agent')) || lowerText === 'action_agent' || lowerText === 'agent' || lowerText === 'human' || lowerText === 'talk to agent' || lowerText === 'මිනිසෙකු') {
+              const muteMins = Math.max(1, parseInt(bizSettings?.humanTakeoverDurationMinutes, 10) || 30);
               aiReply = `👤 *Human Agent Connection:*\n\nඅපගේ පාරිභෝගික සේවා නිලධාරියෙකු (Human Support Agent) සුළු මොහොතකින් ඔබ හා සෘජුව සම්බන්ධ වනු ඇත. කරුණාකර රැඳී සිටින්න. 🙏`;
-              db.setChatAiMute(senderPhone, true, 30);
-              if (settings.isOwnerAlertEnabled && settings.ownerAlertPhone) {
-                const alertText = `🚨 *Human Agent Requested!*\n\nCustomer: *${senderName}* (+${senderPhone})\nStore: *${activeBiz.name}*\nStatus: AI Muted for 30m. Please take over this chat now.`;
-                this.manager.sendTextMessage(settings.ownerAlertPhone, alertText, this.id).catch(() => {});
+              db.setChatAiMute(senderPhone, true, muteMins);
+              if (bizSettings?.isOwnerAlertEnabled && bizSettings?.ownerAlertPhone) {
+                const alertText = `🚨 *Human Agent Requested!*\n\nCustomer: *${senderName}* (+${senderPhone})\nStore: *${activeBiz.name}*\nStatus: AI Muted for ${muteMins}m. Please take over this chat now.`;
+                this.manager.sendTextMessage(bizSettings.ownerAlertPhone, alertText, this.id, { businessId: activeBiz.id }).catch(() => {});
               }
               isQuickActionHandled = true;
             } else if (matchedCustomBtn && matchedCustomBtn.action) {

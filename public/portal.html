@@ -1176,21 +1176,14 @@
   .modal-overlay.hidden {
     display: none !important;
   }
-  .modal-card,
+  .modal-overlay > .modal-card,
   .modal-overlay > div,
-  .whatzi-modal-content,
-  div[class*="modal-card"],
-  div[class*="modal-content"],
-  div[style*="max-width:880px"],
-  div[style*="max-width:680px"],
-  div[style*="max-width:650px"],
-  div[style*="max-width:700px"] {
-    max-height: 85vh !important;
+  .modal-overlay .whatzi-modal-content {
+    max-height: 86dvh !important;
     overflow-y: auto !important;
     overflow-x: hidden !important;
     -webkit-overflow-scrolling: touch !important;
     overscroll-behavior-y: contain !important;
-    touch-action: pan-y !important;
     width: 96vw !important;
     max-width: 96vw !important;
     margin: 8px auto !important;
@@ -1199,7 +1192,7 @@
 }
 
 </style>
-  <link rel="stylesheet" href="/whatzi_suite.css">
+  <link rel="stylesheet" href="/whatzi_suite.css?v=2">
   <style id="whatzi-theme-inline">
 /* ═══════════════════════════════════════════════════════════════════════════ */
 /* OmniSix AI v6.2.0 PIXEL-PERFECT THEME ENGINE                                */
@@ -2803,7 +2796,7 @@ table tr:hover td {
 </style>
 <link rel="stylesheet" href="/pro-theme.css?v=7">
 <link rel="stylesheet" href="/mobile-fix.css?v=3">
-<link rel="stylesheet" href="/mobile-app-ui.css?v=4">
+<link rel="stylesheet" href="/mobile-app-ui.css?v=5">
 <link rel="stylesheet" href="/whatsapp-inbox.css?v=5">
 <link rel="icon" type="image/png" href="/app-icon.png">
 <link rel="manifest" href="/manifest.json">
@@ -5840,7 +5833,10 @@ function showTab(tabName) {
 
 // ─── Initialization ───────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
-  Promise.all([fetchBusinesses(), loadSettingsForm(), fetchProducts(), fetchOverview()]).catch(() => {});
+  Promise.all([fetchBusinesses(), fetchOverview()]).catch(() => {});
+  setTimeout(() => {
+    Promise.all([loadSettingsForm(), fetchProducts()]).catch(() => {});
+  }, 240);
   initInboxWebSocket();
   setInterval(() => {
     if (!document.hidden && currentTab === 'overview') fetchOverview();
@@ -8387,6 +8383,52 @@ async function loadSettingsForm() {
       if (voiceQualityEl) voiceQualityEl.value = s.voiceTtsQuality || 'flash_hd';
       const voiceModeEl = document.getElementById('setting-voice-reply-mode');
       if (voiceModeEl) voiceModeEl.value = s.voiceReplyMode || 'auto';
+      const ttsProvEl = document.getElementById('setting-tts-provider');
+      if (ttsProvEl) ttsProvEl.value = s.ttsProvider || 'gemini_first';
+      const ttsCacheEl = document.getElementById('setting-tts-cache-enabled');
+      if (ttsCacheEl) ttsCacheEl.checked = s.ttsCacheEnabled !== false;
+      const elKeyEl = document.getElementById('setting-elevenlabs-key');
+      if (elKeyEl) elKeyEl.value = s.elevenlabsApiKey || '';
+      const elVidEl = document.getElementById('setting-elevenlabs-voice-id');
+      if (elVidEl) elVidEl.value = s.elevenlabsVoiceId || '';
+      const azKeyEl = document.getElementById('setting-azure-tts-key');
+      if (azKeyEl) azKeyEl.value = s.azureTtsKey || '';
+      const azRegEl = document.getElementById('setting-azure-tts-region');
+      if (azRegEl) azRegEl.value = s.azureTtsRegion || 'eastasia';
+      const azVoiceEl = document.getElementById('setting-azure-tts-voice');
+      if (azVoiceEl) azVoiceEl.value = s.azureTtsVoice || 'auto';
+      const feeCmbEl = document.getElementById('setting-fee-colombo');
+      if (feeCmbEl) feeCmbEl.value = s.deliveryFeeColombo || 350;
+      const feeSubEl = document.getElementById('setting-fee-suburbs');
+      if (feeSubEl) feeSubEl.value = s.deliveryFeeSuburbs || 400;
+      const feeOutEl = document.getElementById('setting-fee-outstation');
+      if (feeOutEl) feeOutEl.value = s.deliveryFeeOutstation || 450;
+      const qhEn = document.getElementById('setting-quiet-hours-enabled');
+      if (qhEn) qhEn.checked = s.quietHoursEnabled !== false;
+      const qhStart = document.getElementById('setting-quiet-hours-start');
+      if (qhStart) qhStart.value = s.quietHoursStart ?? 21;
+      const qhEnd = document.getElementById('setting-quiet-hours-end');
+      if (qhEnd) qhEnd.value = s.quietHoursEnd ?? 8;
+      const fuS3En = document.getElementById('setting-followup-s3-enabled');
+      if (fuS3En) fuS3En.checked = !!s.isFollowUpStage3Enabled;
+      const fuS3Delay = document.getElementById('setting-followup-s3-delay');
+      if (fuS3Delay) fuS3Delay.value = s.followUpStage3DelayHours || 72;
+      const fuS3Msg = document.getElementById('setting-followup-s3-msg');
+      if (fuS3Msg) fuS3Msg.value = s.followUpStage3Message || '';
+      const dsSyncUrlEl = document.getElementById('setting-dataset-sync-url');
+      if (dsSyncUrlEl) dsSyncUrlEl.value = s.datasetSyncUrl || '';
+      const dsAutoEl = document.getElementById('setting-dataset-autosync');
+      if (dsAutoEl) dsAutoEl.checked = !!s.datasetAutoSyncEnabled;
+      if (s.googleSheets) {
+        const gsEn = document.getElementById('setting-sheets-enabled'); if (gsEn) gsEn.checked = !!s.googleSheets.enabled;
+        const gsUrl = document.getElementById('setting-sheets-webhook-url'); if (gsUrl) gsUrl.value = s.googleSheets.webhookUrl || '';
+      }
+      if (s.metaCloudApi) {
+        const mcEn = document.getElementById('setting-meta-enabled'); if (mcEn) mcEn.checked = !!s.metaCloudApi.enabled;
+        const mcPid = document.getElementById('setting-meta-phone-id'); if (mcPid) mcPid.value = s.metaCloudApi.phoneNumberId || '';
+        const mcTok = document.getElementById('setting-meta-token'); if (mcTok) mcTok.value = s.metaCloudApi.token || '';
+        const mcVt = document.getElementById('setting-meta-verify-token'); if (mcVt) mcVt.value = s.metaCloudApi.verifyToken || 'omnisix_meta_verify_2026';
+      }
       document.getElementById('setting-mute-duration').value = s.humanTakeoverDurationMinutes || 30;
       if (typeof window.populateWorkingHoursUI === 'function') window.populateWorkingHoursUI(s);
       document.getElementById('setting-closed-msg').value = s.closedMessage || '';
@@ -8483,6 +8525,44 @@ async function saveSettings(e) {
     voiceStyle: document.getElementById('setting-voice-style')?.value || 'super_natural',
     voiceTtsQuality: document.getElementById('setting-voice-tts-quality')?.value || 'flash_hd',
     voiceReplyMode: document.getElementById('setting-voice-reply-mode')?.value || 'auto',
+    ...(document.getElementById('setting-tts-provider') ? { ttsProvider: document.getElementById('setting-tts-provider').value || 'gemini_first' } : {}),
+    ...(document.getElementById('setting-tts-cache-enabled') ? { ttsCacheEnabled: document.getElementById('setting-tts-cache-enabled').checked !== false } : {}),
+    ...(document.getElementById('setting-elevenlabs-key') ? { elevenlabsApiKey: document.getElementById('setting-elevenlabs-key').value.trim() } : {}),
+    ...(document.getElementById('setting-elevenlabs-voice-id') ? { elevenlabsVoiceId: document.getElementById('setting-elevenlabs-voice-id').value.trim() } : {}),
+    ...(document.getElementById('setting-azure-tts-key') ? { azureTtsKey: document.getElementById('setting-azure-tts-key').value.trim() } : {}),
+    ...(document.getElementById('setting-azure-tts-region') ? { azureTtsRegion: document.getElementById('setting-azure-tts-region').value.trim() || 'eastasia' } : {}),
+    ...(document.getElementById('setting-azure-tts-voice') ? { azureTtsVoice: document.getElementById('setting-azure-tts-voice').value || 'auto' } : {}),
+    ...(document.getElementById('setting-fee-colombo') ? { deliveryFeeColombo: parseInt(document.getElementById('setting-fee-colombo').value, 10) || 350 } : {}),
+    ...(document.getElementById('setting-fee-suburbs') ? { deliveryFeeSuburbs: parseInt(document.getElementById('setting-fee-suburbs').value, 10) || 400 } : {}),
+    ...(document.getElementById('setting-fee-outstation') ? { deliveryFeeOutstation: parseInt(document.getElementById('setting-fee-outstation').value, 10) || 450 } : {}),
+    ...(document.getElementById('setting-quiet-hours-enabled') ? {
+      quietHoursEnabled: document.getElementById('setting-quiet-hours-enabled').checked !== false,
+      quietHoursStart: parseInt(document.getElementById('setting-quiet-hours-start')?.value, 10) ?? 21,
+      quietHoursEnd: parseInt(document.getElementById('setting-quiet-hours-end')?.value, 10) ?? 8
+    } : {}),
+    ...(document.getElementById('setting-followup-s3-enabled') ? {
+      isFollowUpStage3Enabled: document.getElementById('setting-followup-s3-enabled').checked || false,
+      followUpStage3DelayHours: parseFloat(document.getElementById('setting-followup-s3-delay')?.value) || 72,
+      followUpStage3Message: document.getElementById('setting-followup-s3-msg')?.value || ''
+    } : {}),
+    ...(document.getElementById('setting-dataset-sync-url') ? {
+      datasetSyncUrl: document.getElementById('setting-dataset-sync-url').value.trim(),
+      datasetAutoSyncEnabled: document.getElementById('setting-dataset-autosync')?.checked || false
+    } : {}),
+    ...(document.getElementById('setting-meta-phone-id') ? {
+      metaCloudApi: {
+        enabled: document.getElementById('setting-meta-enabled')?.checked || false,
+        phoneNumberId: document.getElementById('setting-meta-phone-id').value.trim(),
+        token: document.getElementById('setting-meta-token')?.value?.trim() || '',
+        verifyToken: document.getElementById('setting-meta-verify-token')?.value?.trim() || 'omnisix_meta_verify_2026'
+      }
+    } : {}),
+    ...(document.getElementById('setting-sheets-webhook-url') ? {
+      googleSheets: {
+        enabled: document.getElementById('setting-sheets-enabled')?.checked || false,
+        webhookUrl: document.getElementById('setting-sheets-webhook-url').value.trim()
+      }
+    } : {}),
     humanTakeoverDurationMinutes: parseInt(document.getElementById('setting-mute-duration').value) || 30,
     ...((typeof window.collectWorkingHoursPayload === 'function') ? window.collectWorkingHoursPayload() : {}),
     closedMessage: document.getElementById('setting-closed-msg').value,
@@ -10456,6 +10536,7 @@ async function loadPortalAgentsMonitor() {
         try { applyPortalTelemetry(JSON.parse(e.data), false); } catch (_) {}
       });
       portalSseSource.addEventListener('decision', (e) => {
+        if (document.hidden || currentTab !== 'agents') return;
         if (pill) pill.textContent = '● LIVE STREAM';
         try { applyPortalTelemetry(JSON.parse(e.data), true); } catch (_) {}
       });
@@ -10500,12 +10581,12 @@ if (typeof Notification !== 'undefined' && Notification.permission === 'default'
 }
 </script>
 <script src="/pro-ui.js?v=3"></script>
-<script src="/gemini-voices-ui.js?v=1"></script>
+<script src="/gemini-voices-ui.js?v=2"></script>
 <script src="/meta-cloud-ui.js?v=2"></script>
-<script src="/saas-power-ui.js?v=1"></script>
+<script src="/saas-power-ui.js?v=2"></script>
 <script src="/working-hours-ui.js?v=3"></script>
 <script src="/pwa-install.js?v=2"></script>
-<script src="/mobile-app-ui.js?v=5"></script>
+<script src="/mobile-app-ui.js?v=6"></script>
 <script src="/whatsapp-inbox.js?v=5"></script>
 </body>
 </html>
