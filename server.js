@@ -4236,13 +4236,25 @@ app.post('/api/dataset/sync-sheet', requireSessionAuth, async (req, res) => {
 
 // ─── Customer Self-Service Multi-Gemini API Key Pool Verification & Management ──
 async function verifySingleGeminiKeyLive(keyToTest) {
-  const modelsToTry = GEMINI_TEXT_MODELS;
+  // Prioritize fastest low-latency models first (especially for AQ.* and free-tier keys) with thinkingBudget: 0
+  const modelsToTry = Array.from(new Set([
+    'gemini-flash-lite-latest',
+    'gemini-2.5-flash-lite',
+    'gemini-2.5-flash',
+    'gemini-2.0-flash',
+    ...GEMINI_TEXT_MODELS
+  ]));
   let lastErrMsg = '';
   let verifiedModel = null;
+  let sawQuotaOnly = false;
 
   for (const model of modelsToTry) {
     try {
       const testUrl = `${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`;
+      const genCfg = { maxOutputTokens: 16, temperature: 0 };
+      if (supportsZeroThinkingBudget(model)) {
+        genCfg.thinkingConfig = { thinkingBudget: 0 };
+      }
       const testRes = await fetch(testUrl, {
         method: 'POST',
         headers: {
@@ -4250,10 +4262,10 @@ async function verifySingleGeminiKeyLive(keyToTest) {
           'x-goog-api-key': keyToTest
         },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: 'Say OK' }] }],
-          generationConfig: { maxOutputTokens: 256 }
+          contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
+          generationConfig: genCfg
         }),
-        signal: AbortSignal.timeout(10000)
+        signal: AbortSignal.timeout(6500)
       });
 
       const data = await testRes.json();
@@ -4262,11 +4274,23 @@ async function verifySingleGeminiKeyLive(keyToTest) {
         setPreferredModelForKey(keyToTest, model);
         break;
       } else {
-        lastErrMsg = data.error?.message || `HTTP ${testRes.status}: Failed to authenticate`;
+        const errCode = data?.error?.code || testRes.status;
+        lastErrMsg = data?.error?.message || `HTTP ${testRes.status}: Failed to authenticate`;
+        if (errCode === 401 || /api[_\s-]?key.*invalid|api_key_invalid/i.test(lastErrMsg)) {
+          break; // Invalid key — stop immediately without wasting time on remaining models
+        }
+        if (errCode === 429 || data?.error?.status === 'RESOURCE_EXHAUSTED') {
+          sawQuotaOnly = true;
+        }
       }
     } catch (err) {
       lastErrMsg = err.message;
     }
+  }
+
+  // If Google authenticated the key but all models returned 429 rate-limit right now, the key IS valid
+  if (!verifiedModel && sawQuotaOnly) {
+    return { ok: true, model: 'gemini-flash-lite-latest (rate-limited)', error: null };
   }
 
   if (!verifiedModel) {
@@ -4399,35 +4423,49 @@ app.post('/api/gemini/keys', requireSessionAuth, geminiVerifyLimiter, async (req
   let duplicateCount = 0;
   let failedCount = 0;
 
+  // Pre-filter duplicates & short keys, then verify new unique keys in parallel batches (5 at a time) to prevent timeouts!
+  const toVerify = [];
+  const seenNew = new Set();
   for (const cand of candidates) {
     if (cand.length < 15) {
       failedCount += 1;
       results.push({ masked: maskGeminiKeyPreview(cand) || 'invalid', status: 'invalid', error: 'Key too short (min 15 chars)' });
       continue;
     }
-    if (pool.includes(cand)) {
+    if (pool.includes(cand) || seenNew.has(cand)) {
       duplicateCount += 1;
       clearAllKeyCooldownsForKey(cand);
       results.push({ id: makeGeminiKeyId(cand), masked: maskGeminiKeyPreview(cand), status: 'duplicate' });
       continue;
     }
-    if (pool.length >= 25) {
+    if (pool.length + toVerify.length >= 25) {
       failedCount += 1;
       results.push({ masked: maskGeminiKeyPreview(cand), status: 'limit_reached', error: 'Maximum 25 keys per store' });
       continue;
     }
-    if (shouldVerify) {
-      const check = await verifySingleGeminiKeyLive(cand);
-      if (!check.ok) {
-        failedCount += 1;
-        results.push({ masked: maskGeminiKeyPreview(cand), status: 'failed', error: check.error });
-        continue;
+    seenNew.add(cand);
+    toVerify.push(cand);
+  }
+
+  if (shouldVerify && toVerify.length > 0) {
+    const BATCH_SIZE = 5;
+    for (let i = 0; i < toVerify.length; i += BATCH_SIZE) {
+      const chunk = toVerify.slice(i, i + BATCH_SIZE);
+      const checks = await Promise.all(chunk.map(async (cand) => ({ cand, check: await verifySingleGeminiKeyLive(cand) })));
+      for (const { cand, check } of checks) {
+        if (!check.ok) {
+          failedCount += 1;
+          results.push({ masked: maskGeminiKeyPreview(cand), status: 'failed', error: check.error });
+          continue;
+        }
+        clearAllKeyCooldownsForKey(cand);
+        pool.push(cand);
+        addedCount += 1;
+        results.push({ id: makeGeminiKeyId(cand), masked: maskGeminiKeyPreview(cand), status: 'added', model: check.model });
       }
-      clearAllKeyCooldownsForKey(cand);
-      pool.push(cand);
-      addedCount += 1;
-      results.push({ id: makeGeminiKeyId(cand), masked: maskGeminiKeyPreview(cand), status: 'added', model: check.model });
-    } else {
+    }
+  } else {
+    for (const cand of toVerify) {
       clearAllKeyCooldownsForKey(cand);
       pool.push(cand);
       addedCount += 1;
