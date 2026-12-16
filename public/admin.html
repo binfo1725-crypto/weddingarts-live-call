@@ -5084,6 +5084,7 @@ table tr:hover td {
                 <input type="checkbox" id="setting-delivery-details" checked onchange="syncDeliveryDetailsUi(this.checked)" style="accent-color:var(--accent-emerald);width:17px;height:17px;">
                 <span style="font-size:0.82rem;font-weight:700;color:#34d399;">🚚 Send Delivery Details (OFF = Hide delivery/COD & send Owner number for orders)</span>
               </label>
+              <div id="delivery-settings-editor-root"></div>
             </div>
           </div>
         </div>
@@ -11788,6 +11789,7 @@ async function loadSettingsForm() {
     if (data.ok && data.settings) {
       const s = data.settings;
       syncDeliveryDetailsUi(s.isDeliveryDetailsEnabled !== false);
+      if (typeof window.populateDeliverySettingsUI === 'function') window.populateDeliverySettingsUI(s);
       document.getElementById('setting-ai-name').value = s.aiName || 'Nethmi';
       document.getElementById('setting-ai-persona').value = s.aiPersona || 'FRIENDLY_CUSTOMER_CARE';
       const voiceProfileSel = document.getElementById('setting-voice-profile');
@@ -11997,6 +11999,7 @@ async function saveSettings(e) {
       return label ? { id: defIds[idx] || `QUICK_BTN_${n}`, label: label.slice(0, 20), action: (action || label).slice(0, 120) } : null;
     }).filter(Boolean),
     isDeliveryDetailsEnabled: document.getElementById('setting-delivery-details')?.checked !== false,
+    ...((typeof window.collectDeliverySettingsPayload === 'function') ? window.collectDeliverySettingsPayload() : {}),
     ownerAlertPhone: document.getElementById('setting-owner-alert-phone')?.value || '',
     isOwnerAlertEnabled: document.getElementById('setting-owner-alert-enabled')?.checked || false,
     isFollowUpEnabled: document.getElementById('setting-followup-enabled')?.checked || false,
@@ -15350,6 +15353,7 @@ async function logoutAllAdminDevices() {
 <script src="/meta-cloud-ui.js?v=2"></script>
 <script src="/saas-power-ui.js?v=2"></script>
 <script src="/working-hours-ui.js?v=4"></script>
+<script src="/delivery-settings-ui.js?v=1"></script>
 <script src="/pwa-install.js?v=2"></script>
 <script src="/mobile-app-ui.js?v=6"></script>
 <script src="/whatsapp-inbox.js?v=5"></script>

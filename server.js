@@ -201,6 +201,9 @@ const {
 } = require('./ai_engines.js');
 const {
   isDeliveryEnabled,
+  getDeliveryPolicyConfig,
+  buildDeliveryEnabledPromptBlock,
+  resolveOwnerContactNumber,
   stripDeliveryDetailsFromDataset,
   buildOwnerOrderReferralReply,
   buildProductPhotoCaption,
@@ -3954,10 +3957,12 @@ app.post('/api/settings', requireSessionAuth, (req, res) => {
     if (activeBiz && activeBiz.id === bId) {
       db.updateSettings(cleanUpdates);
     }
-    if (cleanUpdates.voiceProfile) {
+    if (cleanUpdates.voiceProfile || cleanUpdates.deliveryPolicyText !== undefined || cleanUpdates.bankDepositDetails !== undefined) {
       const biz = db.getBusiness(bId);
       if (biz) {
-        biz.voice = resolveGeminiVoiceName(cleanUpdates.voiceProfile, VOICE_NAME);
+        if (cleanUpdates.voiceProfile) biz.voice = resolveGeminiVoiceName(cleanUpdates.voiceProfile, VOICE_NAME);
+        if (cleanUpdates.deliveryPolicyText !== undefined) biz.deliveryPolicy = String(cleanUpdates.deliveryPolicyText || '').trim();
+        if (cleanUpdates.bankDepositDetails !== undefined) biz.bankDetails = String(cleanUpdates.bankDepositDetails || '').trim();
         db.saveBusiness(biz);
       }
     }
@@ -3967,8 +3972,10 @@ app.post('/api/settings', requireSessionAuth, (req, res) => {
     updatedSettings = db.updateSettings(cleanUpdates);
     if (activeBiz && activeBiz.id) {
       db.updateTenantSettings(activeBiz.id, cleanUpdates);
-      if (cleanUpdates.voiceProfile) {
-        activeBiz.voice = resolveGeminiVoiceName(cleanUpdates.voiceProfile, VOICE_NAME);
+      if (cleanUpdates.voiceProfile || cleanUpdates.deliveryPolicyText !== undefined || cleanUpdates.bankDepositDetails !== undefined) {
+        if (cleanUpdates.voiceProfile) activeBiz.voice = resolveGeminiVoiceName(cleanUpdates.voiceProfile, VOICE_NAME);
+        if (cleanUpdates.deliveryPolicyText !== undefined) activeBiz.deliveryPolicy = String(cleanUpdates.deliveryPolicyText || '').trim();
+        if (cleanUpdates.bankDepositDetails !== undefined) activeBiz.bankDetails = String(cleanUpdates.bankDepositDetails || '').trim();
         db.saveBusiness(activeBiz);
       }
     }
@@ -7244,19 +7251,26 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
     : GEMINI_TEXT_MODELS;
   let lastError = null;
 
-  // Auto-failover across per-key preferred models, text models, and key pool (without false 15m key cooldowns!)
+  // Interleaved Multi-Key Rotation: Round 0 tries EVERY key's best/preferred model first before trying secondary models!
+  // That guarantees instant failover from a throttled/failing key to the next healthy key in the pool.
   const nowTs = Date.now();
   const keyModelFailureCounts = new Map();
   const attemptQueue = [];
   const cooledFallbackQueue = [];
   const activeModels = modelsToTry.filter(m => (modelUnavailableUntil.get(m) || 0) <= nowTs);
-
-  for (const key of keysToTry) {
+  const perKeyModelLists = keysToTry.map(key => {
     const knownModel = keyPreferredModel.get(key);
-    const perKeyModels = (knownModel && activeModels.includes(knownModel) && (!preferredModel || preferredModel === 'auto'))
+    const list = (knownModel && activeModels.includes(knownModel) && (!preferredModel || preferredModel === 'auto'))
       ? [knownModel, ...activeModels.filter(m => m !== knownModel)]
       : activeModels;
-    for (const model of perKeyModels) {
+    return { key, list };
+  });
+
+  const maxDepth = activeModels.length;
+  for (let depth = 0; depth < maxDepth; depth++) {
+    for (const { key, list } of perKeyModelLists) {
+      const model = list[depth];
+      if (!model) continue;
       if (isKeyModelCooledDown(key, model, nowTs)) {
         cooledFallbackQueue.push({ key, model });
       } else {
@@ -7316,7 +7330,7 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
             'x-goog-api-key': key
           },
           body: buildBody(true, true),
-          signal: AbortSignal.timeout(18000)
+          signal: AbortSignal.timeout(12000)
         });
 
         let data = await response.json();
@@ -7432,24 +7446,76 @@ Use natural comma pauses for breathing rhythm, keep it accurate to the OFFICIAL 
     return backupResult.text;
   }
 
-  // Smart fallback from dataset if all Gemini models exhaust daily quota
+  // Smart dataset & catalog-aware anti-repeat fallback if all Gemini models temporarily fail/exhaust quota
   controlRoom.raiseIncident('gemini_error', 'Primary Gemini API Unavailable', 'critical', lastError || 'No valid Gemini API keys configured', 'Intelligence & Supervision');
   console.warn('[Gemini Text] All text models hit quota or failed. Last error:', lastError || 'No API keys configured');
   const store = sess.storeName || 'OmniSix AI';
+  const lastAiMsg = [...(sess.history || [])].reverse().find(h => h && h.role === 'model' && h.parts?.[0]?.text)?.parts?.[0]?.text || '';
+  const ownerNum = resolveOwnerContactNumber(activeBiz, settings);
+  const asksCatalogOrPrice = /(monada|monawada|thiyenne|price|mila|ganan|kiyada|keeyada|catalog|list|product|package|details|wisthara|what.*have|menu|items|விலை|பொருள்)/i.test(userMessage || '');
   let fallbackReply = '';
+
   if (!deliveryEnabled && /(order|buy|purchase|ganna|gannada|cod|cash on delivery|delivery|deliver|courier)/i.test(userMessage || '')) {
     fallbackReply = buildOwnerOrderReferralReply(activeBiz, settings, detectedLang);
-  } else if (detectedLang === 'English') {
-    fallbackReply = `Thank you for reaching out to ${store}! Please let us know which product or detail you need help with today. 😊`;
-  } else if (detectedLang === 'Singlish') {
-    fallbackReply = `Sthuthi ${store} ekka sambanda unata! Oyata mona product eka hari wisthara hari ganada danaganna one? Kiyanna mama udaw karannam. 😊`;
-  } else if (detectedLang === 'Tamil') {
-    fallbackReply = `நன்றி! ${store} உங்களுக்கு உதவ தயாராக உள்ளது. உங்களுக்கு எந்த பொருள் அல்லது தகவல் தேவை? 😊`;
-  } else if (detectedLang === 'Tanglish') {
-    fallbackReply = `Nandri! ${store} ungalukku udhava thayara irukku. Enna product allathu details venum? 😊`;
-  } else {
-    fallbackReply = `ස්තූතියි! ${store} වෙත සම්බන්ධ වූවාට ස්තූතියි. ඔබට දැනගැනීමට අවශ්‍ය භාණ්ඩය හෝ විස්තරය කුමක්දැයි අපට දන්වන්න. 😊`;
+  } else if (asksCatalogOrPrice && Array.isArray(storeProducts) && storeProducts.length > 0) {
+    const topLines = storeProducts.slice(0, 6).map((p, idx) => `${idx + 1}. *${p.name}* — Rs. ${Number(p.price || 0).toLocaleString()}`).join('\n');
+    if (detectedLang === 'English') {
+      fallbackReply = `Here are our main items at *${store}*:\n\n${topLines}\n\nLet us know which item you'd like more details about! 😊`;
+    } else if (detectedLang === 'Singlish') {
+      fallbackReply = `*${store}* eke danata thiyena pradhana items/packages tika menna:\n\n${topLines}\n\nOyata mewain mona eka ganada wadi wisthara danaganna one? 😊`;
+    } else if (detectedLang === 'Tamil') {
+      fallbackReply = `*${store}* இல் உள்ள முக்கிய தயாரிப்புகள்:\n\n${topLines}\n\nஎந்த பொருள் பற்றிய விபரம் வேண்டும் என்று சொல்லுங்கள்! 😊`;
+    } else {
+      fallbackReply = `*${store}* හි දැනට ඇති ප්‍රධාන භාණ්ඩ / පැකේජ පහත දැක්වේ:\n\n${topLines}\n\nඔබට මේවායින් කුමන එක ගැනද වැඩි විස්තර දැනගැනීමට අවශ්‍ය? 😊`;
+    }
+  } else if (asksCatalogOrPrice && datasetContext && datasetContext.trim().length > 20) {
+    const rawSnippet = retrieveRelevantDatasetChunks(datasetContext, userMessage || '', 450)
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(l => l && !/^[-=]{3,}/.test(l))
+      .slice(0, 6)
+      .join('\n');
+    if (rawSnippet) {
+      fallbackReply = detectedLang === 'English'
+        ? `*${store}* — Quick Details:\n\n${rawSnippet}\n\nReply with the specific option you want to know more about! 😊`
+        : (detectedLang === 'Singlish'
+          ? `*${store}* — Pradhana Wisthara:\n\n${rawSnippet}\n\nOyata mewain mona eka ganada thawa danaganna one? 😊`
+          : `*${store}* — ප්‍රධාන විස්තර:\n\n${rawSnippet}\n\nඔබට මේවායින් කුමන දේ ගැනද තවදුරටත් දැනගැනීමට අවශ්‍ය? 😊`);
+    }
   }
+
+  if (!fallbackReply) {
+    const contactHintEn = ownerNum ? ` You can also reach our team directly at *${ownerNum}*.` : '';
+    const contactHintSg = ownerNum ? ` Nethnam ape team ekata kelinma call/WhatsApp karanna puluwan: *${ownerNum}*.` : '';
+    const contactHintSi = ownerNum ? ` නැතහොත් අපගේ කණ්ඩායමට සෘජුවම අමතන්න: *${ownerNum}*.` : '';
+    const variants = detectedLang === 'English'
+      ? [
+          `Thank you for reaching out to *${store}*! Please let us know which product or package you need help with today. 😊`,
+          `We're here to help at *${store}*! Could you share the product name or question you'd like pricing for?${contactHintEn} 🙏`
+        ]
+      : (detectedLang === 'Singlish'
+        ? [
+            `Sthuthi *${store}* ekka sambanda unata! Oyata mona product eka hari wisthara hari ganada danaganna one? Kiyanna mama udaw karannam. 😊`,
+            `Ape *${store}* eke oyata ona item eka hari package eka hari kiyanna — mama ikmanata mila ganan saha wisthara ewannam!${contactHintSg} 🙏`
+          ]
+        : (detectedLang === 'Tamil'
+          ? [
+              `நன்றி! *${store}* உங்களுக்கு உதவ தயாராக உள்ளது. உங்களுக்கு எந்த பொருள் அல்லது தகவல் தேவை? 😊`,
+              `*${store}* சார்பாக வணக்கம்! உங்களுக்கு தேவையான பொருள் அல்லது விலை விபரத்தை தெரிவிக்கவும். 🙏`
+            ]
+          : (detectedLang === 'Tanglish'
+            ? [
+                `Nandri! *${store}* ungalukku udhava thayara irukku. Enna product allathu details venum? 😊`,
+                `*${store}* la ungalukku enna item allathu price details venum nu sollunga, udane help panren! 🙏`
+              ]
+            : [
+                `ස්තූතියි! *${store}* වෙත සම්බන්ධ වූවාට ස්තූතියි. ඔබට දැනගැනීමට අවශ්‍ය භාණ්ඩය හෝ විස්තරය කුමක්දැයි අපට දන්වන්න. 😊`,
+                `*${store}* වෙතින් ඔබට අවශ්‍ය භාණ්ඩයේ නම හෝ පැකේජය සඳහන් කරන්න — අපි ඉක්මනින්ම නිවැරදි මිල ගණන් එවන්නම්!${contactHintSi} 🙏`
+              ])));
+    // Anti-repeat guard: never send the exact same fallback string twice in a row
+    fallbackReply = (lastAiMsg && variants[0].trim() === lastAiMsg.trim() && variants[1]) ? variants[1] : variants[0];
+  }
+
   sess.history.push({ role: 'user', parts: [{ text: userMessage }] });
   sess.history.push({ role: 'model', parts: [{ text: fallbackReply }] });
   return fallbackReply;
@@ -7834,7 +7900,9 @@ function buildSystemPrompt(sess, datasetText, userLang, userMessage, detectedLan
   const rawDataset = (typeof datasetText === 'string') ? datasetText : (activeBiz.dataset || '');
   const ragDataset = retrieveRelevantDatasetChunks(rawDataset, userMessage || '', 24000);
   const dataset = deliveryEnabled ? ragDataset : stripDeliveryDetailsFromDataset(ragDataset);
-  const deliveryDisabledDirective = deliveryEnabled ? '' : buildDeliveryDisabledPromptBlock(activeBiz, settings);
+  const deliveryDisabledDirective = deliveryEnabled
+    ? buildDeliveryEnabledPromptBlock(activeBiz, settings)
+    : buildDeliveryDisabledPromptBlock(activeBiz, settings);
 
   // 0. Per-Customer Long-Term AI Memory
   const memoryProfile = sess && sess.customerPhone

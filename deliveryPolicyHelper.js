@@ -2,7 +2,79 @@
 // Mirrors OmniSix Android APK delivery toggle & owner-referral behavior cleanly across web server modules.
 
 function isDeliveryEnabled(settings) {
-  return !(settings && settings.isDeliveryDetailsEnabled === false);
+  if (!settings) return true;
+  if (settings.isDeliveryDetailsEnabled === false) return false;
+  if (settings.isCourierCodEnabled === false && settings.isBankDepositEnabled === false) return false;
+  return true;
+}
+
+function getDeliveryPolicyConfig(business = {}, settings = {}) {
+  const s = settings || {};
+  const b = business || {};
+  const masterOn = s.isDeliveryDetailsEnabled !== false;
+  const courierCodEnabled = masterOn && s.isCourierCodEnabled !== false;
+  const bankDepositEnabled = masterOn && s.isBankDepositEnabled !== false;
+  const deliveryEnabled = masterOn && (courierCodEnabled || bankDepositEnabled);
+  const deliveryFeesVisible = deliveryEnabled && s.isDeliveryFeesVisible !== false;
+  const addressCollectionEnabled = deliveryEnabled && s.isAddressCollectionEnabled !== false;
+
+  const feeColombo = Number.isFinite(Number(s.deliveryFeeColombo)) ? Number(s.deliveryFeeColombo) : 350;
+  const feeSuburbs = Number.isFinite(Number(s.deliveryFeeSuburbs)) ? Number(s.deliveryFeeSuburbs) : 400;
+  const feeOutstation = Number.isFinite(Number(s.deliveryFeeOutstation)) ? Number(s.deliveryFeeOutstation) : 450;
+
+  const deliveryPolicyText = String(s.deliveryPolicyText || b.deliveryPolicy || '').trim();
+  const bankDepositDetails = String(s.bankDepositDetails || b.bankDetails || '').trim();
+  const customDeliveryNote = String(s.customDeliveryNote || '').trim();
+
+  let paymentModeLabel = 'Both Courier/COD & Bank Deposit';
+  if (!deliveryEnabled) paymentModeLabel = 'Disabled (Owner Direct Only)';
+  else if (courierCodEnabled && !bankDepositEnabled) paymentModeLabel = 'Courier / Cash on Delivery (COD) Only';
+  else if (!courierCodEnabled && bankDepositEnabled) paymentModeLabel = 'Bank Deposit / Transfer Only';
+
+  return {
+    masterOn,
+    deliveryEnabled,
+    courierCodEnabled,
+    bankDepositEnabled,
+    deliveryFeesVisible,
+    addressCollectionEnabled,
+    feeColombo,
+    feeSuburbs,
+    feeOutstation,
+    deliveryPolicyText,
+    bankDepositDetails,
+    customDeliveryNote,
+    paymentModeLabel
+  };
+}
+
+function buildDeliveryEnabledPromptBlock(business = {}, settings = {}) {
+  const cfg = getDeliveryPolicyConfig(business, settings);
+  if (!cfg.deliveryEnabled) return '';
+
+  const lines = [
+    `\n=== 🚚 STORE DELIVERY & PAYMENT CONFIGURATION (FOLLOW STRICTLY) ===`,
+    `• Allowed Order / Payment Methods: ${cfg.paymentModeLabel}`,
+    `• Courier / Cash on Delivery (COD): ${cfg.courierCodEnabled ? 'ENABLED ✅' : 'DISABLED 🚫 (NEVER offer or mention Cash on Delivery / COD!)'}`,
+    `• Bank Deposit / Bank Transfer: ${cfg.bankDepositEnabled ? 'ENABLED ✅' : 'DISABLED 🚫 (NEVER ask for bank deposit or bank transfer!)'}`,
+    `• Show Delivery Fees: ${cfg.deliveryFeesVisible ? 'ENABLED ✅' : 'DISABLED 🚫 (Do NOT quote delivery fees unless asked)'}`,
+    `• Collect Delivery Address: ${cfg.addressCollectionEnabled ? 'ENABLED ✅' : 'DISABLED 🚫 (Do NOT ask for street address — confirm Name, Item & Phone only)'}`
+  ];
+
+  if (cfg.deliveryPolicyText) {
+    lines.push(`• Official Delivery Policy: ${cfg.deliveryPolicyText}`);
+  }
+  if (cfg.deliveryFeesVisible && cfg.courierCodEnabled) {
+    lines.push(`• Delivery Fees: Colombo Rs. ${cfg.feeColombo} | Suburbs Rs. ${cfg.feeSuburbs} | Outstation Rs. ${cfg.feeOutstation}`);
+  }
+  if (cfg.bankDepositEnabled && cfg.bankDepositDetails) {
+    lines.push(`• Official Bank Deposit Details:\n${cfg.bankDepositDetails}`);
+  }
+  if (cfg.customDeliveryNote) {
+    lines.push(`• Owner Custom Delivery Note: ${cfg.customDeliveryNote}`);
+  }
+  lines.push(`=== END DELIVERY & PAYMENT CONFIGURATION ===\n`);
+  return lines.join('\n');
 }
 
 function toInternationalWhatsAppDigits(raw) {
@@ -189,27 +261,60 @@ function buildOwnerOrderShortCta(business = {}, settings = {}, detectedLang = 'S
 }
 
 function buildQuickOrderReply(business = {}, settings = {}, detectedLang = 'Sinhala') {
-  if (isDeliveryEnabled(settings)) {
+  const cfg = getDeliveryPolicyConfig(business, settings);
+  if (cfg.deliveryEnabled) {
     const bizName = (business && business.name) || 'Store';
-    const bankDetails = (business && business.bankDetails) || (
+    const bankDetails = cfg.bankDepositDetails || (
       detectedLang === 'English' ? 'Ask for bank details'
-        : (detectedLang === 'Singlish' ? 'Bank details ahanne'
+        : (detectedLang === 'Singlish' ? 'Bank details ahanna'
           : (detectedLang === 'Tamil' ? 'வங்கி விவரங்களுக்கு கேளுங்கள்'
             : (detectedLang === 'Tanglish' ? 'Bank details kelunga' : 'ගිණුම් විස්තර සඳහා විමසන්න')))
     );
+    const bankBlockEn = cfg.bankDepositEnabled ? `\n\n🏦 *Bank Details:*\n${bankDetails}` : '';
+    const bankBlockSi = cfg.bankDepositEnabled ? `\n\n🏦 *බැංකු ගිණුම් විස්තර:*\n${bankDetails}` : '';
+    const bankBlockSg = cfg.bankDepositEnabled ? `\n\n🏦 *Bank Account Details:*\n${bankDetails}` : '';
+    const bankBlockTa = cfg.bankDepositEnabled ? `\n\n🏦 *வங்கி விவரங்கள்:*\n${bankDetails}` : '';
+
+    const payFooterEn = cfg.courierCodEnabled && cfg.bankDepositEnabled
+      ? '_Available via Bank Deposit or Courier Cash on Delivery (COD). Our dispatch team will prepare your package immediately!_ 🚚✨'
+      : (cfg.courierCodEnabled
+        ? '_Available via Courier Cash on Delivery (COD) only. Our dispatch team will prepare your package immediately!_ 🚚✨'
+        : '_Available via Bank Deposit / Transfer only. Send your payment slip once transferred!_ 🏦✨');
+    const payFooterSg = cfg.courierCodEnabled && cfg.bankDepositEnabled
+      ? '_Bank deposit ekakin hari Courier Cash on Delivery (COD) haraha hari ganna puluwan. Details labuna gaman api package eka ready karannam!_ 🚚✨'
+      : (cfg.courierCodEnabled
+        ? '_Courier Cash on Delivery (COD) magin pamanak labaganna puluwan. Details labuna gaman api package eka ready karannam!_ 🚚✨'
+        : '_Bank Deposit / Transfer haraha pamanak order confirm karanna puluwan. Deposit karala slip eka ewanna!_ 🏦✨');
+    const payFooterSi = cfg.courierCodEnabled && cfg.bankDepositEnabled
+      ? '_බැංකු තැන්පතු (Bank Deposit) හෝ කුරියර් Cash on Delivery (COD) මගින් ලබාගත හැක. විස්තර ලැබුණු සැණින් අපගේ Dispatch කණ්ඩායම පැකේජය සූදානම් කරනු ඇත!_ 🚚✨'
+      : (cfg.courierCodEnabled
+        ? '_කුරියර් Cash on Delivery (COD) මගින් පමණක් ලබාගත හැක. විස්තර ලැබුණු සැණින් අපගේ කණ්ඩායම පැකේජය සූදානම් කරනු ඇත!_ 🚚✨'
+        : '_බැංකු තැන්පතු (Bank Deposit) මගින් පමණක් ඇණවුම් තහවුරු කළ හැක. මුදල් තැන්පත් කර රිසිට්පත (Slip) එවන්න!_ 🏦✨');
+    const payFooterTa = cfg.courierCodEnabled && cfg.bankDepositEnabled
+      ? '_வங்கி வைப்பு அல்லது Cash on Delivery (COD) மூலம் பெறலாம்!_ 🚚✨'
+      : (cfg.courierCodEnabled
+        ? '_Cash on Delivery (COD) மூலம் மட்டுமே பெறலாம்!_ 🚚✨'
+        : '_வங்கி வைப்பு (Bank Deposit) மூலம் மட்டுமே உறுதிப்படுத்தலாம்!_ 🏦✨');
+
+    const addrLineEn = cfg.addressCollectionEnabled ? '\n3️⃣ *Delivery Address:*' : '';
+    const addrLineSg = cfg.addressCollectionEnabled ? '\n3️⃣ *Delivery Address eka:*' : '';
+    const addrLineSi = cfg.addressCollectionEnabled ? '\n3️⃣ *ලැබිය යුතු ලිපිනය (Delivery Address):*' : '';
+    const addrLineTa = cfg.addressCollectionEnabled ? '\n3️⃣ *டெலிவரி முகவரி:*' : '';
+    const phoneNumEn = cfg.addressCollectionEnabled ? '4️⃣' : '3️⃣';
+
     if (detectedLang === 'English') {
-      return `🛒 *${bizName} — Fast Order Placement:*\n\nTo confirm your order today, please send these 4 details:\n\n1️⃣ *Full Name:*\n2️⃣ *Item & Quantity:*\n3️⃣ *Delivery Address:*\n4️⃣ *Phone Number(s):*\n\n🏦 *Bank Details:*\n${bankDetails}\n\n_Available via Bank Slip or Cash on Delivery (COD). Our dispatch team will prepare your package immediately!_ 🚚✨`;
+      return `🛒 *${bizName} — Fast Order Placement:*\n\nTo confirm your order today, please send these details:\n\n1️⃣ *Full Name:*\n2️⃣ *Item & Quantity:*${addrLineEn}\n${phoneNumEn} *Phone Number(s):*${bankBlockEn}\n\n${payFooterEn}`;
     }
     if (detectedLang === 'Singlish') {
-      return `🛒 *${bizName} — Ikmanin Order Ekak Danna:*\n\nAdama oyage order eka confirm karanna me details 4 ewanna:\n\n1️⃣ *Oyage Nama (Full Name):*\n2️⃣ *Ona Item eka saha Qty:*\n3️⃣ *Delivery Address eka:*\n4️⃣ *Phone Number 1k hari 2k hari:*\n\n🏦 *Bank Account Details:*\n${bankDetails}\n\n_Bank slip ekakin hari Cash on Delivery (COD) haraha hari ganna puluwan. Details labuna gaman api package eka ready karannam!_ 🚚✨`;
+      return `🛒 *${bizName} — Ikmanin Order Ekak Danna:*\n\nAdama oyage order eka confirm karanna me details ewanna:\n\n1️⃣ *Oyage Nama (Full Name):*\n2️⃣ *Ona Item eka saha Qty:*${addrLineSg}\n${phoneNumEn} *Phone Number 1k hari 2k hari:*${bankBlockSg}\n\n${payFooterSg}`;
     }
     if (detectedLang === 'Tamil') {
-      return `🛒 *${bizName} — விரைவான ஆர்டர்:*\n\nஉங்கள் ஆர்டரை உறுதிப்படுத்த இந்த 4 விவரங்களை அனுப்புங்கள்:\n\n1️⃣ *முழு பெயர்:*\n2️⃣ *பொருள் & எண்ணிக்கை:*\n3️⃣ *டெலிவரி முகவரி:*\n4️⃣ *தொலைபேசி எண்:*\n\n🏦 *வங்கி விவரங்கள்:*\n${bankDetails}\n\n_வங்கி ரசீது அல்லது Cash on Delivery (COD) மூலம் பெறலாம்!_ 🚚✨`;
+      return `🛒 *${bizName} — விரைவான ஆர்டர்:*\n\nஉங்கள் ஆர்டரை உறுதிப்படுத்த இந்த விவரங்களை அனுப்புங்கள்:\n\n1️⃣ *முழு பெயர்:*\n2️⃣ *பொருள் & எண்ணிக்கை:*${addrLineTa}\n${phoneNumEn} *தொலைபேசி எண்:*${bankBlockTa}\n\n${payFooterTa}`;
     }
     if (detectedLang === 'Tanglish') {
-      return `🛒 *${bizName} — Fast Order Placement:*\n\nUngal order confirm panna intha 4 details anuppunga:\n\n1️⃣ *Full Name:*\n2️⃣ *Item & Qty:*\n3️⃣ *Delivery Address:*\n4️⃣ *Phone Number:*\n\n🏦 *Bank Details:*\n${bankDetails}\n\n_Bank slip allathu Cash on Delivery (COD)-la vaangalam!_ 🚚✨`;
+      return `🛒 *${bizName} — Fast Order Placement:*\n\nUngal order confirm panna intha details anuppunga:\n\n1️⃣ *Full Name:*\n2️⃣ *Item & Qty:*${addrLineEn}\n${phoneNumEn} *Phone Number:*${bankBlockEn}\n\n${payFooterEn}`;
     }
-    return `🛒 *${bizName} — Fast Order Placement:*\n\nඔබගේ ඇණවුම අදම තහවුරු කිරීමට කරුණාකර පහත විස්තර 4 එවන්න:\n\n1️⃣ *ඔබගේ නම (Full Name):*\n2️⃣ *අවශ්‍ය භාණ්ඩය සහ ප්‍රමාණය (Item & Qty):*\n3️⃣ *ලැබිය යුතු ලිපිනය (Delivery Address):*\n4️⃣ *දුරකථන අංක 1 හෝ 2ක් (Phone Numbers):*\n\n🏦 *බැංකු ගිණුම් විස්තර:*\n${bankDetails}\n\n_ස්ලිප් පතක් හෝ Cash on Delivery (COD) මගින් ලබාගත හැක. විස්තර ලැබුණු සැණින් අපගේ Dispatch කණ්ඩායම පැකේජය සූදානම් කරනු ඇත!_ 🚚✨`;
+    return `🛒 *${bizName} — Fast Order Placement:*\n\nඔබගේ ඇණවුම අදම තහවුරු කිරීමට කරුණාකර පහත විස්තර එවන්න:\n\n1️⃣ *ඔබගේ නම (Full Name):*\n2️⃣ *අවශ්‍ය භාණ්ඩය සහ ප්‍රමාණය (Item & Qty):*${addrLineSi}\n${phoneNumEn} *දුරකථන අංක 1 හෝ 2ක් (Phone Numbers):*${bankBlockSi}\n\n${payFooterSi}`;
   }
   return buildOwnerOrderReferralReply(business, settings, detectedLang);
 }
@@ -310,6 +415,8 @@ Store Owner Direct Contact Number (For All Orders): ${ownerContactDisplay}
 
 module.exports = {
   isDeliveryEnabled,
+  getDeliveryPolicyConfig,
+  buildDeliveryEnabledPromptBlock,
   toInternationalWhatsAppDigits,
   formatDigitsForDisplay,
   resolveOwnerContactNumber,
