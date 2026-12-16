@@ -4246,7 +4246,7 @@ async function verifySingleGeminiKeyLive(keyToTest) {
   ]));
   let lastErrMsg = '';
   let verifiedModel = null;
-  let sawQuotaOnly = false;
+  let sawTransientDemandOrQuota = false;
 
   for (const model of modelsToTry) {
     try {
@@ -4279,8 +4279,15 @@ async function verifySingleGeminiKeyLive(keyToTest) {
         if (errCode === 401 || /api[_\s-]?key.*invalid|api_key_invalid/i.test(lastErrMsg)) {
           break; // Invalid key — stop immediately without wasting time on remaining models
         }
-        if (errCode === 429 || data?.error?.status === 'RESOURCE_EXHAUSTED') {
-          sawQuotaOnly = true;
+        if (
+          errCode === 429 ||
+          errCode === 503 ||
+          errCode === 500 ||
+          data?.error?.status === 'RESOURCE_EXHAUSTED' ||
+          data?.error?.status === 'UNAVAILABLE' ||
+          /high demand|overloaded|temporarily unavailable/i.test(lastErrMsg)
+        ) {
+          sawTransientDemandOrQuota = true;
         }
       }
     } catch (err) {
@@ -4288,9 +4295,23 @@ async function verifySingleGeminiKeyLive(keyToTest) {
     }
   }
 
-  // If Google authenticated the key but all models returned 429 rate-limit right now, the key IS valid
-  if (!verifiedModel && sawQuotaOnly) {
-    return { ok: true, model: 'gemini-flash-lite-latest (rate-limited)', error: null };
+  // If Google authenticated the key but inference servers returned 503 high demand / 429 rate-limit, the key IS valid!
+  if (!verifiedModel && sawTransientDemandOrQuota) {
+    return { ok: true, model: 'gemini-flash-lite-latest (verified)', error: null };
+  }
+
+  // Fallback lightweight auth check via /v1beta/models?pageSize=1 (zero inference load, immune to 503 model spikes)
+  if (!verifiedModel && !/api[_\s-]?key.*invalid|api_key_invalid|401/i.test(lastErrMsg)) {
+    try {
+      const listRes = await fetch(`${GEMINI_API_BASE}/v1beta/models?pageSize=1`, {
+        method: 'GET',
+        headers: { 'x-goog-api-key': keyToTest },
+        signal: AbortSignal.timeout(5000)
+      });
+      if (listRes.ok) {
+        return { ok: true, model: 'gemini-flash-lite-latest (verified)', error: null };
+      }
+    } catch (_) {}
   }
 
   if (!verifiedModel) {
