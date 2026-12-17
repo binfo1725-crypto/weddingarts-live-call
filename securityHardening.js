@@ -60,6 +60,64 @@ function isAllowedCorsOrigin(origin, hostHeader = '') {
   return { allowed: false, allowOrigin: null };
 }
 
+function isPrivateOrLocalHostname(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h === '0.0.0.0' ||
+    h === '::1' ||
+    h === '::' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal')
+  ) {
+    return true;
+  }
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1)
+  const ipv4Mapped = h.startsWith('::ffff:') ? h.slice(7) : h;
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ipv4Mapped);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    return false;
+  }
+  // IPv6 private/link-local ranges
+  if (h.includes(':')) {
+    if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80') || h.startsWith('::ffff:')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validatePublicHttpsUrl(rawUrl, { allowHttp = false } = {}) {
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    return { valid: false, error: 'URL is required' };
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch (_) {
+    return { valid: false, error: 'Invalid URL format' };
+  }
+  const allowedProto = allowHttp ? (parsed.protocol === 'https:' || parsed.protocol === 'http:') : (parsed.protocol === 'https:');
+  if (!allowedProto) {
+    return { valid: false, error: 'Only public HTTPS URLs are allowed' };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, error: 'Credentials in URL are not allowed' };
+  }
+  if (isPrivateOrLocalHostname(parsed.hostname)) {
+    return { valid: false, error: 'Private, loopback, and internal network URLs are blocked' };
+  }
+  return { valid: true, url: parsed.toString(), hostname: parsed.hostname };
+}
+
 // ─── 2. AES-256-GCM Secret Encryption at Rest, Masking & Allowlist ────────────
 let cachedEncKey = null;
 let cachedEncSource = null;
@@ -575,6 +633,8 @@ function verifyTotpCode(secretBase32, codeInput, nowMs = Date.now()) {
 
 module.exports = {
   isAllowedCorsOrigin,
+  isPrivateOrLocalHostname,
+  validatePublicHttpsUrl,
   encryptSecret,
   decryptSecret,
   isMaskedSecret,

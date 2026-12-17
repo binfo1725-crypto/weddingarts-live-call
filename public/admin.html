@@ -9702,6 +9702,15 @@ async function fetchProducts() {
   } catch(e){}
 }
 
+function sanitizeSafeImgUrl(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  if (/^(https?:\/\/|\/api\/media\/|data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$)/i.test(s)) {
+    return s;
+  }
+  return '';
+}
+
 function renderProducts(products) {
   const tbody = document.getElementById('products-tbody');
   tbody.innerHTML = '';
@@ -9716,10 +9725,10 @@ function renderProducts(products) {
   products.forEach(p => {
     const tr = document.createElement('tr');
     const pImgs = (Array.isArray(p.images) && p.images.length > 0) ? p.images : (p.imageUrl ? [p.imageUrl] : []);
-    const coverUrl = pImgs[0] || '';
-    const imgThumb = (coverUrl && coverUrl.length > 20)
+    const coverUrl = sanitizeSafeImgUrl(pImgs[0] || '');
+    const imgThumb = (coverUrl && coverUrl.length > 10)
       ? `<div style="position:relative;display:inline-block;vertical-align:middle;margin-right:8px;">
-           <img src="${coverUrl}" style="width:40px;height:40px;border-radius:6px;object-fit:cover;border:1px solid var(--card-border);" alt="${escapeHtml(p.name)}">
+           <img src="${escapeHtml(coverUrl)}" style="width:40px;height:40px;border-radius:6px;object-fit:cover;border:1px solid var(--card-border);" alt="${escapeHtml(p.name)}">
            ${pImgs.length > 1 ? `<span style="position:absolute;bottom:-4px;right:-4px;background:#3b82f6;color:#fff;font-size:8px;font-weight:800;padding:1px 4px;border-radius:4px;border:1px solid #0b0d14;">+${pImgs.length}</span>` : ''}
          </div>`
       : `<span style="display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:6px;background: #0b0d14;border:1px dashed #cbd5e1;font-size:16px;margin-right:8px;vertical-align:middle;">📷</span>`;
@@ -10665,9 +10674,10 @@ function selectChat(chatId, fromPoll = false) {
     if (m.productId && Array.isArray(allProducts)) {
       const linkedProd = allProducts.find(p => p.id === m.productId);
       const prodImgs = linkedProd ? ((Array.isArray(linkedProd.images) && linkedProd.images.length > 0) ? linkedProd.images : (linkedProd.imageUrl ? [linkedProd.imageUrl] : [])) : [];
-      if (prodImgs.length > 0) {
+      const safeProdImgs = prodImgs.map(sanitizeSafeImgUrl).filter(Boolean);
+      if (safeProdImgs.length > 0) {
         mediaHtml += `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;">` +
-          prodImgs.map(src => `<img src="${src}" onclick="openChatImageLightbox(this.src)" title="Click to zoom" style="width:68px;height:68px;border-radius:8px;object-fit:cover;cursor:zoom-in;border:1px solid rgba(59,130,246,0.4);" />`).join('') +
+          safeProdImgs.map(src => `<img src="${escapeHtml(src)}" onclick="openChatImageLightbox(this.src)" title="Click to zoom" style="width:68px;height:68px;border-radius:8px;object-fit:cover;cursor:zoom-in;border:1px solid rgba(59,130,246,0.4);" />`).join('') +
           `</div>`;
       }
     }
@@ -14431,9 +14441,15 @@ function renderCallLogsEnhanced(logs) {
       <td>${sentimentBadge}</td>
       <td style="font-size:0.8rem;color:#94a3b8;" title="${escapeHtml(c.transcription || '')}">${shortTrans}</td>
       <td>
-        <button class="btn-secondary" style="padding:4px 8px;font-size:0.75rem;" onclick="alert('Full Transcript:\\n\\n' + ${JSON.stringify(c.transcription || 'No transcript')})">📜 View Transcript</button>
+        <button type="button" class="btn-secondary btn-view-transcript" style="padding:4px 8px;font-size:0.75rem;">📜 View Transcript</button>
       </td>
     `;
+    const viewBtn = tr.querySelector('.btn-view-transcript');
+    if (viewBtn) {
+      viewBtn.addEventListener('click', () => {
+        alert('Full Transcript:\n\n' + (c.transcription || 'No transcript'));
+      });
+    }
     tbody.appendChild(tr);
   });
 }
@@ -14454,12 +14470,12 @@ async function openEODReportModal() {
       if (bodyEl) {
         bodyEl.innerHTML = `
           <div style="background:var(--bg-card);border:1px solid var(--border-color);border-radius:10px;padding:15px;line-height:1.6;font-size:0.85rem;">
-            <div style="font-size:1.1rem;font-weight:700;color:var(--accent-emerald);margin-bottom:10px;">📅 EOD Operations Summary (${s.date})</div>
-            <div>🏬 <b>Store:</b> ${s.storeName}</div>
-            <div>📦 <b>Confirmed Orders:</b> ${s.confirmedOrders}</div>
-            <div>💰 <b>Verified Revenue:</b> Rs. ${(s.revenue || 0).toLocaleString()}</div>
-            <div>🧾 <b>Payment Slips Verified:</b> ${s.verifiedSlips}</div>
-            <div>🚚 <b>Dispatched Packages:</b> ${s.dispatched}</div>
+            <div style="font-size:1.1rem;font-weight:700;color:var(--accent-emerald);margin-bottom:10px;">📅 EOD Operations Summary (${escapeHtml(s.date)})</div>
+            <div>🏬 <b>Store:</b> ${escapeHtml(s.storeName)}</div>
+            <div>📦 <b>Confirmed Orders:</b> ${escapeHtml(s.confirmedOrders)}</div>
+            <div>💰 <b>Verified Revenue:</b> Rs. ${(Number(s.revenue) || 0).toLocaleString()}</div>
+            <div>🧾 <b>Payment Slips Verified:</b> ${escapeHtml(s.verifiedSlips)}</div>
+            <div>🚚 <b>Dispatched Packages:</b> ${escapeHtml(s.dispatched)}</div>
             <div style="margin-top:10px;color:var(--text-secondary);font-size:0.8rem;border-top:1px dashed var(--border-color);padding-top:8px;">
               System Health: 100% Operational | 20 AI Agents Standing By
             </div>
@@ -14608,15 +14624,15 @@ function openPackingSlipModal(orderId) {
         <div style="text-align:center;font-size:1.2rem;font-weight:900;">*** PACKING SLIP ***</div>
         <div style="text-align:center;font-size:0.8rem;margin-bottom:10px;">OMNISIX DISPATCH SERVICE</div>
         <hr style="border-top:1px dashed #000;"/>
-        <div><b>ORDER ID:</b> ${order.id}</div>
-        <div><b>DATE:</b> ${new Date().toLocaleDateString()}</div>
-        <div><b>CUSTOMER:</b> ${order.customerName}</div>
-        <div><b>PHONE:</b> ${order.customerPhone}</div>
-        <div><b>ADDRESS:</b> ${order.address || 'Colombo Islandwide'}</div>
+        <div><b>ORDER ID:</b> ${escapeHtml(order.id)}</div>
+        <div><b>DATE:</b> ${escapeHtml(new Date().toLocaleDateString())}</div>
+        <div><b>CUSTOMER:</b> ${escapeHtml(order.customerName)}</div>
+        <div><b>PHONE:</b> ${escapeHtml(order.customerPhone)}</div>
+        <div><b>ADDRESS:</b> ${escapeHtml(order.address || 'Colombo Islandwide')}</div>
         <hr style="border-top:1px dashed #000;"/>
-        <div><b>ITEM:</b> ${order.item}</div>
-        <div><b>QTY:</b> ${order.qty || 1}</div>
-        <div><b>AMOUNT:</b> Rs. ${(order.subtotal || 0).toLocaleString()} (COD)</div>
+        <div><b>ITEM:</b> ${escapeHtml(order.item)}</div>
+        <div><b>QTY:</b> ${escapeHtml(order.qty || 1)}</div>
+        <div><b>AMOUNT:</b> Rs. ${(Number(order.subtotal) || 0).toLocaleString()} (COD)</div>
         <hr style="border-top:1px dashed #000;"/>
         <div style="text-align:center;font-size:0.75rem;margin-top:10px;">THANK YOU FOR YOUR ORDER!</div>
       </div>

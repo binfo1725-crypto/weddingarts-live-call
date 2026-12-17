@@ -361,22 +361,68 @@ function registerSaasPowerRoutes(app, deps) {
   // Ensure VAPID keys exist at boot
   try { ensureVapidKeys(db); } catch (_) {}
 
-  // Helper: parse base64 image or data URL
+  // Strict image MIME allowlist + base64 validation to prevent Stored XSS via bank slip uploads
+  const ALLOWED_SLIP_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
+  function normalizeSafeSlipMime(mime, fallback = 'image/jpeg') {
+    const clean = String(mime || '').split(';')[0].trim().toLowerCase();
+    if (ALLOWED_SLIP_MIMES.has(clean)) return clean === 'image/jpg' ? 'image/jpeg' : clean;
+    const fb = String(fallback || '').split(';')[0].trim().toLowerCase();
+    if (ALLOWED_SLIP_MIMES.has(fb)) return fb === 'image/jpg' ? 'image/jpeg' : fb;
+    return null;
+  }
+
+  // Per-IP rate limiter for public /api/subscription/renew-expired (prevents brute-force & AI/WhatsApp spam)
+  const renewExpiredRateBuckets = new Map();
+  const RENEW_WINDOW_MS = 15 * 60 * 1000;
+  const RENEW_MAX_REQS = 10;
+  function renewExpiredRateLimit(req, res, next) {
+    const now = Date.now();
+    if (renewExpiredRateBuckets.size > 500) {
+      for (const [ipKey, entry] of renewExpiredRateBuckets.entries()) {
+        if (!entry || entry.resetAt <= now) renewExpiredRateBuckets.delete(ipKey);
+      }
+    }
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    let bucket = renewExpiredRateBuckets.get(ip);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + RENEW_WINDOW_MS };
+    }
+    bucket.count += 1;
+    renewExpiredRateBuckets.set(ip, bucket);
+    if (bucket.count > RENEW_MAX_REQS) {
+      const retrySec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retrySec));
+      return res.status(429).json({ ok: false, error: 'Too many renewal attempts. Please wait 15 minutes and try again.' });
+    }
+    return next();
+  }
+
+  // Helper: parse base64 image or data URL (strict MIME + strict base64 characters)
   function parseSlipDataUrl(rawSlip, fallbackMime = 'image/jpeg') {
     if (!rawSlip || typeof rawSlip !== 'string') return null;
     const trimmed = rawSlip.trim();
-    const m = /^data:([^;]+);base64,(.+)$/s.exec(trimmed);
+    const m = /^data:([^;,]+);base64,(.+)$/s.exec(trimmed);
     if (m) {
+      const safeMime = normalizeSafeSlipMime(m[1], null);
+      if (!safeMime) return null;
+      const cleanB64 = m[2].replace(/\s+/g, '');
+      if (!cleanB64 || !/^[A-Za-z0-9+/=]+$/.test(cleanB64)) return null;
+      const buf = Buffer.from(cleanB64, 'base64');
+      if (buf.length < 32) return null;
       return {
-        mimeType: m[1].trim(),
-        base64: m[2].trim(),
-        buffer: Buffer.from(m[2].trim(), 'base64')
+        mimeType: safeMime,
+        base64: cleanB64,
+        buffer: buf
       };
     }
     try {
-      const buf = Buffer.from(trimmed, 'base64');
+      const safeMime = normalizeSafeSlipMime(fallbackMime, 'image/jpeg');
+      if (!safeMime) return null;
+      const cleanB64 = trimmed.replace(/\s+/g, '');
+      if (!cleanB64 || !/^[A-Za-z0-9+/=]+$/.test(cleanB64)) return null;
+      const buf = Buffer.from(cleanB64, 'base64');
       if (buf.length < 32) return null;
-      return { mimeType: fallbackMime || 'image/jpeg', base64: trimmed, buffer: buf };
+      return { mimeType: safeMime, base64: cleanB64, buffer: buf };
     } catch (_) {
       return null;
     }
@@ -426,7 +472,7 @@ function registerSaasPowerRoutes(app, deps) {
   });
 
   // Public/Semi-Authenticated Renewal Endpoint for Expired Licenses or Portal Login Screen
-  app.post('/api/subscription/renew-expired', async (req, res) => {
+  app.post('/api/subscription/renew-expired', renewExpiredRateLimit, async (req, res) => {
     try {
       const { licenseKey, username, password, planId = 'pro', durationDays = 30, clientPhone = '', notes = '', slipDataUrl = '', slipMimeType = '' } = req.body || {};
       if (!db.SUBSCRIPTION_PLANS[planId]) {
@@ -525,11 +571,16 @@ function registerSaasPowerRoutes(app, deps) {
     if (!found || !found.slipBase64) {
       return res.status(404).json({ ok: false, error: 'No bank slip attached to this request' });
     }
+    const safeMime = normalizeSafeSlipMime(found.slipMimeType, 'image/jpeg') || 'image/jpeg';
+    const safeB64 = String(found.slipBase64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
+    if (!safeB64) {
+      return res.status(404).json({ ok: false, error: 'Invalid bank slip data' });
+    }
     res.json({
       ok: true,
       id: found.id,
-      slipMimeType: found.slipMimeType || 'image/jpeg',
-      slipDataUrl: `data:${found.slipMimeType || 'image/jpeg'};base64,${found.slipBase64}`,
+      slipMimeType: safeMime,
+      slipDataUrl: `data:${safeMime};base64,${safeB64}`,
       visionVerification: found.visionVerification || null
     });
   });

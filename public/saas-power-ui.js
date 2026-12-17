@@ -222,10 +222,27 @@
         toast(data?.error || 'Slip not available', 'error');
         return;
       }
+      const safeDataUrl = String(data.slipDataUrl || '').trim();
+      if (!/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(safeDataUrl)) {
+        toast('Invalid or unsafe bank slip image format', 'error');
+        return;
+      }
       const win = window.open('', '_blank', 'width=640,height=780');
       if (win) {
-        win.document.write(`<!DOCTYPE html><html><head><title>Bank Slip ${escHtml(reqId)}</title></head><body style="margin:0;background:#09090b;color:#fff;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;padding:16px;"><h3 style="margin:0 0 12px;">Bank Transfer Receipt (${escHtml(reqId)})</h3><img src="${data.slipDataUrl}" style="max-width:100%;border-radius:10px;border:1px solid #27272a;" /></body></html>`);
-        win.document.close();
+        try { win.opener = null; } catch (_) {}
+        const doc = win.document;
+        doc.title = `Bank Slip ${String(reqId || '')}`;
+        doc.body.setAttribute('style', 'margin:0;background:#09090b;color:#fff;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;padding:16px;');
+        doc.body.textContent = '';
+        const h3 = doc.createElement('h3');
+        h3.style.margin = '0 0 12px';
+        h3.textContent = `Bank Transfer Receipt (${String(reqId || '')})`;
+        const img = doc.createElement('img');
+        img.src = safeDataUrl;
+        img.alt = 'Bank Transfer Receipt';
+        img.setAttribute('style', 'max-width:100%;border-radius:10px;border:1px solid #27272a;');
+        doc.body.appendChild(h3);
+        doc.body.appendChild(img);
       }
     } catch (e) {
       toast('Error opening slip: ' + e.message, 'error');

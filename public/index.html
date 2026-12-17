@@ -944,8 +944,17 @@ const CUSTOMER_NAME = decodeURIComponent(params.get('n') || 'Customer');
 const STORE_NAME = decodeURIComponent(params.get('store') || 'WEDDING ARTS');
 const VOICE_NAME = decodeURIComponent(params.get('v') || 'Leda');
 
-// Set Brand & Labels
-document.getElementById('store-name-label').innerHTML = `${STORE_NAME.toUpperCase().split(' ')[0]} <span>${STORE_NAME.toUpperCase().split(' ').slice(1).join(' ') || 'AI'}</span>`;
+// Set Brand & Labels (XSS-safe DOM construction)
+const storeLabelEl = document.getElementById('store-name-label');
+if (storeLabelEl) {
+  const storeParts = STORE_NAME.toUpperCase().split(' ').filter(Boolean);
+  const firstWord = storeParts[0] || 'OMNISIX';
+  const restWords = storeParts.slice(1).join(' ') || 'AI';
+  storeLabelEl.textContent = `${firstWord} `;
+  const spanEl = document.createElement('span');
+  spanEl.textContent = restWords;
+  storeLabelEl.appendChild(spanEl);
+}
 document.getElementById('customer-label').textContent = `👤 ${CUSTOMER_NAME}`;
 const engTextEl = document.getElementById('engine-voice-text');
 if (engTextEl) engTextEl.textContent = `Gemini 2.5 Live · ${VOICE_NAME} Voice`;

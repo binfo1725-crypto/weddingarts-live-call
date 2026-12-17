@@ -118,7 +118,8 @@ const {
   verifyMediaToken,
   generateTotpSecret,
   buildTotpOtpAuthUri,
-  verifyTotpCode
+  verifyTotpCode,
+  validatePublicHttpsUrl
 } = require('./securityHardening.js');
 const commerce = require('./commerceIntegrations.js');
 const {
@@ -417,7 +418,7 @@ app.use((req, res, next) => {
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=()');
-  res.setHeader('Content-Security-Policy', "default-src 'self' https: data: blob: 'unsafe-inline' wss:; font-src 'self' https: data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; media-src 'self' https: data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self';");
+  res.setHeader('Content-Security-Policy', "default-src 'self' https: data: blob: 'unsafe-inline' wss:; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https: data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; media-src 'self' https: data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';");
   if (req.path.startsWith('/api/')) {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
     res.setHeader('Pragma', 'no-cache');
@@ -3115,6 +3116,8 @@ app.post('/api/webhook/courier', async (req, res) => {
       }
     } else if (!isAdminReq(req) && !isTenantReq(req)) {
       return res.status(401).json({ ok: false, error: 'Configure Courier Webhook Secret or authenticate.' });
+    } else if (!isOwnedByCaller(req, order)) {
+      return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant order access denied.' });
     }
 
     const updated = db.updateOrderStatus(order.id, status || 'Dispatched', trackingNumber || order.trackingNumber);
@@ -3513,19 +3516,29 @@ app.get('/api/export/courier-waybill.csv', requireSessionAuth, (req, res) => {
 app.post('/api/webhook/google-sheets', async (req, res) => {
   try {
     const { orderId, status, trackingNumber, secret } = req.body || {};
-    const settings = db.getSettings();
-    const expectedSecret = (settings.googleSheets && settings.googleSheets.secret) || process.env.GOOGLE_SHEETS_SECRET || '';
+    if (!orderId) {
+      return res.status(400).json({ ok: false, error: 'orderId is required' });
+    }
+    const existingOrder = (db.data.orders || []).find(o => o && o.id === orderId);
+    if (!existingOrder) {
+      return res.status(404).json({ ok: false, error: 'Order not found in database' });
+    }
+    const tenantSettings = existingOrder.businessId ? db.getTenantSettings(existingOrder.businessId) : null;
+    const globalSettings = db.getSettings();
+    const expectedSecret = (tenantSettings && tenantSettings.googleSheets && tenantSettings.googleSheets.secret)
+      || (globalSettings.googleSheets && globalSettings.googleSheets.secret)
+      || process.env.GOOGLE_SHEETS_SECRET
+      || '';
     if (expectedSecret) {
-      const a = Buffer.from(String(secret || ''));
+      const a = Buffer.from(String(secret || req.headers['x-sheets-secret'] || ''));
       const b = Buffer.from(String(expectedSecret));
       if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
         return res.status(403).json({ ok: false, error: 'Unauthorized secret token' });
       }
     } else if (!isAdminReq(req) && !isTenantReq(req)) {
       return res.status(401).json({ ok: false, error: 'Unauthorized: Configure Google Sheets webhook secret or authenticate.' });
-    }
-    if (!orderId) {
-      return res.status(400).json({ ok: false, error: 'orderId is required' });
+    } else if (!isOwnedByCaller(req, existingOrder)) {
+      return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant order access denied.' });
     }
     const order = db.updateOrderStatus(orderId, status || 'Confirmed', trackingNumber);
     if (!order) {
@@ -3540,7 +3553,8 @@ app.post('/api/webhook/google-sheets', async (req, res) => {
         (trackingNumber ? `🚚 කුරියර් Tracking අංකය: *${trackingNumber}*\n` : '') +
         `📍 ලැබිය යුතු ලිපිනය: ${order.address || 'Standard Delivery'}\n\n` +
         `_දින 2-3ක් ඇතුළත කුරියර් නිලධාරියා ඔබව අමතා පාර්සලය භාරදෙනු ඇත. අප හා සම්බන්ධ වූවාට ස්තූතියි!_ 🙏✨`;
-      waEngine.sendTextMessage(order.customerPhone, trackMsg).catch(() => {});
+      const waAccId = order.businessId ? `wa_${order.businessId}` : 'default';
+      waEngine.sendTextMessage(order.customerPhone, trackMsg, waAccId, { businessId: order.businessId }).catch(() => {});
     }
 
     console.log(`[google-sheets-sync] ✅ Updated Order #${orderId} -> ${status} (Tracking: ${trackingNumber || 'N/A'})`);
@@ -3552,21 +3566,28 @@ app.post('/api/webhook/google-sheets', async (req, res) => {
 
 app.post('/api/google-sheets/test-sync', requireSessionAuth, async (req, res) => {
   try {
-    const settings = db.getSettings();
+    const bId = resolveReqBusinessId(req);
+    const settings = (bId && db.getTenantSettings(bId)) || db.getSettings();
     const webhookUrl = req.body.webhookUrl || settings.googleSheets?.webhookUrl;
     if (!webhookUrl) {
       return res.status(400).json({ ok: false, error: 'Webhook URL not configured' });
     }
+    const urlCheck = validatePublicHttpsUrl(webhookUrl);
+    if (!urlCheck.valid) {
+      return res.status(400).json({ ok: false, error: `Unsafe webhook URL blocked: ${urlCheck.error}` });
+    }
+    const targetBiz = (bId && db.getBusiness(bId)) || db.getActiveBusiness();
     const testPayload = {
       event: 'test_connection',
       timestamp: new Date().toISOString(),
-      store: db.getActiveBusiness().name,
+      store: targetBiz ? targetBiz.name : 'OmniSix Store',
       message: 'OmniSix AI 2-Way Google Sheets Sync Connected Successfully!'
     };
-    const response = await fetch(webhookUrl, {
+    const response = await fetch(urlCheck.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(testPayload),
+      redirect: 'manual',
       signal: AbortSignal.timeout(8000)
     });
     res.json({ ok: true, status: response.status, statusText: response.statusText });
@@ -4564,9 +4585,10 @@ app.delete('/api/gemini/keys/:keyId', requireSessionAuth, (req, res) => {
   });
 });
 
-// Legacy single-key verification endpoint (now safely merges into store pool!)
-app.post('/api/gemini/verify-key', geminiVerifyLimiter, async (req, res) => {
+// Legacy single-key verification endpoint (now authenticated + safely merges into store pool!)
+app.post('/api/gemini/verify-key', requireSessionAuth, geminiVerifyLimiter, async (req, res) => {
   try {
+  if (!isStaffAllowedToManageKeys(req, res)) return;
   const { apiKey } = req.body || {};
   const keyToTest = (apiKey || '').trim();
   if (!keyToTest || keyToTest.length < 15) {
@@ -5272,8 +5294,7 @@ app.get('/api/webhook/meta', (req, res) => {
   const settings = db.getSettings();
   const validTokens = new Set([
     settings?.metaCloudApi?.verifyToken,
-    process.env.META_VERIFY_TOKEN,
-    'omnisix_meta_verify_2026'
+    process.env.META_VERIFY_TOKEN
   ].filter(v => typeof v === 'string' && v.trim().length > 0).map(v => v.trim()));
 
   for (const biz of (db.getAllBusinesses() || [])) {
@@ -5285,7 +5306,7 @@ app.get('/api/webhook/meta', (req, res) => {
 
   if (mode === 'subscribe' && token && validTokens.has(token)) {
     console.log('[meta-webhook] ✅ Meta Webhook verified successfully!');
-    return res.status(200).send(challenge);
+    return res.type('text/plain').status(200).send(String(challenge || ''));
   }
   return res.sendStatus(403);
 });
@@ -6491,7 +6512,26 @@ app.all('/api/qr/rest/send_message', async (req, res) => {
     });
   }
 
-  const payload = req.method === 'GET' ? req.query : req.body;
+  const rawPayload = req.method === 'GET' ? req.query : (req.body || {});
+  const payload = { ...rawPayload };
+
+  // Enforce strict tenant isolation on target WhatsApp accountId
+  const callerScopedBizId = (apiKey && apiKey.businessId && apiKey.businessId !== 'all')
+    ? apiKey.businessId
+    : (!isAdminReq(req) && isTenantReq(req) ? resolveReqBusinessId(req) : null);
+  if (callerScopedBizId) {
+    const expectedPrefix = `wa_${callerScopedBizId}`;
+    const reqAccId = String(payload.accountId || '').trim();
+    if (!reqAccId) {
+      payload.accountId = expectedPrefix;
+    } else if (reqAccId !== expectedPrefix && !reqAccId.startsWith(`${expectedPrefix}_`)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Forbidden: Cross-tenant WhatsApp account access denied.'
+      });
+    }
+  }
+
   const result = await waEngine.sendRestMessage(payload);
   if (result.ok) {
     res.json({ ok: true, result });
@@ -6704,6 +6744,13 @@ app.post('/api/session', sessionApiLimiter, (req, res) => {
     : CALL_SERVER_URL;
 
   const id = String(sessionId).slice(0, 100);
+  const existingSess = sessions.get(id);
+  if (existingSess && existingSess.browserWs && existingSess.browserWs.readyState === WebSocket.OPEN && !isAdminReq(req)) {
+    const callerBiz = isTenantReq(req) ? resolveReqBusinessId(req) : null;
+    if (!callerBiz || callerBiz !== existingSess.businessId) {
+      return res.status(409).json({ ok: false, error: 'Session ID is currently active.' });
+    }
+  }
   sessions.set(id, {
     businessId: activeBiz.id,
     browserWs: null,
@@ -6794,7 +6841,12 @@ wss.on('error', (err) => {
 
 // Enterprise plan gating middleware for WebSocket
 function checkEnterprisePlanForWS(req) {
-  const bId = req.query && req.query.s ? null : resolveReqBusinessId(req);
+  let sessionParam = null;
+  try {
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    sessionParam = parsedUrl.searchParams.get('s');
+  } catch (_) {}
+  const bId = sessionParam ? null : resolveReqBusinessId(req);
   if (bId) {
     const activeBiz = db.getBusiness(bId) || db.getActiveBusiness();
     const plan = db.SUBSCRIPTION_PLANS[activeBiz.subscriptionPlan] || db.SUBSCRIPTION_PLANS.enterprise;
@@ -6836,6 +6888,16 @@ onAiLog((evt) => {
 const anActiveSessions = new Set();
 
 wss.on('connection', (browserWs, req) => {
+  // Enforce exact-origin WebSocket protection against cross-site WebSocket hijacking (CSWSH)
+  const wsOrigin = req.headers && req.headers.origin;
+  if (wsOrigin) {
+    const originCheck = isAllowedCorsOrigin(wsOrigin, req.headers.host);
+    if (!originCheck.allowed) {
+      browserWs.close(1008, 'Origin not allowed');
+      return;
+    }
+  }
+
   // Enterprise plan gating for voice/call WebSocket connections
   if (!checkEnterprisePlanForWS(req)) {
     browserWs.close(4003, 'Enterprise plan required for voice calls');
