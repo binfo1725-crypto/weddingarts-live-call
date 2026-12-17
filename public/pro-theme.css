@@ -826,27 +826,121 @@ html[data-pro-theme="light"] *::-webkit-scrollbar-thumb:hover {
   /* Single-row Crisp Top Navbar & No-Duplicate Sidebar Header on Desktop */
   header.navbar,
   #admin-header {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: 100vw !important;
     flex-wrap: nowrap !important;
     height: 56px !important;
     min-height: 56px !important;
     max-height: 56px !important;
-    padding: 0 18px !important;
-    gap: 10px !important;
+    padding: 0 14px !important;
+    gap: 8px !important;
   }
 
   header.navbar .nav-left,
-  header.navbar .nav-right,
-  #admin-header .nav-left,
-  #admin-header .nav-right {
+  #admin-header .nav-left {
     display: flex !important;
+    flex: 1 1 auto !important;
     flex-wrap: nowrap !important;
     align-items: center !important;
-    gap: 8px !important;
+    gap: 6px !important;
     min-width: 0 !important;
+    overflow: hidden !important;
+  }
+
+  header.navbar .nav-right,
+  #admin-header .nav-right {
+    display: flex !important;
+    flex: 0 0 auto !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    min-width: 0 !important;
+    margin-left: auto !important;
+  }
+
+  header.navbar .whatzi-nav-icon-btn,
+  header.navbar .nav-more-btn,
+  #admin-header .whatzi-nav-icon-btn,
+  #admin-header .nav-more-btn {
+    flex: 0 0 auto !important;
+    flex-shrink: 0 !important;
+    min-width: 34px !important;
+    width: 34px !important;
+    height: 34px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 !important;
+  }
+
+  header.navbar .biz-switcher-wrap,
+  #admin-header .biz-switcher-wrap {
+    min-width: 0 !important;
+    flex-shrink: 1 !important;
+  }
+
+  header.navbar .biz-select,
+  #admin-header .biz-select {
+    max-width: 180px !important;
+    min-width: 90px !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
   }
 
   .sidebar .whatzi-sidebar-brand {
     display: none !important;
+  }
+}
+
+/* Prevent right-edge Logout clipping on split-screen / medium desktop widths */
+@media (min-width: 992px) and (max-width: 1480px) {
+  header.navbar .whatzi-breadcrumb,
+  #admin-header .whatzi-breadcrumb {
+    display: none !important;
+  }
+
+  header.navbar .biz-switcher-wrap,
+  #admin-header .biz-switcher-wrap {
+    margin-left: 4px !important;
+  }
+
+  header.navbar .biz-switcher-wrap label,
+  #admin-header .biz-switcher-wrap label {
+    display: none !important;
+  }
+
+  header.navbar .biz-select,
+  #admin-header .biz-select {
+    max-width: 145px !important;
+  }
+
+  #omnisix-nav-live-clock .omnisix-nav-clock-date {
+    display: none !important;
+  }
+}
+
+@media (min-width: 992px) and (max-width: 1180px) {
+  header.navbar,
+  #admin-header {
+    padding: 0 10px !important;
+    gap: 6px !important;
+  }
+
+  header.navbar .nav-right,
+  #admin-header .nav-right {
+    gap: 5px !important;
+  }
+
+  #nav-cloud-live-pill,
+  #omnisix-nav-live-clock {
+    display: none !important;
+  }
+
+  header.navbar .biz-select,
+  #admin-header .biz-select {
+    max-width: 125px !important;
   }
 }
 
