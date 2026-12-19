@@ -8691,6 +8691,11 @@ function collectSystemHealthSnapshot() {
     if (until <= now) geminiHealthyKeys += 1;
   }
   const geminiTotalKeys = poolKeys.size;
+  const waHealth = (waEngine && typeof waEngine.getHealthMetrics === 'function')
+    ? waEngine.getHealthMetrics()
+    : null;
+  const waStallDetected = Boolean(waHealth && (waHealth.semaphoreTimeouts > 0 || waHealth.watchdogReconnects > 0));
+  const waDecryptSpike = Boolean(waHealth && waHealth.ciphertextStubs >= 10);
   return {
     ok: true,
     uptimeSec: Math.round(process.uptime()),
@@ -8702,7 +8707,10 @@ function collectSystemHealthSnapshot() {
     geminiTotalKeys,
     geminiHealthyKeys,
     highMemory: memoryRssMb > 1500,
-    allGeminiCooledDown: geminiTotalKeys > 0 && geminiHealthyKeys === 0
+    allGeminiCooledDown: geminiTotalKeys > 0 && geminiHealthyKeys === 0,
+    waStallDetected,
+    waDecryptSpike,
+    ...(waHealth ? { waHealth } : {})
   };
 }
 
@@ -8752,11 +8760,13 @@ async function runSystemHealthCheck() {
   const snap = collectSystemHealthSnapshot();
   const alertPhone = process.env.ADMIN_ALERT_PHONE ? String(process.env.ADMIN_ALERT_PHONE).replace(/\D/g, '') : '';
   const now = Date.now();
-  if ((snap.highMemory || snap.allGeminiCooledDown) && alertPhone.length >= 9 && (now - _lastAdminHealthAlertAt) >= 2 * 60 * 60 * 1000) {
+  if ((snap.highMemory || snap.allGeminiCooledDown || snap.waStallDetected || snap.waDecryptSpike) && alertPhone.length >= 9 && (now - _lastAdminHealthAlertAt) >= 2 * 60 * 60 * 1000) {
     _lastAdminHealthAlertAt = now;
     const issues = [];
     if (snap.highMemory) issues.push(`High RAM: ${snap.memoryRssMb}MB`);
     if (snap.allGeminiCooledDown) issues.push(`All ${snap.geminiTotalKeys} Gemini keys in cooldown`);
+    if (snap.waStallDetected && snap.waHealth) issues.push(`WA stall/recovery (timeouts=${snap.waHealth.semaphoreTimeouts}, reconnects=${snap.waHealth.watchdogReconnects})`);
+    if (snap.waDecryptSpike && snap.waHealth) issues.push(`High CIPHERTEXT stubs: ${snap.waHealth.ciphertextStubs}`);
     if (waEngine && typeof waEngine.sendTextMessage === 'function') {
       await waEngine.sendTextMessage(
         alertPhone,
