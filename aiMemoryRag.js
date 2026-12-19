@@ -31,7 +31,7 @@ function buildCustomerMemoryProfile(db, businessId, customerPhone, chat = null) 
   const lastAddress = (orders.find(o => o.address && String(o.address).trim().length > 4)?.address || '').trim();
   const latestOrder = orders[0] || null;
 
-  const targetChat = chat || (db && typeof db.getChat === 'function' ? db.getChat(customerPhone) : null);
+  const targetChat = chat || (db && typeof db.getChat === 'function' ? db.getChat(customerPhone, businessId || null) : null);
   const realName = [
     latestOrder?.customerName,
     targetChat?.customerName

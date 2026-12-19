@@ -3876,7 +3876,7 @@ app.post('/api/products/send-photo', requireSessionAuth, async (req, res) => {
       : [prod.imageUrl].filter(Boolean);
 
     const isTenant = isTenantReq(req);
-    const existingChat = db.getChat(phone);
+    const existingChat = db.getChat(phone, bId);
     const sendTarget = (existingChat && existingChat.remoteJid) ? existingChat.remoteJid : phone;
     const cleanReqAcc = (accountId && (!isTenant || accountId !== 'default')) ? accountId : '';
     const chatAcc = (existingChat && existingChat.accountId && (!isTenant || existingChat.accountId !== 'default')) ? existingChat.accountId : '';
@@ -5464,7 +5464,7 @@ app.post('/api/webhook/meta', async (req, res) => {
           console.log(`[meta-webhook] 📩 Incoming Meta WhatsApp (${targetBiz.name}) from +${from}: "${String(extractedText || '[Audio]').slice(0, 80)}"`);
           const savedIn = db.addChatMessage(from, 'customer', extractedText || '[Voice Note Received]', customerName, from, targetBiz.id, extraMsgData);
 
-          const isMuted = existingChat && existingChat.aiMuted && Date.now() < (existingChat.aiMuteUntil || 0);
+          const isMuted = existingChat && existingChat.aiMuted && Date.now() < (existingChat.aiMuteUntil || Infinity);
           if (!isMuted) {
             const history = ((savedIn && savedIn.chat && savedIn.chat.messages) || [])
               .slice(0, -1)
@@ -8322,6 +8322,7 @@ async function sendWhatsAppOrderConfirmation(token, phoneId, toPhone, order, sto
         type: 'text',
         text: { body: msg },
       }),
+      signal: AbortSignal.timeout(12000),
     });
     console.log(`[whatsapp] Order confirmation sent to ${phone}`);
   } catch (e) {

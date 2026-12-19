@@ -58,6 +58,7 @@ async function runFfmpeg(inputBuffer, args, timeoutMs = 25000) {
           resolve(null);
         }
       }, timeoutMs);
+      if (timer.unref) timer.unref();
 
       proc.stdout.on('data', d => chunks.push(d));
       proc.stderr.on('data', d => errChunks.push(d));

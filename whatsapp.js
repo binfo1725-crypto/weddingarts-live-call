@@ -109,6 +109,25 @@ class SimpleTtlCache {
   }
 }
 
+// ─── Bounded Timeout Helper (prevents permanent hangs in queues/watchdogs) ────
+function withTimeout(promise, timeoutMs, label = 'operation') {
+  const ms = Number(timeoutMs) || 0;
+  if (ms <= 0) return Promise.resolve(promise);
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    if (timer && timer.unref) timer.unref();
+  });
+  return Promise.race([
+    Promise.resolve(promise),
+    timeoutPromise
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 // ─── Bounded Concurrency Semaphore (High-Load 1,000+ msg/hr Anti-OOM) ────────
 class AsyncSemaphore {
   constructor(maxConcurrent = 6) {
@@ -116,19 +135,44 @@ class AsyncSemaphore {
     this.active = 0;
     this.queue = [];
   }
-  async run(fn) {
+  async run(fn, timeoutMs = 0) {
     if (this.active >= this.max) {
       await new Promise(resolve => this.queue.push(resolve));
     }
     this.active += 1;
-    try {
-      return await fn();
-    } finally {
-      this.active -= 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.active = Math.max(0, this.active - 1);
       if (this.queue.length > 0) {
         const next = this.queue.shift();
         if (typeof next === 'function') next();
       }
+    };
+    const ms = Number(timeoutMs) || 0;
+    if (ms <= 0) {
+      try {
+        return await fn();
+      } finally {
+        release();
+      }
+    }
+    let timer = null;
+    try {
+      return await new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+          release();
+          reject(new Error(`Semaphore task timed out after ${ms}ms`));
+        }, ms);
+        if (timer && timer.unref) timer.unref();
+        Promise.resolve()
+          .then(() => fn())
+          .then(resolve, reject);
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+      release();
     }
   }
 }
@@ -220,8 +264,11 @@ class WhatsAppAccountSession {
     this.msgRetryCounterCache = new SimpleTtlCache({ ttlMs: 15 * 60 * 1000, maxSize: 2500 });
     this.userDevicesCache = new SimpleTtlCache({ ttlMs: 5 * 60 * 1000, maxSize: 2500 });
     this._outboundQueue = Promise.resolve();
+    this._outboundQueueEpoch = 0;
     this._lastOutboundSentAt = 0;
     this._healthTimer = null;
+    this._healthRunning = false;
+    this._watchdogFailCount = 0;
     this._cloudBackupFirstQueuedAt = 0;
     this._reconnectTimer = null;
     this._stableResetTimer = null;
@@ -307,7 +354,8 @@ class WhatsAppAccountSession {
   _startHealthWatchdog() {
     if (this._healthTimer) return;
     this._healthTimer = setInterval(async () => {
-      if (this.isDestroyed) return;
+      if (this.isDestroyed || this._healthRunning) return;
+      this._healthRunning = true;
       const now = Date.now();
       try {
         // Recover stuck startup lock (> 90s)
@@ -334,15 +382,37 @@ class WhatsAppAccountSession {
           if ((now - (this._lastKeepAliveAt || 0)) >= 5 * 60 * 1000) {
             this._lastKeepAliveAt = now;
             if (this.sock && typeof this.sock.sendPresenceUpdate === 'function') {
-              await this.sock.sendPresenceUpdate('unavailable').catch(() => {});
+              try {
+                await withTimeout(this.sock.sendPresenceUpdate('unavailable'), 10000, 'presence-keepalive');
+                this._watchdogFailCount = 0;
+              } catch (kaErr) {
+                this._watchdogFailCount = (this._watchdogFailCount || 0) + 1;
+                console.warn(`[whatsapp-acc:${this.id}] ⚠️ Keep-alive failure (${this._watchdogFailCount}/3): ${kaErr.message}`);
+              }
             }
           }
           // Proactively top up Signal Pre-Keys every 10 mins so new contacts NEVER stall after hours of runtime
           if ((now - (this._lastPreKeyCheckAt || 0)) >= 10 * 60 * 1000) {
             this._lastPreKeyCheckAt = now;
             if (this.sock && typeof this.sock.uploadPreKeysToServerIfRequired === 'function') {
-              await this.sock.uploadPreKeysToServerIfRequired().catch(() => {});
+              try {
+                await withTimeout(this.sock.uploadPreKeysToServerIfRequired(), 25000, 'prekey-check');
+                this._watchdogFailCount = 0;
+              } catch (pkErr) {
+                this._watchdogFailCount = (this._watchdogFailCount || 0) + 1;
+                console.warn(`[whatsapp-acc:${this.id}] ⚠️ Pre-key check failure (${this._watchdogFailCount}/3): ${pkErr.message}`);
+              }
             }
+          }
+          // Self-heal unresponsive sockets after 3 consecutive keep-alive/pre-key failures
+          if ((this._watchdogFailCount || 0) >= 3) {
+            console.warn(`[whatsapp-acc:${this.id}] ⚠️ Socket unresponsive after ${this._watchdogFailCount} watchdog failures — reconnecting cleanly...`);
+            this._watchdogFailCount = 0;
+            this.connected = false;
+            this.statusText = 'Reconnecting unresponsive session...';
+            this.syncDb();
+            this.isStarting = false;
+            this._scheduleReconnect(1500, 'watchdog-unresponsive');
           }
           return;
         }
@@ -353,13 +423,19 @@ class WhatsAppAccountSession {
             this._scheduleReconnect(2000, 'watchdog-revive');
           }
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        this._healthRunning = false;
+      }
     }, 45 * 1000);
     if (this._healthTimer.unref) this._healthTimer.unref();
   }
 
   cleanupSocket() {
     this._cancelReconnectTimer();
+    this._outboundQueueEpoch = (this._outboundQueueEpoch || 0) + 1;
+    this._outboundQueue = Promise.resolve();
+    this._watchdogFailCount = 0;
     if (this.sock) {
       try {
         if (this.sock.ev) {
@@ -387,6 +463,8 @@ class WhatsAppAccountSession {
     try { this.msgRetryCounterCache.destroy(); } catch (_) {}
     try { this.userDevicesCache.destroy(); } catch (_) {}
     this.recentMessages.clear();
+    if (this._msgBatchBuffer) this._msgBatchBuffer.clear();
+    if (this._lastInboundAtBySender) this._lastInboundAtBySender.clear();
   }
 
   async start() {
@@ -561,8 +639,11 @@ class WhatsAppAccountSession {
 
           this.connected = true;
           this.reconnectAttempts = 0;
+          this._watchdogFailCount = 0;
           this._lastConnectedAt = Date.now();
           this._lastKeepAliveAt = Date.now();
+          this._lastPreKeyCheckAt = Date.now();
+          try { this.userDevicesCache.flushAll(); } catch (_) {}
           this.qrDataUrl = null;
           this.rawQr = null;
 
@@ -665,11 +746,12 @@ class WhatsAppAccountSession {
 
       this._rememberMessage(msg.key, msg.message);
 
-      // WhatsApp Message Deduplication (only drops already-processed decrypted messages)
+      // WhatsApp Message Deduplication (only drops already-processed or currently in-flight decrypted messages)
       const msgId = msg.key?.id;
-      if (msgId && this.manager && this.manager.isMessageProcessed(msgId)) {
+      if (msgId && this.manager && (this.manager.isMessageProcessed(msgId) || this.manager.isMessageInFlight(msgId))) {
         return;
       }
+      if (msgId && this.manager) this.manager.markMessageInFlight(msgId);
 
       // Unwrap ephemeral / disappearing / viewOnce / edited / documentWithCaption wrappers (Baileys v7)
       const unwrappedMsg = (typeof normalizeMessageContent === 'function' ? normalizeMessageContent(msg.message) : msg.message) || msg.message || {};
@@ -706,11 +788,15 @@ class WhatsAppAccountSession {
             if (isImage) {
               console.log(`[whatsapp-acc:${this.id}] 📷 Received WhatsApp Image from ${remoteJid}`);
               try {
-                const imgBuffer = await downloadMediaMessage(
-                  mediaMsgObj,
-                  'buffer',
-                  {},
-                  { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                const imgBuffer = await withTimeout(
+                  downloadMediaMessage(
+                    mediaMsgObj,
+                    'buffer',
+                    {},
+                    { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                  ),
+                  20000,
+                  'wa-downloadImage'
                 );
                 if (imgBuffer) {
                   if (imgBuffer.length <= 580 * 1024) {
@@ -751,11 +837,15 @@ class WhatsAppAccountSession {
             if (isVoiceNote) {
               console.log(`[whatsapp-acc:${this.id}] 🎙️ Received WhatsApp Voice Note (${audioMsg.seconds || 0}s) from ${remoteJid}`);
               try {
-                const buffer = await downloadMediaMessage(
-                  mediaMsgObj,
-                  'buffer',
-                  {},
-                  { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                const buffer = await withTimeout(
+                  downloadMediaMessage(
+                    mediaMsgObj,
+                    'buffer',
+                    {},
+                    { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                  ),
+                  20000,
+                  'wa-downloadAudio'
                 );
                 console.log(`[whatsapp-acc:${this.id}] 🎙️ Downloaded voice buffer: ${buffer ? buffer.length : 0} bytes (${audioMsg.mimetype || 'audio/ogg'})`);
                 if (buffer && buffer.length > 0) {
@@ -800,11 +890,15 @@ class WhatsAppAccountSession {
             if (isDocument) {
               console.log(`[whatsapp-acc:${this.id}] 📄 Received WhatsApp Document "${docFileName}" (${docMsg.mimetype || 'application/pdf'}) from ${remoteJid}`);
               try {
-                const docBuffer = await downloadMediaMessage(
-                  mediaMsgObj,
-                  'buffer',
-                  {},
-                  { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                const docBuffer = await withTimeout(
+                  downloadMediaMessage(
+                    mediaMsgObj,
+                    'buffer',
+                    {},
+                    { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                  ),
+                  20000,
+                  'wa-downloadDoc'
                 );
                 if (docBuffer && docBuffer.length > 0 && docBuffer.length <= 6 * 1024 * 1024) {
                   const activeBizD = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
@@ -879,11 +973,15 @@ class WhatsAppAccountSession {
             if (isVideo) {
               console.log(`[whatsapp-acc:${this.id}] 🎬 Received WhatsApp Video (${vidMsg.seconds || 0}s) from ${remoteJid}`);
               try {
-                const vidBuffer = await downloadMediaMessage(
-                  mediaMsgObj,
-                  'buffer',
-                  {},
-                  { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                const vidBuffer = await withTimeout(
+                  downloadMediaMessage(
+                    mediaMsgObj,
+                    'buffer',
+                    {},
+                    { logger: pino({ level: 'silent' }), reuploadRequest: this.sock.updateMediaMessage }
+                  ),
+                  25000,
+                  'wa-downloadVideo'
                 );
                 if (vidBuffer && vidBuffer.length > 0 && vidBuffer.length <= 12 * 1024 * 1024 && this.manager.videoAnalyzeHandler) {
                   const activeBizVid = (this.businessId && (db.getBusiness(this.businessId) || db.getAllBusinesses().find(b => b.id === this.businessId))) || db.getActiveBusiness();
@@ -1494,6 +1592,10 @@ class WhatsAppAccountSession {
             }
     } catch (msgErr) {
       console.error(`[whatsapp-acc:${this.id}] Message handling error:`, msgErr && msgErr.stack ? msgErr.stack : msgErr);
+    } finally {
+      if (msg && msg.key && msg.key.id && this.manager && typeof this.manager.clearMessageInFlight === 'function') {
+        this.manager.clearMessageInFlight(msg.key.id);
+      }
     }
   }
 
@@ -1567,7 +1669,9 @@ class WhatsAppAccountSession {
     if (!target) return '';
     if (target.includes('@')) return target;
     const digitsOnly = target.replace(/\D/g, '');
-    const chat = db.getChat(target) || db.getChat(digitsOnly);
+    const scopedChat = db.getChat(target, this.businessId) || db.getChat(digitsOnly, this.businessId);
+    const legacyChat = !scopedChat ? (db.getChat(target) || db.getChat(digitsOnly)) : null;
+    const chat = scopedChat || (legacyChat && !legacyChat.businessId ? legacyChat : null);
     if (chat && chat.remoteJid) return chat.remoteJid;
     if (digitsOnly.length > 13) return `${digitsOnly}@lid`;
     let clean = digitsOnly;
@@ -1597,7 +1701,11 @@ class WhatsAppAccountSession {
       ? `${cleanDigits}@s.whatsapp.net`
       : '';
     const selfDigits = String(this.phoneNumber || '').replace(/\D/g, '');
-    const savedChat = db.getChat(cleanDigits) || (db.data.chats || []).find(c => c.remoteJid === primaryJid);
+    const scopedSavedChat = db.getChat(cleanDigits, this.businessId);
+    const legacySavedChat = !scopedSavedChat ? db.getChat(cleanDigits) : null;
+    const savedChat = scopedSavedChat ||
+      (legacySavedChat && !legacySavedChat.businessId ? legacySavedChat : null) ||
+      (db.data.chats || []).find(c => c.remoteJid === primaryJid && (!this.businessId || !c.businessId || c.businessId === this.businessId));
 
     const candidates = [];
     const pushCand = (val) => {
@@ -1644,7 +1752,7 @@ class WhatsAppAccountSession {
 
     if (cleanDigits.length >= 9 && cleanDigits.length <= 13 && this.sock && typeof this.sock.onWhatsApp === 'function') {
       try {
-        const lookup = await this.sock.onWhatsApp(cleanDigits);
+        const lookup = await withTimeout(this.sock.onWhatsApp(cleanDigits), 12000, 'wa-onWhatsApp');
         const resolved = Array.isArray(lookup) && lookup[0] && lookup[0].exists !== false ? lookup[0].jid : '';
         if (resolved && !candidates.includes(resolved)) {
           const payload = await payloadBuilder(resolved);
@@ -1662,25 +1770,32 @@ class WhatsAppAccountSession {
     return { ok: false, error: (lastErr && lastErr.message) ? lastErr.message : 'WhatsApp send failed', jid: primaryJid };
   }
 
-  // Serialized per-account outbound queue + automatic Signal session re-assertion retry on new-contact decrypt/MAC issues
-  async _sendMessagePaced(targetJid, payload) {
+  // Serialized per-account outbound queue + per-send timeout + automatic Signal session re-assertion retry
+  async _sendMessagePaced(targetJid, payload, opts = {}) {
     const minGapMs = Math.max(40, Number(process.env.MIN_WA_SEND_GAP_MS) || 80);
+    const sendTimeoutMs = Math.max(1000, Number(opts.timeoutMs || process.env.WA_SEND_TIMEOUT_MS) || 25000);
+    const assertTimeoutMs = Math.max(1000, Number(opts.assertTimeoutMs || process.env.WA_ASSERT_SESSION_TIMEOUT_MS) || 15000);
+    const queuedSock = this.sock;
+    const queuedEpoch = this._outboundQueueEpoch || 0;
     const runSend = async () => {
       if (!this.sock) throw new Error('WhatsApp socket unavailable');
+      if (this.sock !== queuedSock || (this._outboundQueueEpoch || 0) !== queuedEpoch) {
+        throw new Error('WhatsApp socket changed while outbound message was queued');
+      }
       const since = Date.now() - (this._lastOutboundSentAt || 0);
       if (since < minGapMs) {
         await delay(minGapMs - since);
       }
       try {
-        const res = await this.sock.sendMessage(targetJid, payload);
+        const res = await withTimeout(this.sock.sendMessage(targetJid, payload), sendTimeoutMs, 'wa-sendMessage');
         this._lastOutboundSentAt = Date.now();
         return res;
       } catch (err) {
         const msg = String(err?.message || '');
-        if (/session|mac|prekey|timed out|not open/i.test(msg) && this.sock && typeof this.sock.assertSessions === 'function') {
+        if (/session|mac|prekey|timed out|timeout|not open/i.test(msg) && this.sock && typeof this.sock.assertSessions === 'function') {
           try {
-            await this.sock.assertSessions([targetJid], true);
-            const retryRes = await this.sock.sendMessage(targetJid, payload);
+            await withTimeout(this.sock.assertSessions([targetJid], true), assertTimeoutMs, 'wa-assertSessions');
+            const retryRes = await withTimeout(this.sock.sendMessage(targetJid, payload), sendTimeoutMs, 'wa-sendMessage-retry');
             this._lastOutboundSentAt = Date.now();
             return retryRes;
           } catch (retryErr) {
@@ -1943,6 +2058,7 @@ class MultiAccountWhatsAppManager {
   constructor() {
     this.sessions = new Map();
     this.processedMessageIds = new Map(); // Sliding deduplication cache
+    this._inFlightMessageIds = new Set(); // Concurrent duplicate suppression during async media downloads
     this._aiTurnSemaphore = new AsyncSemaphore(Number(process.env.MAX_CONCURRENT_AI_TURNS) || 6);
     this._customerLocks = new Map(); // customerPhone -> Promise tail
     this.aiReplyHandler = null;
@@ -1961,11 +2077,11 @@ class MultiAccountWhatsAppManager {
     if (dedupCleanupTimer.unref) dedupCleanupTimer.unref();
   }
 
-  // Per-customer ordering + bounded global AI concurrency (supports 1,000+ msgs/hr cleanly without OOM)
-  async runWithCapacity(customerKey, fn) {
+  // Per-customer ordering + bounded global AI concurrency (supports 1,000+ msgs/hr cleanly without OOM or permanent hangs)
+  async runWithCapacity(customerKey, fn, timeoutMs = Number(process.env.AI_TURN_TIMEOUT_MS) || 90000) {
     const key = String(customerKey || 'default');
     const prevTail = this._customerLocks.get(key) || Promise.resolve();
-    const taskPromise = prevTail.catch(() => {}).then(() => this._aiTurnSemaphore.run(fn));
+    const taskPromise = prevTail.catch(() => {}).then(() => this._aiTurnSemaphore.run(fn, timeoutMs));
     const trackedTail = taskPromise.catch(() => {});
     this._customerLocks.set(key, trackedTail);
     try {
@@ -1980,6 +2096,25 @@ class MultiAccountWhatsAppManager {
   isMessageProcessed(msgId) {
     if (!msgId) return false;
     return this.processedMessageIds.has(msgId);
+  }
+
+  isMessageInFlight(msgId) {
+    if (!msgId) return false;
+    return this._inFlightMessageIds.has(msgId);
+  }
+
+  markMessageInFlight(msgId) {
+    if (!msgId) return;
+    if (this._inFlightMessageIds.size > 5000) {
+      const first = this._inFlightMessageIds.values().next().value;
+      if (first !== undefined) this._inFlightMessageIds.delete(first);
+    }
+    this._inFlightMessageIds.add(msgId);
+  }
+
+  clearMessageInFlight(msgId) {
+    if (!msgId) return;
+    this._inFlightMessageIds.delete(msgId);
   }
 
   markMessageProcessed(msgId) {
@@ -2392,8 +2527,8 @@ class MultiAccountWhatsAppManager {
       if (!validButtons.length || bodyText.length > 1024) {
         return await this.sendMetaCloudMessage(toPhone, bodyText, cfg);
       }
-      const payload = this.manager && typeof this.manager.buildMetaInteractivePayload === 'function'
-        ? this.manager.buildMetaInteractivePayload(toPhone, bodyText, validButtons)
+      const payload = typeof this.buildMetaInteractivePayload === 'function'
+        ? this.buildMetaInteractivePayload(toPhone, bodyText, validButtons)
         : null;
       if (!payload) {
         return await this.sendMetaCloudMessage(toPhone, bodyText, cfg);
@@ -3190,21 +3325,21 @@ class MultiAccountWhatsAppManager {
         case 'video':
           if (session.sock) {
             const jid = session.resolveJid(to);
-            await session.sock.sendMessage(jid, { video: { url: videoUrl }, caption: caption || text });
+            await session._sendMessagePaced(jid, { video: { url: videoUrl }, caption: caption || text });
             return { ok: true };
           }
           break;
         case 'document':
           if (session.sock) {
             const jid = session.resolveJid(to);
-            await session.sock.sendMessage(jid, { document: { url: docUrl }, mimetype: 'application/pdf', fileName: title || 'Document.pdf', caption: caption || text });
+            await session._sendMessagePaced(jid, { document: { url: docUrl }, mimetype: 'application/pdf', fileName: title || 'Document.pdf', caption: caption || text });
             return { ok: true };
           }
           break;
         case 'location':
           if (session.sock) {
             const jid = session.resolveJid(to);
-            await session.sock.sendMessage(jid, { location: { degreesLatitude: Number(lat) || 6.9271, degreesLongitude: Number(long) || 79.8612, name: title || 'Store Location' } });
+            await session._sendMessagePaced(jid, { location: { degreesLatitude: Number(lat) || 6.9271, degreesLongitude: Number(long) || 79.8612, name: title || 'Store Location' } });
             return { ok: true };
           }
           break;

@@ -32,6 +32,7 @@ test('WhatsApp Resilience #1: CIPHERTEXT stubs do not blacklist msgId so Signal-
 
   try {
     db.data.brainConfig = { ...(db.data.brainConfig || {}), waBatchWindowMs: 0 };
+    db.data.settings = { ...(db.data.settings || {}), voiceReplyMode: 'auto' };
     const msgId = 'NEW_CONTACT_MSG_' + Date.now();
     const remoteJid = '94779998877@s.whatsapp.net';
 
@@ -527,6 +528,7 @@ test('WhatsApp Resilience #8: Auto-reply recovers from AI error and clears compo
 
   try {
     db.data.brainConfig = { ...(db.data.brainConfig || {}), waBatchWindowMs: 0 };
+    db.data.settings = { ...(db.data.settings || {}), voiceReplyMode: 'auto' };
     waManager.aiReplyHandler = async () => {
       throw new Error('Simulated Gemini timeout');
     };
@@ -734,6 +736,7 @@ test('WhatsApp Resilience #10: Customer-language matching propagates to AI & TTS
 
   try {
     db.data.brainConfig = { ...(db.data.brainConfig || {}), waBatchWindowMs: 0 };
+    db.data.settings = { ...(db.data.settings || {}), voiceReplyMode: 'auto' };
     db.data.settings = { ...(db.data.settings || {}), voiceReplyMode: 'always' };
 
     const capturedVoiceLangs = [];
@@ -1085,4 +1088,54 @@ test('WhatsApp Resilience #15: Fast-boot WA version dedup+timeout, parallel boot
   assert.doesNotThrow(() => new vm.Script(scripts.join('\n;\n')), 'portal.html must compile cleanly');
   assert.ok(portalHtml.includes("fetch('/api/analytics')") && portalHtml.includes('Promise.all(['), 'Portal fetchOverview must fetch in parallel');
   assert.ok(portalHtml.includes('🔄 Reconnecting...'), 'Portal must show Reconnecting indicator while WA line reconnects');
+});
+
+test('WhatsApp Resilience #16: Hung sendMessage, semaphore timeout, and socket cleanup never permanently stall new contacts', async () => {
+  const waManager = require('../whatsapp.js');
+  const { AsyncSemaphore, WhatsAppAccountSession } = waManager;
+
+  // 1. Semaphore releases slot after timeout so later turns across admin/portal never starve
+  const sem = new AsyncSemaphore(1);
+  await assert.rejects(
+    () => sem.run(() => new Promise(() => {}), 60),
+    /timed out/i,
+    'Hung semaphore task must reject after timeout'
+  );
+  assert.strictEqual(sem.active, 0, 'Semaphore active count must return to 0 after timeout');
+  const nextResult = await sem.run(async () => 'recovered', 500);
+  assert.strictEqual(nextResult, 'recovered', 'Subsequent turn must run cleanly after semaphore timeout');
+
+  // 2. _sendMessagePaced times out a hung new-contact send and keeps _outboundQueue moving
+  const mgr = new waManager.constructor();
+  const tmpDir = path.join(os.tmpdir(), 'wa_stall_fix_test_' + Date.now());
+  const session = new WhatsAppAccountSession('wa_stall_test', 'Stall Test', tmpDir, mgr, 'test_biz');
+  let callIdx = 0;
+  session.connected = true;
+  session.sock = {
+    sendMessage: async (jid, payload) => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        return new Promise(() => {}); // Hang first new-contact send
+      }
+      return { key: { id: 'OK_' + callIdx, remoteJid: jid }, message: payload };
+    }
+  };
+
+  try {
+    await assert.rejects(
+      () => session._sendMessagePaced('94770000001@s.whatsapp.net', { text: 'hang' }, { timeoutMs: 1000 }),
+      /timed out/i,
+      'Hung sendMessage must time out cleanly'
+    );
+    const second = await session._sendMessagePaced('94770000002@s.whatsapp.net', { text: 'ok' }, { timeoutMs: 1000 });
+    assert.strictEqual(second.key.id, 'OK_2', 'Second new-contact send must succeed after first times out');
+
+    // 3. cleanupSocket resets _outboundQueue and advances epoch so stale socket sends abort cleanly
+    const epochBefore = session._outboundQueueEpoch;
+    session.cleanupSocket();
+    assert.ok(session._outboundQueueEpoch > epochBefore, 'cleanupSocket must advance outbound queue epoch');
+  } finally {
+    session.destroyCachesAndTimers();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

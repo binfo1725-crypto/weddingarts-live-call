@@ -121,8 +121,13 @@ class MediaStore {
           const uploadStream = this.bucket.openUploadStream(mediaId, {
             metadata: { mediaId, mimeType: resolvedMime, ...meta }
           });
-          uploadStream.on('finish', resolve);
-          uploadStream.on('error', reject);
+          const timer = setTimeout(() => {
+            try { uploadStream.destroy(new Error('GridFS upload timed out after 15000ms')); } catch (_) {}
+            reject(new Error('GridFS upload timed out after 15000ms'));
+          }, 15000);
+          if (timer.unref) timer.unref();
+          uploadStream.on('finish', () => { clearTimeout(timer); resolve(); });
+          uploadStream.on('error', (err) => { clearTimeout(timer); reject(err); });
           uploadStream.end(buffer);
         });
         storage = 'gridfs';
@@ -177,9 +182,14 @@ class MediaStore {
           const chunks = [];
           await new Promise((resolve, reject) => {
             const ds = this.bucket.openDownloadStream(doc._id);
+            const timer = setTimeout(() => {
+              try { ds.destroy(new Error('GridFS download timed out after 15000ms')); } catch (_) {}
+              reject(new Error('GridFS download timed out after 15000ms'));
+            }, 15000);
+            if (timer.unref) timer.unref();
             ds.on('data', c => chunks.push(c));
-            ds.on('end', resolve);
-            ds.on('error', reject);
+            ds.on('end', () => { clearTimeout(timer); resolve(); });
+            ds.on('error', (err) => { clearTimeout(timer); reject(err); });
           });
           const buffer = Buffer.concat(chunks);
           const meta = (doc.metadata && typeof doc.metadata === 'object') ? { ...doc.metadata } : {};

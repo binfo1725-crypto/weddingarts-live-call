@@ -914,11 +914,20 @@ class Database {
         } catch (fileErr) {}
       }
 
-      // Prune consumed/deleted pre-keys or stale files from MongoDB so reconnects never resurrect old keys
+      // Prune consumed/deleted pre-keys or stale files from MongoDB & mtime cache so reconnects never resurrect old keys or leak memory
       if (files.includes('creds.json')) {
         try {
           await this.mongoBaileysCol.deleteMany({ accountId, filename: { $nin: files } });
         } catch (_) {}
+        if (this._authBackupMtimes) {
+          const prefix = `${accountId}:`;
+          const fileSet = new Set(files);
+          for (const key of this._authBackupMtimes.keys()) {
+            if (key.startsWith(prefix) && !fileSet.has(key.slice(prefix.length))) {
+              this._authBackupMtimes.delete(key);
+            }
+          }
+        }
       }
 
       if (bulkOps.length > 0) {
@@ -966,7 +975,8 @@ class Database {
           'Content-Type': 'application/json',
           ...(cloudKey ? { 'Authorization': `Bearer ${cloudKey}`, 'x-access-token': cloudKey } : {})
         },
-        body: JSON.stringify(this.buildPersistedSnapshot())
+        body: JSON.stringify(this.buildPersistedSnapshot()),
+        signal: AbortSignal.timeout(15000)
       });
     } catch (e) {
       console.warn('[db] Cloud sync failed:', e.message);
@@ -981,7 +991,8 @@ class Database {
       const res = await fetch(cloudUrl, {
         headers: {
           ...(cloudKey ? { 'Authorization': `Bearer ${cloudKey}`, 'x-access-token': cloudKey } : {})
-        }
+        },
+        signal: AbortSignal.timeout(15000)
       });
       if (res.ok) {
         const cloudData = await res.json();
