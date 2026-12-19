@@ -269,6 +269,8 @@ class WhatsAppAccountSession {
     this._healthTimer = null;
     this._healthRunning = false;
     this._watchdogFailCount = 0;
+    this.watchdogReconnectCount = 0;
+    this.ciphertextStubCount = 0;
     this._cloudBackupFirstQueuedAt = 0;
     this._reconnectTimer = null;
     this._stableResetTimer = null;
@@ -408,6 +410,7 @@ class WhatsAppAccountSession {
           if ((this._watchdogFailCount || 0) >= 3) {
             console.warn(`[whatsapp-acc:${this.id}] ⚠️ Socket unresponsive after ${this._watchdogFailCount} watchdog failures — reconnecting cleanly...`);
             this._watchdogFailCount = 0;
+            this.watchdogReconnectCount = (this.watchdogReconnectCount || 0) + 1;
             this.connected = false;
             this.statusText = 'Reconnecting unresponsive session...';
             this.syncDb();
@@ -739,7 +742,8 @@ class WhatsAppAccountSession {
       const isCiphertextStub = typeof WAMessageStubType !== 'undefined' && msg.messageStubType === WAMessageStubType.CIPHERTEXT;
       if (!msg.message || isCiphertextStub) {
         if (isCiphertextStub) {
-          console.warn(`[whatsapp-acc:${this.id}] ⏳ Encrypted/CIPHERTEXT placeholder from ${remoteJid} (id=${msg.key?.id}) — awaiting Signal retry/PDO without blacklisting.`);
+          this.ciphertextStubCount = (this.ciphertextStubCount || 0) + 1;
+          console.warn(`[whatsapp-acc:${this.id}] ⏳ Encrypted/CIPHERTEXT placeholder from ${remoteJid} (id=${msg.key?.id}, count=${this.ciphertextStubCount}) — awaiting Signal retry/PDO without blacklisting.`);
         }
         return;
       }
@@ -2034,6 +2038,28 @@ class WhatsAppAccountSession {
   }
 
 
+  getHealthMetrics() {
+    let connected = 0;
+    let ciphertextStubs = 0;
+    let watchdogReconnects = 0;
+    for (const s of this.sessions.values()) {
+      if (!s) continue;
+      if (s.connected) connected += 1;
+      ciphertextStubs += Number(s.ciphertextStubCount || 0);
+      watchdogReconnects += Number(s.watchdogReconnectCount || 0);
+    }
+    return {
+      totalAccounts: this.sessions.size,
+      connectedAccounts: connected,
+      semaphoreActive: this._aiTurnSemaphore ? this._aiTurnSemaphore.active : 0,
+      semaphoreQueued: this._aiTurnSemaphore ? this._aiTurnSemaphore.queue.length : 0,
+      semaphoreTimeouts: Number(this.semaphoreTimeoutCount || 0),
+      ciphertextStubs,
+      watchdogReconnects,
+      inFlightMessages: this._inFlightMessageIds ? this._inFlightMessageIds.size : 0
+    };
+  }
+
   getStatus() {
     const isReconnecting = Boolean(!this.connected && !this._manualLogout && (this.isStarting || this._reconnectTimer || this._hasSavedCreds()));
     return {
@@ -2060,6 +2086,7 @@ class MultiAccountWhatsAppManager {
     this.processedMessageIds = new Map(); // Sliding deduplication cache
     this._inFlightMessageIds = new Set(); // Concurrent duplicate suppression during async media downloads
     this._aiTurnSemaphore = new AsyncSemaphore(Number(process.env.MAX_CONCURRENT_AI_TURNS) || 6);
+    this.semaphoreTimeoutCount = 0;
     this._customerLocks = new Map(); // customerPhone -> Promise tail
     this.aiReplyHandler = null;
     this.orderCheckHandler = null;
@@ -2086,6 +2113,11 @@ class MultiAccountWhatsAppManager {
     this._customerLocks.set(key, trackedTail);
     try {
       return await taskPromise;
+    } catch (err) {
+      if (err && /Semaphore task timed out/i.test(String(err.message || ''))) {
+        this.semaphoreTimeoutCount = (this.semaphoreTimeoutCount || 0) + 1;
+      }
+      throw err;
     } finally {
       if (this._customerLocks.get(key) === trackedTail) {
         this._customerLocks.delete(key);
@@ -3417,6 +3449,28 @@ class MultiAccountWhatsAppManager {
   get connected() {
     const primary = this.getSession('default');
     return primary ? primary.connected : false;
+  }
+
+  getHealthMetrics() {
+    let connected = 0;
+    let ciphertextStubs = 0;
+    let watchdogReconnects = 0;
+    for (const s of this.sessions.values()) {
+      if (!s) continue;
+      if (s.connected) connected += 1;
+      ciphertextStubs += Number(s.ciphertextStubCount || 0);
+      watchdogReconnects += Number(s.watchdogReconnectCount || 0);
+    }
+    return {
+      totalAccounts: this.sessions.size,
+      connectedAccounts: connected,
+      semaphoreActive: this._aiTurnSemaphore ? this._aiTurnSemaphore.active : 0,
+      semaphoreQueued: this._aiTurnSemaphore ? this._aiTurnSemaphore.queue.length : 0,
+      semaphoreTimeouts: Number(this.semaphoreTimeoutCount || 0),
+      ciphertextStubs,
+      watchdogReconnects,
+      inFlightMessages: this._inFlightMessageIds ? this._inFlightMessageIds.size : 0
+    };
   }
 
   getStatus() {

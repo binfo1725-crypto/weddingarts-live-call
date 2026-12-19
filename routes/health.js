@@ -9,12 +9,20 @@ function registerHealthRoutes(app, { db, sessions, waEngine, requireAdminAuth })
       db.initMongo().catch(() => {});
     }
     const activeBiz = db.getActiveBusiness();
+    const mem = process.memoryUsage();
+    const waHealth = (waEngine && typeof waEngine.getHealthMetrics === 'function')
+      ? waEngine.getHealthMetrics()
+      : null;
     res.json({
       status: 'ok',
+      version: process.env.RENDER_GIT_COMMIT ? String(process.env.RENDER_GIT_COMMIT).slice(0, 7) : 'local',
+      uptimeSeconds: Math.floor(process.uptime()),
+      rssMb: Math.round(mem.rss / 1024 / 1024),
       database: db.isMongoConnected ? 'MongoDB Atlas (Connected)' : (db.mongoError ? `Local JSON (Atlas Error: ${db.mongoError})` : 'MongoDB Atlas (Connecting...)'),
       activeBusiness: activeBiz.name,
       sessions: sessions.size,
       datasetChars: (activeBiz.dataset || '').length,
+      ...(waHealth ? { waHealth } : {}),
       time: new Date().toISOString()
     });
   });
@@ -52,10 +60,12 @@ function registerHealthRoutes(app, { db, sessions, waEngine, requireAdminAuth })
         productsCount: (db.data.products || []).length,
         storesCount: (db.data.businesses || []).length
       },
-      whatsapp: {
-        totalAccounts: waEngine && waEngine.sessions ? waEngine.sessions.size : 0,
-        connectedAccounts: waEngine && waEngine.sessions ? Array.from(waEngine.sessions.values()).filter(s => s.connected).length : 0
-      },
+      whatsapp: (waEngine && typeof waEngine.getHealthMetrics === 'function')
+        ? waEngine.getHealthMetrics()
+        : {
+            totalAccounts: waEngine && waEngine.sessions ? waEngine.sessions.size : 0,
+            connectedAccounts: waEngine && waEngine.sessions ? Array.from(waEngine.sessions.values()).filter(s => s.connected).length : 0
+          },
       activeVoiceSessions: sessions.size,
       timestamp: new Date().toISOString()
     });

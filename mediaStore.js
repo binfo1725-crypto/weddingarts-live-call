@@ -18,6 +18,45 @@ class MediaStore {
     if (!fs.existsSync(MEDIA_DIR)) {
       try { fs.mkdirSync(MEDIA_DIR, { recursive: true }); } catch (_) {}
     }
+    this._pruneTimer = setInterval(() => {
+      try { this.pruneLocalCache(); } catch (_) {}
+    }, 6 * 60 * 60 * 1000);
+    if (this._pruneTimer.unref) this._pruneTimer.unref();
+  }
+
+  pruneLocalCache({ maxAgeDays = 7, maxFiles = 1500, requireCloud = true } = {}) {
+    try {
+      const hasCloud = Boolean(this.bucket || (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_UPLOAD_PRESET));
+      if (requireCloud && !hasCloud) return { ok: true, pruned: 0, skipped: 'no-cloud' };
+      if (!fs.existsSync(MEDIA_DIR)) return { ok: true, pruned: 0 };
+
+      const cutoffMs = Date.now() - Math.max(1, Number(maxAgeDays) || 7) * 24 * 60 * 60 * 1000;
+      const entries = fs.readdirSync(MEDIA_DIR)
+        .filter(f => f.endsWith('.bin'))
+        .map(f => {
+          const full = path.join(MEDIA_DIR, f);
+          const stat = fs.statSync(full);
+          return { name: f, full, mtimeMs: stat.mtimeMs };
+        })
+        .sort((a, b) => a.mtimeMs - b.mtimeMs);
+
+      let pruned = 0;
+      const overflow = Math.max(0, entries.length - Math.max(100, Number(maxFiles) || 1500));
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (i < overflow || entry.mtimeMs < cutoffMs) {
+          try { fs.unlinkSync(entry.full); } catch (_) {}
+          try { fs.unlinkSync(entry.full.replace(/\.bin$/, '.json')); } catch (_) {}
+          pruned += 1;
+        }
+      }
+      if (pruned > 0) {
+        console.log(`[media-store] Pruned ${pruned} old local cached media item(s).`);
+      }
+      return { ok: true, pruned };
+    } catch (e) {
+      return { ok: false, pruned: 0, error: e.message };
+    }
   }
 
   initGridFs(mongoDb) {

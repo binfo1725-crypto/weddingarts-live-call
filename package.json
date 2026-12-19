@@ -10,7 +10,7 @@
     "syntax": "node -c server.js && node -c db.js && node -c whatsapp.js && node -c securityHardening.js && node -c voiceUpgradeEngine.js && node -c richMediaAndSyncEngine.js && node -c audioTranscoder.js && node -c slipVerifier.js && node -c ai_engines.js && node -c aiAdvancedFeatures.js && node -c deliveryPolicyHelper.js && node -c mediaStore.js && node -c commerceIntegrations.js && node -c invoiceGenerator.js && node -c public/widget.js && node -c public/sw.js"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "@whiskeysockets/baileys": "^7.2.4",
     "dotenv": "^16.4.5",
     "express": "^4.18.2",
     "ffmpeg-static": "^5.3.0",
