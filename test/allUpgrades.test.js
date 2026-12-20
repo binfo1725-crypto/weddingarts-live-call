@@ -824,7 +824,7 @@ test('SaaS 100% readiness: plan tamper guard, tenant CSV/vCard export, change pa
     assert.ok(contactsVcfText.includes('S1 Buyer'));
     assert.ok(!contactsVcfText.includes('S2 Secret'));
 
-    // 3. Bug #3 fix: Upgrade request uses official support number 076 210 7803
+    // 3. Bug #3 fix: Upgrade request uses official support number 076 210 7801
     const reqUpRes = await fetch(`${base}/api/subscription/request-upgrade`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-license-key': 'KEY-SAAS-ONE-1' },
@@ -832,7 +832,7 @@ test('SaaS 100% readiness: plan tamper guard, tenant CSV/vCard export, change pa
     });
     assert.equal(reqUpRes.status, 200);
     const reqUpJson = await reqUpRes.json();
-    assert.ok(reqUpJson.message.includes('076 210 7803'));
+    assert.ok(reqUpJson.message.includes('076 210 7801'));
     assert.ok(!reqUpJson.message.includes('076 210 7601'));
 
     // 4. Upgrade #1: Self-service change password
@@ -860,7 +860,7 @@ test('SaaS 100% readiness: plan tamper guard, tenant CSV/vCard export, change pa
     };
     const sweep1 = await runExpiryReminderSweep();
     assert.ok(sweep1.sentCount >= 1);
-    assert.ok(sentReminders.some(r => r.phone === '94771234567' && r.text.includes('076 210 7803')));
+    assert.ok(sentReminders.some(r => r.phone === '94771234567' && r.text.includes('076 210 7801')));
     const sweep2 = await runExpiryReminderSweep();
     assert.equal(sweep2.sentCount, 0, 'Duplicate expiry reminder must not fire for same expiry date');
 

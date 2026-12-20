@@ -2384,7 +2384,7 @@ app.post('/api/subscription/request-upgrade', requireSessionAuth, async (req, re
     }
     const bId = resolveReqBusinessId(req);
     const biz = db.getBusiness(bId) || db.getActiveBusiness();
-    const supportNum = process.env.SUPPORT_WHATSAPP_NUMBER || '076 210 7803';
+    const supportNum = process.env.SUPPORT_WHATSAPP_NUMBER || '076 210 7801';
 
     let parsedSlip = null;
     let visionVerification = null;
@@ -8801,7 +8801,7 @@ async function runExpiryReminderSweep() {
   const now = Date.now();
   const preWindowMs = 24 * 60 * 60 * 1000; // 1 day before expiry
   const postWindowMs = 7 * 24 * 60 * 60 * 1000; // send expired notice once within 7 days after expiry
-  const supportNum = process.env.SUPPORT_WHATSAPP_NUMBER || '076 210 7803';
+  const supportNum = process.env.SUPPORT_WHATSAPP_NUMBER || '076 210 7801';
   const licenses = Array.isArray(db.data.licenses) ? db.data.licenses : [];
   let preExpirySent = 0;
   let expiredSent = 0;
