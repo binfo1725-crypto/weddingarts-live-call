@@ -2024,6 +2024,7 @@ class Database {
       targetLic.limits = SUBSCRIPTION_PLANS[cleanTier].limits;
       targetLic.expiresAt = new Date(baseMs + addDays * 24 * 60 * 60 * 1000).toISOString();
       targetLic.expiryReminderSentFor = null;
+      targetLic.expiredReminderSentFor = null;
     } else {
       targetLic = this.generateLicense({
         plan: planCode,

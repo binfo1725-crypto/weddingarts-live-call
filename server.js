@@ -8799,18 +8799,22 @@ function collectSystemHealthSnapshot() {
 
 async function runExpiryReminderSweep() {
   const now = Date.now();
-  const windowMs = 24 * 60 * 60 * 1000;
+  const preWindowMs = 24 * 60 * 60 * 1000; // 1 day before expiry
+  const postWindowMs = 7 * 24 * 60 * 60 * 1000; // send expired notice once within 7 days after expiry
   const supportNum = process.env.SUPPORT_WHATSAPP_NUMBER || '076 210 7803';
   const licenses = Array.isArray(db.data.licenses) ? db.data.licenses : [];
-  let sentCount = 0;
+  let preExpirySent = 0;
+  let expiredSent = 0;
 
   for (const lic of licenses) {
     if (!lic || lic.isActive === false || !lic.expiresAt) continue;
-    if (lic.expiryReminderSentFor === lic.expiresAt) continue;
     const expMs = new Date(lic.expiresAt).getTime();
     if (!Number.isFinite(expMs)) continue;
     const msLeft = expMs - now;
-    if (msLeft <= 0 || msLeft > windowMs) continue;
+
+    const isPreExpiryDue = msLeft > 0 && msLeft <= preWindowMs && lic.expiryReminderSentFor !== lic.expiresAt;
+    const isExpiredDue = msLeft <= 0 && Math.abs(msLeft) <= postWindowMs && lic.expiredReminderSentFor !== lic.expiresAt;
+    if (!isPreExpiryDue && !isExpiredDue) continue;
 
     const biz = lic.businessId && db.getBusiness ? db.getBusiness(lic.businessId) : null;
     if (biz && biz.isSuspended) continue;
@@ -8820,23 +8824,36 @@ async function runExpiryReminderSweep() {
 
     const storeLabel = (biz && biz.name) || lic.clientName || 'Your Store';
     const isTrial = String(lic.plan || '').toUpperCase().includes('TRIAL');
-    const hrsLeft = Math.max(1, Math.round(msLeft / (60 * 60 * 1000)));
-    const msg = isTrial
-      ? `⏳ *OmniSix AI Reminder* — *${storeLabel}*\n\nඔබගේ 3-Day Free Trial කාලය තව පැය ~${hrsLeft} කින් අවසන් වේ.\nබාධාවකින් තොරව WhatsApp AI සේවාව දිගටම පවත්වා ගැනීමට කරුණාකර Paid Plan එකක් සක්‍රීය කරගන්න.\n\n📞 Support / Renewal: ${supportNum}`
-      : `⏳ *OmniSix AI Renewal Reminder* — *${storeLabel}*\n\nඔබගේ Subscription License එක තව පැය ~${hrsLeft} කින් කල් ඉකුත් වේ (${new Date(lic.expiresAt).toLocaleDateString()}).\nසේවාව නොනැවතී පවත්වා ගැනීමට කරුණාකර දැන්ම renew කරන්න.\n\n📞 Support: ${supportNum}`;
+    let msg = '';
+    if (isPreExpiryDue) {
+      const hrsLeft = Math.max(1, Math.round(msLeft / (60 * 60 * 1000)));
+      msg = isTrial
+        ? `⏳ *OmniSix AI Reminder* — *${storeLabel}*\n\nඔබගේ 3-Day Free Trial කාලය තව පැය ~${hrsLeft} කින් අවසන් වේ.\nබාධාවකින් තොරව WhatsApp AI සේවාව දිගටම පවත්වා ගැනීමට කරුණාකර Paid Plan එකක් සක්‍රීය කරගන්න.\n\n📞 Support / Renewal: ${supportNum}`
+        : `⏳ *OmniSix AI Renewal Reminder* — *${storeLabel}*\n\nඔබගේ Subscription License එක තව පැය ~${hrsLeft} කින් කල් ඉකුත් වේ (${new Date(lic.expiresAt).toLocaleDateString()}).\nසේවාව නොනැවතී පවත්වා ගැනීමට කරුණාකර දැන්ම renew කරන්න.\n\n📞 Support: ${supportNum}`;
+    } else {
+      msg = isTrial
+        ? `🔴 *OmniSix AI Trial Expired* — *${storeLabel}*\n\nඔබගේ 3-Day Free Trial කාලය අවසන් වී ඇති බැවින් WhatsApp AI Auto-Reply සේවාව තාවකාලිකව නවතා ඇත.\nනැවත සක්‍රීය කරගැනීමට කරුණාකර Paid Plan එකක් ලබාගන්න.\n\n📞 Support / Renewal: ${supportNum}`
+        : `🔴 *OmniSix AI License Expired* — *${storeLabel}*\n\nඔබගේ Subscription License Key එක (${new Date(lic.expiresAt).toLocaleDateString()}) කල් ඉකුත් වී ඇති බැවින් WhatsApp AI Auto-Reply සේවාව තාවකාලිකව නවතා ඇත.\nසේවාව නැවත සක්‍රීය කිරීමට කරුණාකර දැන්ම renew කරන්න.\n\n📞 Support / Renewal: ${supportNum}`;
+    }
 
     if (waEngine && typeof waEngine.sendTextMessage === 'function') {
       try {
         const res = await waEngine.sendTextMessage(targetPhone, msg, 'default');
         if (res && res.ok) {
-          lic.expiryReminderSentFor = lic.expiresAt;
-          sentCount += 1;
+          if (isPreExpiryDue) {
+            lic.expiryReminderSentFor = lic.expiresAt;
+            preExpirySent += 1;
+          } else {
+            lic.expiredReminderSentFor = lic.expiresAt;
+            expiredSent += 1;
+          }
         }
       } catch (_) {}
     }
   }
+  const sentCount = preExpirySent + expiredSent;
   if (sentCount > 0) db.save();
-  return { ok: true, sentCount };
+  return { ok: true, sentCount, preExpirySent, expiredSent };
 }
 
 async function runSystemHealthCheck() {
@@ -8903,8 +8920,10 @@ if (require.main === module) {
       .catch(() => false)
       .then(() => waEngine.start());
 
-    // Periodic SaaS Expiry WhatsApp Reminders (every 6h) & Admin Health Watchdog (every 15m)
-    const expirySweepTimer = setInterval(() => runExpiryReminderSweep().catch(() => {}), 6 * 60 * 60 * 1000);
+    // Periodic SaaS Expiry WhatsApp Reminders (1-day pre-expiry + post-expiry, every 1h + initial 2m check) & Admin Health Watchdog (every 15m)
+    const expiryBootTimer = setTimeout(() => runExpiryReminderSweep().catch(() => {}), 2 * 60 * 1000);
+    if (expiryBootTimer.unref) expiryBootTimer.unref();
+    const expirySweepTimer = setInterval(() => runExpiryReminderSweep().catch(() => {}), 60 * 60 * 1000);
     if (expirySweepTimer.unref) expirySweepTimer.unref();
     const healthAlertTimer = setInterval(() => runSystemHealthCheck().catch(() => {}), 15 * 60 * 1000);
     if (healthAlertTimer.unref) healthAlertTimer.unref();

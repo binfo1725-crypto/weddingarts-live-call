@@ -864,6 +864,17 @@ test('SaaS 100% readiness: plan tamper guard, tenant CSV/vCard export, change pa
     const sweep2 = await runExpiryReminderSweep();
     assert.equal(sweep2.sentCount, 0, 'Duplicate expiry reminder must not fire for same expiry date');
 
+    // Also verify post-expiry reminder fires once when license expires
+    const expLic = (db.data.licenses || []).find(l => l && l.key === 'KEY-SAAS-ONE-1');
+    if (expLic) {
+      expLic.expiresAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+      const expSweep1 = await runExpiryReminderSweep();
+      assert.equal(expSweep1.expiredSent, 1, 'Post-expiry reminder must fire once after expiry');
+      assert.ok(sentReminders.some(r => r.phone === '94771234567' && r.text.includes('Expired')));
+      const expSweep2 = await runExpiryReminderSweep();
+      assert.equal(expSweep2.expiredSent, 0, 'Duplicate post-expiry reminder must not fire for same expiry date');
+    }
+
     // 6. Upgrade #3: Admin system health endpoint & Portal UI check
     const tenantHealth = await fetch(`${base}/api/admin/system-health`, {
       headers: { 'x-license-key': 'KEY-SAAS-ONE-1' }
