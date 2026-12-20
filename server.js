@@ -21,6 +21,7 @@ function renderFollowUpTemplate(template, lead, biz) {
 
 require('dotenv').config();
 const aiAdv = require('./aiAdvancedFeatures.js');
+const { sanitizeSteps, processContinuousFlow, pruneExpiredSessions } = require('./continuousFlowEngine.js');
 
 // ─── Top-Level Crash Resilience & Process Guards ─────────────────────────────
 process.on('uncaughtException', (err) => {
@@ -3913,35 +3914,101 @@ app.post('/api/products/send-photo', requireSessionAuth, async (req, res) => {
   }
 });
 
-// ─── Custom Keyword Flows CRUD (From APK) ──────────────────────────────────────
+// ─── Custom Keyword Flows CRUD (Legacy Single-Step + Continuous Multi-Step) ──
 app.get('/api/flows', requireSessionAuth, (req, res) => {
   const bId = resolveReqBusinessId(req);
-  res.json({ ok: true, flows: db.getCustomFlows(bId) });
+  const flows = db.getCustomFlows(bId);
+  const activeSessions = [];
+  if (db.data.activeFlowSessions && typeof db.data.activeFlowSessions === 'object') {
+    pruneExpiredSessions(db.data.activeFlowSessions);
+    for (const s of Object.values(db.data.activeFlowSessions)) {
+      if (s && (!bId || s.businessId === bId)) activeSessions.push(s);
+    }
+  }
+  res.json({ ok: true, flows, activeSessionsCount: activeSessions.length });
+});
+
+app.get('/api/flows/sessions', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req);
+  const sessionsList = [];
+  if (db.data.activeFlowSessions && typeof db.data.activeFlowSessions === 'object') {
+    pruneExpiredSessions(db.data.activeFlowSessions);
+    for (const s of Object.values(db.data.activeFlowSessions)) {
+      if (s && (!bId || s.businessId === bId)) sessionsList.push(s);
+    }
+  }
+  res.json({ ok: true, sessions: sessionsList });
+});
+
+app.post('/api/flows/simulate', requireSessionAuth, (req, res) => {
+  const bId = resolveReqBusinessId(req);
+  const activeBiz = db.getBusiness(bId) || db.getActiveBusiness();
+  const { message = '', session = null, flow = null, customerName = 'Test Customer' } = req.body || {};
+  const cleanMsg = String(message || '').trim();
+  if (!cleanMsg) return res.status(400).json({ ok: false, error: 'Message is required.' });
+
+  const simMap = {};
+  const simPhone = '94700000000';
+  const key = `${activeBiz.id}::${simPhone}`;
+  if (session && typeof session === 'object') {
+    simMap[key] = { ...session, businessId: activeBiz.id, customerPhone: simPhone };
+  }
+  const flowsOverride = flow && typeof flow === 'object'
+    ? [{ ...flow, id: flow.id || 'SIM-FLOW', businessId: activeBiz.id, isActive: true, steps: sanitizeSteps(flow.steps) }]
+    : null;
+
+  const result = processContinuousFlow({
+    db,
+    businessId: activeBiz.id,
+    customerPhone: simPhone,
+    customerName,
+    storeName: activeBiz.name || 'OmniSix Store',
+    messageText: cleanMsg,
+    persist: false,
+    sessionsMap: simMap,
+    flowsOverride
+  });
+  res.json({ ok: true, result, session: simMap[key] || null });
 });
 
 app.post('/api/flows', requireSessionAuth, (req, res) => {
   const bId = resolveReqBusinessId(req);
   const { businessId: _ignored, ...safeBody } = req.body || {};
-  if (!safeBody.trigger || !String(safeBody.trigger).trim() || !safeBody.response || !String(safeBody.response).trim()) {
-    return res.status(400).json({ ok: false, error: 'Trigger keyword and response text are required.' });
+  const cleanSteps = sanitizeSteps(safeBody.steps);
+  const hasSteps = cleanSteps.length > 0;
+  const hasResponse = Boolean(safeBody.response && String(safeBody.response).trim());
+  if (!safeBody.trigger || !String(safeBody.trigger).trim() || (!hasResponse && !hasSteps)) {
+    return res.status(400).json({ ok: false, error: 'Trigger keyword and either response text or at least 1 flow step are required.' });
   }
-  const flow = db.addCustomFlow({ ...safeBody, businessId: bId });
+  const fallbackResp = hasResponse ? String(safeBody.response) : (cleanSteps[0]?.text || '');
+  const flow = db.addCustomFlow({
+    ...safeBody,
+    businessId: bId,
+    steps: cleanSteps,
+    mode: hasSteps ? 'continuous' : (safeBody.mode || 'single'),
+    response: fallbackResp
+  });
   res.json({ ok: true, flow });
 });
 
 app.post('/api/flows/update', requireSessionAuth, (req, res) => {
-  const { id, ...updates } = req.body;
+  const { id, ...updates } = req.body || {};
   const existing = (db.data.customFlows || []).find(f => f.id === id);
   if (!existing) return res.status(404).json({ ok: false, error: 'Flow not found' });
   if (!isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant flow update denied.' });
+  }
+  if (Array.isArray(updates.steps)) {
+    updates.steps = sanitizeSteps(updates.steps);
+    if (!updates.mode) updates.mode = updates.steps.length > 0 ? 'continuous' : 'single';
+    if (!updates.response && updates.steps.length > 0) updates.response = updates.steps[0].text || existing.response || '';
   }
   const flow = db.updateCustomFlow(id, updates);
   res.json({ ok: true, flow });
 });
 
 app.post('/api/flows/delete', requireSessionAuth, (req, res) => {
-  const { id } = req.body;
+  const { id } = req.body || {};
   const existing = (db.data.customFlows || []).find(f => f.id === id);
   if (existing && !isOwnedByCaller(req, existing)) {
     return res.status(403).json({ ok: false, error: 'Forbidden: Cross-tenant flow delete denied.' });
@@ -7215,11 +7282,27 @@ async function getGeminiReply(userMessage, sess, userLang) {
     }
   }
 
-  // 3. Keyword-Triggered Custom Flows
-  const matchedFlow = db.matchCustomFlow(userMessage, activeBiz.id);
-  if (matchedFlow) {
-    console.log(`[ai-engine] ⚡ Custom Flow triggered: "${matchedFlow.trigger}"`);
-    return matchedFlow.response;
+  // 3. Keyword-Triggered Single & Continuous Multi-Step Custom Flows
+  const flowOutcome = processContinuousFlow({
+    db,
+    businessId: activeBiz.id,
+    customerPhone: sess.customerPhone || 'guest',
+    customerName: sess.customerName || 'Customer',
+    storeName: activeBiz.name || 'OmniSix Store',
+    messageText: userMessage
+  });
+  if (flowOutcome && flowOutcome.handled) {
+    console.log(`[ai-engine] ⚡ Custom Flow triggered: "${flowOutcome.flowName}" (step=${flowOutcome.stepId || 'single'}, completed=${Boolean(flowOutcome.completed)})`);
+    if (flowOutcome.action === 'mute_for_human' && sess.customerPhone) {
+      const muteMins = Math.max(1, parseInt(settings?.humanTakeoverDurationMinutes, 10) || 30);
+      db.setChatAiMute(sess.customerPhone, true, muteMins, activeBiz.id);
+    }
+    if (flowOutcome.reply && flowOutcome.action !== 'ai_handoff') {
+      return flowOutcome.reply;
+    }
+    if (flowOutcome.action === 'ai_handoff' && flowOutcome.vars) {
+      sess.flowContextVars = flowOutcome.vars;
+    }
   }
 
   // 4. Load store products & delivery setting (ALWAYS let live Gemini AI read the full dataset first — never bypass dataset with static canned replies!)

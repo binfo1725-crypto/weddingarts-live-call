@@ -1251,12 +1251,20 @@ class Database {
       const num = parseInt(String(f.id).replace(/\D/g, ''), 10) || 0;
       return Math.max(max, num);
     }, 0) + 1;
+    const steps = Array.isArray(flow.steps) ? flow.steps : [];
     const newFlow = {
       id: flow.id || `FLOW-${nextNum}`,
       businessId: flow.businessId || this.getActiveBusiness().id,
-      trigger: (flow.trigger || '').toLowerCase().trim(),
-      matchType: flow.matchType || 'contains', // 'contains' | 'exact'
+      name: String(flow.name || '').trim().slice(0, 80),
+      trigger: String(flow.trigger || '').toLowerCase().trim(),
+      matchType: flow.matchType || 'contains', // 'contains' | 'exact' | 'starts_with' | 'regex'
+      mode: flow.mode || (steps.length > 0 ? 'continuous' : 'single'),
+      priority: Number.isFinite(Number(flow.priority)) ? Number(flow.priority) : 0,
+      ttlMinutes: Math.max(5, Math.min(24 * 60, Number(flow.ttlMinutes) || 30)),
       response: flow.response || '',
+      steps,
+      triggerCount: Number(flow.triggerCount) || 0,
+      completedCount: Number(flow.completedCount) || 0,
       isActive: flow.isActive !== false
     };
     this.data.customFlows.push(newFlow);
@@ -1267,7 +1275,15 @@ class Database {
   updateCustomFlow(id, updates) {
     const idx = (this.data.customFlows || []).findIndex(f => f.id === id);
     if (idx >= 0) {
-      this.data.customFlows[idx] = { ...this.data.customFlows[idx], ...updates };
+      const next = { ...this.data.customFlows[idx], ...updates };
+      if (Array.isArray(updates.steps)) {
+        next.steps = updates.steps;
+        if (!updates.mode) next.mode = updates.steps.length > 0 ? 'continuous' : 'single';
+      }
+      if (updates.priority !== undefined) next.priority = Number(updates.priority) || 0;
+      if (updates.ttlMinutes !== undefined) next.ttlMinutes = Math.max(5, Math.min(24 * 60, Number(updates.ttlMinutes) || 30));
+      if (updates.name !== undefined) next.name = String(updates.name || '').trim().slice(0, 80);
+      this.data.customFlows[idx] = next;
       this.save();
       return this.data.customFlows[idx];
     }
@@ -1277,6 +1293,11 @@ class Database {
   deleteCustomFlow(id) {
     const initialLen = (this.data.customFlows || []).length;
     this.data.customFlows = (this.data.customFlows || []).filter(f => f.id !== id);
+    if (this.data.activeFlowSessions && typeof this.data.activeFlowSessions === 'object') {
+      for (const [k, s] of Object.entries(this.data.activeFlowSessions)) {
+        if (s && s.flowId === id) delete this.data.activeFlowSessions[k];
+      }
+    }
     if (this.data.customFlows.length !== initialLen) {
       this.save();
       return true;
@@ -1286,17 +1307,8 @@ class Database {
 
   matchCustomFlow(text, businessId) {
     const flows = this.getCustomFlows(businessId);
-    const clean = (text || '').toLowerCase().trim();
-    if (!clean) return null;
-    for (const f of flows) {
-      if (f.isActive === false || !f.trigger) continue;
-      const triggers = String(f.trigger).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-      for (const trig of triggers) {
-        if (f.matchType === 'exact' && clean === trig) return f;
-        if (f.matchType !== 'exact' && clean.includes(trig)) return f;
-      }
-    }
-    return null;
+    const { matchFlowTrigger } = require('./continuousFlowEngine.js');
+    return matchFlowTrigger(flows, text);
   }
 
   // ─── Store & AI Persona Settings (From APK) ──────────────────────────────────
