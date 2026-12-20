@@ -1331,13 +1331,16 @@ class WhatsAppAccountSession {
             aiReply = photoMatch.cleanedReply;
             const matchedProductsToSend = photoMatch.matchedProducts;
 
-            // Deliver genuine multi-image product gallery directly to remoteJid (supports both @lid and @s.whatsapp.net)
+            // Deliver genuine multi-image & video product gallery directly to remoteJid (supports both @lid and @s.whatsapp.net)
             for (const matchedProductToSend of matchedProductsToSend) {
               const allImages = (Array.isArray(matchedProductToSend.images) && matchedProductToSend.images.length > 0)
                 ? matchedProductToSend.images.filter(Boolean)
                 : [matchedProductToSend.imageUrl].filter(Boolean);
+              const allVideos = (Array.isArray(matchedProductToSend.videos) && matchedProductToSend.videos.length > 0)
+                ? matchedProductToSend.videos.filter(Boolean)
+                : [matchedProductToSend.videoUrl].filter(Boolean);
 
-              if (allImages.length === 0) continue;
+              if (allImages.length === 0 && allVideos.length === 0) continue;
 
               let sentImgCount = 0;
               for (let i = 0; i < allImages.length; i++) {
@@ -1350,6 +1353,28 @@ class WhatsAppAccountSession {
 
               if (sentImgCount > 0) {
                 db.addChatMessage(senderPhone, 'ai', `📷 [Product Photos (${sentImgCount}): ${matchedProductToSend.name}]`, senderName, senderPhone, activeBiz.id, {
+                  accountId: this.id,
+                  accountPhone: this.phoneNumber || '',
+                  accountLabel: this.label || '',
+                  remoteJid: remoteJid,
+                  productId: matchedProductToSend.id
+                });
+                await delay(500);
+              }
+
+              let sentVidCount = 0;
+              for (let i = 0; i < allVideos.length; i++) {
+                const vidUrl = allVideos[i];
+                const vidCaption = allImages.length === 0 && i === 0
+                  ? buildProductPhotoCaption(matchedProductToSend, 0, allVideos.length, activeBiz, bizSettings, quickLang)
+                  : `🎬 *${matchedProductToSend.name}*${allVideos.length > 1 ? ` (${i + 1}/${allVideos.length})` : ''}`;
+                const sendVidRes = await this.sendVideoMessage(remoteJid, vidUrl, vidCaption);
+                if (sendVidRes && sendVidRes.ok) sentVidCount++;
+                if (i < allVideos.length - 1) await delay(900);
+              }
+
+              if (sentVidCount > 0) {
+                db.addChatMessage(senderPhone, 'ai', `🎬 [Product Videos (${sentVidCount}): ${matchedProductToSend.name}]`, senderName, senderPhone, activeBiz.id, {
                   accountId: this.id,
                   accountPhone: this.phoneNumber || '',
                   accountLabel: this.label || '',
@@ -1906,6 +1931,60 @@ class WhatsAppAccountSession {
     }
   }
 
+  async sendVideoMessage(toPhone, videoInput, caption = '', mimeType = 'video/mp4') {
+    if (!this.sock || !this.connected) {
+      return { ok: false, error: `Account ${this.id} not connected` };
+    }
+    try {
+      let videoPayload = null;
+      let resolvedMime = mimeType || 'video/mp4';
+      if (Buffer.isBuffer(videoInput)) {
+        videoPayload = videoInput;
+      } else if (typeof videoInput === 'string') {
+        const clean = videoInput.trim();
+        const mediaMatch = clean.match(/^\/api\/media\/([a-zA-Z0-9_-]{8,64})/);
+        if (mediaMatch && typeof mediaStore.getMedia === 'function') {
+          const item = await mediaStore.getMedia(mediaMatch[1]);
+          if (item && item.buffer) {
+            videoPayload = item.buffer;
+            if (item.mimeType) resolvedMime = item.mimeType;
+          }
+        } else if (clean.startsWith('data:')) {
+          const m = /^data:([^;]+);base64,(.+)$/s.exec(clean);
+          if (m) {
+            resolvedMime = m[1].trim() || resolvedMime;
+            videoPayload = Buffer.from(m[2], 'base64');
+          }
+        } else if (/^https?:\/\//i.test(clean)) {
+          videoPayload = { url: clean };
+        } else {
+          videoPayload = Buffer.from(clean, 'base64');
+        }
+      }
+      if (!videoPayload) return { ok: false, error: 'Empty video payload' };
+
+      const targetJid = this.resolveJid(toPhone);
+      try {
+        Promise.resolve(this.sock.sendPresenceUpdate('composing', targetJid)).catch(() => {});
+      } catch (_) {}
+
+      const res = await this.sendWithJidFallback(toPhone, async () => ({
+        video: videoPayload,
+        mimetype: resolvedMime,
+        caption: caption || ''
+      }));
+      if (res.ok) {
+        console.log(`[whatsapp-acc:${this.id}] 🎬 Sent product video to ${res.jid}`);
+      } else {
+        console.error(`[whatsapp-acc:${this.id}] Send video failed to ${res.jid}:`, res.error);
+      }
+      return res;
+    } catch (e) {
+      console.error(`[whatsapp-acc:${this.id}] Send video failed to ${toPhone}:`, e.message);
+      return { ok: false, error: e.message };
+    }
+  }
+
   async sendDocumentMessage(toPhone, docInput, fileName = 'Invoice.pdf', caption = '') {
     if (!this.sock || !this.connected) {
       return { ok: false, error: `Account ${this.id} not connected` };
@@ -2384,7 +2463,10 @@ class MultiAccountWhatsAppManager {
   matchProductsForMessage({ businessId, customerText = '', aiReply = '', isImage = false, rawCaption = '' }) {
     const storeProducts = db.getProducts(businessId);
     const prodsWithImage = (storeProducts || []).filter(p =>
-      !!((p.imageUrl && p.imageUrl.length > 20) || (Array.isArray(p.images) && p.images.some(img => img && img.length > 20)))
+      !!((p.imageUrl && p.imageUrl.length > 20) ||
+        (Array.isArray(p.images) && p.images.some(img => img && img.length > 20)) ||
+        (p.videoUrl && p.videoUrl.length > 5) ||
+        (Array.isArray(p.videos) && p.videos.some(v => v && v.length > 5)))
     );
 
     const matchedProducts = [];

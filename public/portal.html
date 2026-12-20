@@ -5424,12 +5424,14 @@ table tr:hover td {
         <label for="mp-instock" style="font-size:0.84rem;color:var(--text-primary);font-weight:600;cursor:pointer;">Available In Stock (භාණ්ඩය තොගයේ පවතී)</label>
       </div>
       <div class="form-group">
-        <label class="form-label">Product Photos & Gallery (Multiple Images Supported — Auto-sends to WhatsApp)</label>
-        <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:6px;">📸 එක් භාණ්ඩයක් සඳහා ඡායාරූප කිහිපයක් (Front, Back, Real-life view) එකවර තෝරා හෝ එකින් එක Upload කරන්න.</div>
-        <input type="file" id="mp-image-file" class="form-input" accept="image/*" multiple onchange="handleProductImageUpload(event)">
+        <label class="form-label">Product Photos & Videos Gallery (Images & Videos Supported — Auto-sends to WhatsApp)</label>
+        <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:6px;">📸🎬 එක් භාණ්ඩයක් සඳහා ඡායාරූප සහ කෙටි Videos (MP4/WebM, max 12MB) එකවර තෝරා හෝ එකින් එක Upload කරන්න.</div>
+        <input type="file" id="mp-image-file" class="form-input" accept="image/*,video/*" multiple onchange="handleProductImageUpload(event)">
+        <div id="mp-video-upload-status" style="display:none;font-size:0.74rem;color:#38bdf8;margin-top:6px;">⏳ Uploading video...</div>
         <button type="button" class="btn-secondary" onclick="autoFillProductFromPhoto()" style="margin-top:8px;padding:6px 12px;font-size:0.78rem;background:rgba(139,92,246,0.15);border-color:rgba(139,92,246,0.4);color:#ddd6fe;">✨ AI Auto-Fill Name & Description from Photo</button>
         <input type="hidden" id="mp-image-data" value="">
         <div id="mp-images-gallery" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;"></div>
+        <div id="mp-videos-gallery" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;"></div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,0.08);position:sticky;bottom:0;background:#10121b;z-index:10;flex-shrink:0;">
         <button type="button" class="btn-secondary" onclick="closeAddProductModal()">Cancel</button>
@@ -6502,6 +6504,42 @@ function renderProducts(products) {
 }
 
 let currentProductImages = [];
+let currentProductVideos = [];
+
+function renderProductVideoGallery() {
+  const container = document.getElementById('mp-videos-gallery');
+  if (!container) return;
+  container.innerHTML = '';
+  currentProductVideos.forEach((vidUrl, idx) => {
+    const card = document.createElement('div');
+    card.style.cssText = 'position:relative;width:128px;height:84px;border-radius:10px;border:1px solid rgba(56,189,248,0.45);overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.18);background:#0b0d14;display:inline-block;';
+
+    const vid = document.createElement('video');
+    vid.src = vidUrl;
+    vid.controls = true;
+    vid.muted = true;
+    vid.preload = 'metadata';
+    vid.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+    card.appendChild(vid);
+
+    const badge = document.createElement('span');
+    badge.style.cssText = 'position:absolute;bottom:2px;left:2px;background:rgba(2,132,199,0.88);color:#fff;font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;pointer-events:none;';
+    badge.textContent = '🎬 Video #' + (idx + 1);
+    card.appendChild(badge);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.style.cssText = 'position:absolute;top:2px;right:2px;background:#ef4444;color:#fff;border:none;border-radius:50%;width:20px;height:20px;cursor:pointer;font-size:11px;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,0.3);z-index:2;';
+    delBtn.textContent = '✕';
+    delBtn.onclick = function() {
+      currentProductVideos.splice(idx, 1);
+      renderProductVideoGallery();
+    };
+    card.appendChild(delBtn);
+
+    container.appendChild(card);
+  });
+}
 
 function renderProductImageGallery() {
   const container = document.getElementById('mp-images-gallery');
@@ -6547,7 +6585,43 @@ function handleProductImageUpload(event) {
   const files = event.target.files;
   if (!files || files.length === 0) return;
 
+  const statusEl = document.getElementById('mp-video-upload-status');
   Array.from(files).forEach(file => {
+    const isVid = (file.type && file.type.startsWith('video/')) || /\.(mp4|webm|mov|m4v)$/i.test(file.name || '');
+    if (isVid) {
+      if (file.size > 12 * 1024 * 1024) {
+        alert(`"${file.name}" is too large (max 12MB video).`);
+        return;
+      }
+      if (statusEl) { statusEl.style.display = 'block'; statusEl.textContent = `⏳ Uploading video "${file.name}"...`; }
+      const reader = new FileReader();
+      reader.onload = async function(e) {
+        try {
+          const headers = { 'Content-Type': 'application/json' };
+          const pTok = sessionStorage.getItem('omnisix_portal_token') || localStorage.getItem('omnisix_portal_token') || sessionStorage.getItem('omnisix_staff_token') || '';
+          if (pTok) headers['Authorization'] = 'Bearer ' + pTok;
+          const upRes = await fetch('/api/media/upload', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ dataUrl: e.target.result, mimeType: file.type || 'video/mp4', purpose: 'product_video' })
+          });
+          const upData = await upRes.json();
+          if (upData && upData.ok && upData.url) {
+            currentProductVideos.push(upData.url);
+            renderProductVideoGallery();
+          } else {
+            alert('Video upload failed: ' + (upData?.error || 'Unknown error'));
+          }
+        } catch (err) {
+          alert('Video upload error: ' + err.message);
+        } finally {
+          if (statusEl) statusEl.style.display = 'none';
+        }
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = function(e) {
       const img = new Image();
@@ -6583,8 +6657,12 @@ function handleProductImageUpload(event) {
 function clearProductImage() {
   const fileInput = document.getElementById('mp-image-file');
   if (fileInput) fileInput.value = '';
+  const statusEl = document.getElementById('mp-video-upload-status');
+  if (statusEl) statusEl.style.display = 'none';
   currentProductImages = [];
+  currentProductVideos = [];
   renderProductImageGallery();
+  renderProductVideoGallery();
 }
 
 function openAddProductModal() {
@@ -6621,7 +6699,11 @@ function openEditProductModal(id) {
   currentProductImages = (Array.isArray(prod.images) && prod.images.length > 0)
     ? [...prod.images.filter(Boolean)]
     : (prod.imageUrl ? [prod.imageUrl] : []);
+  currentProductVideos = (Array.isArray(prod.videos) && prod.videos.length > 0)
+    ? [...prod.videos.filter(Boolean)]
+    : (prod.videoUrl ? [prod.videoUrl] : []);
   renderProductImageGallery();
+  renderProductVideoGallery();
   const titleEl = document.getElementById('mp-modal-title'); if (titleEl) titleEl.textContent = '✏️ Edit Catalog Product';
   const btnEl = document.getElementById('mp-submit-btn'); if (btnEl) btnEl.textContent = '💾 Save Changes';
   document.getElementById('modal-add-product').classList.remove('hidden');
@@ -6650,7 +6732,9 @@ async function submitNewProduct(e) {
     lowStockThreshold: Math.max(1, Number(document.getElementById('mp-low-stock')?.value) || 3),
     inStock: document.getElementById('mp-instock') ? document.getElementById('mp-instock').checked : true,
     images: currentProductImages,
-    imageUrl: currentProductImages[0] || ''
+    imageUrl: currentProductImages[0] || '',
+    videos: currentProductVideos,
+    videoUrl: currentProductVideos[0] || ''
   };
 
   if (submitBtn) {

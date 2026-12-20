@@ -1097,6 +1097,7 @@ class Database {
     if (!this.data.products) this.data.products = [];
     const crypto = require('crypto');
     const rawImgs = Array.isArray(prod.images) ? prod.images.filter(Boolean) : (prod.imageUrl ? [prod.imageUrl] : []);
+    const rawVids = Array.isArray(prod.videos) ? prod.videos.filter(Boolean) : (prod.videoUrl ? [prod.videoUrl] : []);
     const newProd = {
       id: prod.id || `PROD-${crypto.randomBytes(4).toString('hex')}`,
       businessId: prod.businessId || this.getActiveBusiness().id,
@@ -1109,6 +1110,8 @@ class Database {
       description: prod.description || '',
       images: rawImgs,
       imageUrl: rawImgs[0] || prod.imageUrl || prod.image || '',
+      videos: rawVids,
+      videoUrl: rawVids[0] || prod.videoUrl || '',
       stockQty: (prod.stockQty !== undefined && prod.stockQty !== '' && prod.stockQty !== null)
         ? Math.max(0, parseInt(prod.stockQty, 10) || 0)
         : null,
@@ -1132,6 +1135,12 @@ class Database {
         updates.imageUrl = updates.images[0] || updates.imageUrl || '';
       } else if (updates.imageUrl && !updates.images) {
         updates.images = [updates.imageUrl];
+      }
+      if (Array.isArray(updates.videos)) {
+        updates.videos = updates.videos.filter(Boolean);
+        updates.videoUrl = updates.videos[0] || updates.videoUrl || '';
+      } else if (updates.videoUrl && !updates.videos) {
+        updates.videos = [updates.videoUrl];
       }
       if (updates.stockQty !== undefined) {
         if (updates.stockQty === '' || updates.stockQty === null) {
