@@ -7293,6 +7293,47 @@ async function getGeminiReply(userMessage, sess, userLang) {
   });
   if (flowOutcome && flowOutcome.handled) {
     console.log(`[ai-engine] ⚡ Custom Flow triggered: "${flowOutcome.flowName}" (step=${flowOutcome.stepId || 'single'}, completed=${Boolean(flowOutcome.completed)})`);
+    if (Array.isArray(flowOutcome.sideEffects) && flowOutcome.sideEffects.length > 0) {
+      for (const fx of flowOutcome.sideEffects) {
+        try {
+          if (fx.type === 'create_order' && sess.customerPhone) {
+            const v = fx.vars || {};
+            db.addOrder({
+              businessId: activeBiz.id,
+              customerName: v.name || sess.customerName || 'Customer',
+              customerPhone: sess.customerPhone,
+              item: v.item || v.product || v.input || 'Flow Order',
+              address: v.address || '',
+              amount: Number(String(v.amount || '0').replace(/[^0-9.]/g, '')) || 0,
+              status: 'Pending',
+              source: 'Continuous Flow'
+            });
+          } else if (fx.type === 'image' && fx.mediaUrl && sess.customerPhone && waEngine && typeof waEngine.sendImageMessage === 'function') {
+            const flowAccId = activeBiz.id ? `wa_${activeBiz.id}` : 'default';
+            waEngine.sendImageMessage(sess.customerPhone, fx.mediaUrl, flowAccId, fx.caption || '', { businessId: activeBiz.id }).catch(() => {});
+          } else if (fx.type === 'webhook' && fx.webhookUrl) {
+            const chk = validatePublicHttpsUrl(fx.webhookUrl);
+            if (chk && chk.ok) {
+              fetch(chk.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  event: 'continuous_flow_step',
+                  businessId: activeBiz.id,
+                  flowId: flowOutcome.flowId,
+                  flowName: flowOutcome.flowName,
+                  customerPhone: sess.customerPhone || '',
+                  vars: fx.vars || {}
+                }),
+                signal: AbortSignal.timeout(8000)
+              }).catch(() => {});
+            }
+          }
+        } catch (fxErr) {
+          console.warn('[continuous-flow] Side-effect error:', fxErr && fxErr.message ? fxErr.message : fxErr);
+        }
+      }
+    }
     if (flowOutcome.action === 'mute_for_human' && sess.customerPhone) {
       const muteMins = Math.max(1, parseInt(settings?.humanTakeoverDurationMinutes, 10) || 30);
       db.setChatAiMute(sess.customerPhone, true, muteMins, activeBiz.id);

@@ -110,7 +110,11 @@ function pruneExpiredSessions(store, now = Date.now()) {
 
 function sanitizeSteps(rawSteps) {
   if (!Array.isArray(rawSteps)) return [];
-  const allowedTypes = new Set(['message', 'question', 'buttons', 'ai_handoff', 'human_handoff']);
+  const allowedTypes = new Set(['message', 'question', 'buttons', 'image', 'create_order', 'webhook', 'ai_handoff', 'human_handoff']);
+  const safeHttps = (u) => {
+    const s = String(u || '').trim().slice(0, 500);
+    return /^https:\/\//i.test(s) ? s : '';
+  };
   return rawSteps
     .slice(0, 20)
     .map((s, idx) => {
@@ -132,6 +136,8 @@ function sanitizeSteps(rawSteps) {
         text: String(s.text || '').trim().slice(0, 2000),
         captureVar: s.captureVar ? String(s.captureVar).replace(/[^a-zA-Z0-9_]/g, '').slice(0, 32) : '',
         nextStepId: s.nextStepId ? String(s.nextStepId).trim().slice(0, 40) : '',
+        mediaUrl: type === 'image' ? safeHttps(s.mediaUrl) : '',
+        webhookUrl: type === 'webhook' ? safeHttps(s.webhookUrl) : '',
         options
       };
     })
@@ -170,16 +176,25 @@ function processContinuousFlow({
     input: cleanText
   };
 
-  // Helper to run chained auto-advance steps (pure 'message' steps) up to 4 hops
+  // Helper to run chained auto-advance steps ('message', 'image', 'create_order', 'webhook') up to 6 hops
   const advanceFromStep = (flow, startStep, vars, collectedReplies = [], activeSessionObj = null) => {
     const steps = flow.steps || [];
+    const sideEffects = [];
     let current = startStep;
     let hops = 0;
 
-    while (current && hops < 4) {
+    while (current && hops < 6) {
       hops += 1;
       const rendered = formatStepMessage(current, vars);
       if (rendered) collectedReplies.push(rendered);
+
+      if (current.type === 'image' && current.mediaUrl) {
+        sideEffects.push({ type: 'image', mediaUrl: current.mediaUrl, caption: rendered || '' });
+      } else if (current.type === 'create_order') {
+        sideEffects.push({ type: 'create_order', vars: { ...vars } });
+      } else if (current.type === 'webhook' && current.webhookUrl) {
+        sideEffects.push({ type: 'webhook', webhookUrl: current.webhookUrl, vars: { ...vars } });
+      }
 
       const cIdx = steps.findIndex(s => s && s.id === current.id);
 
@@ -195,6 +210,7 @@ function processContinuousFlow({
           stepId: current.id,
           completed: true,
           action: 'mute_for_human',
+          sideEffects,
           vars: { ...vars }
         };
       }
@@ -211,6 +227,7 @@ function processContinuousFlow({
           stepId: current.id,
           completed: true,
           action: 'ai_handoff',
+          sideEffects,
           vars: { ...vars }
         };
       }
@@ -238,11 +255,12 @@ function processContinuousFlow({
           stepId: current.id,
           completed: false,
           waitingForInput: true,
+          sideEffects,
           vars: { ...vars }
         };
       }
 
-      // Pure 'message' step -> auto-advance to nextStepId or sequential next
+      // Auto-advance 'message', 'image', 'create_order', 'webhook' steps
       const nextStep = findNextStepByIdOrIndex(steps, cIdx, current.nextStepId);
       if (!nextStep) {
         delete store[sessionKey];
@@ -255,6 +273,7 @@ function processContinuousFlow({
           flowName: flow.name || flow.trigger,
           stepId: current.id,
           completed: true,
+          sideEffects,
           vars: { ...vars }
         };
       }
@@ -265,11 +284,12 @@ function processContinuousFlow({
     delete store[sessionKey];
     if (persist && db && typeof db.save === 'function') db.save();
     return {
-      handled: collectedReplies.length > 0,
+      handled: collectedReplies.length > 0 || sideEffects.length > 0,
       reply: collectedReplies.join('\n\n'),
       flowId: flow.id,
       flowName: flow.name || flow.trigger,
       completed: true,
+      sideEffects,
       vars: { ...vars }
     };
   };

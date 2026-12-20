@@ -11,6 +11,9 @@
     message: { icon: '💬', label: 'Message', color: '#38bdf8' },
     question: { icon: '❓', label: 'Question', color: '#a78bfa' },
     buttons: { icon: '🔘', label: 'Buttons / Branch', color: '#34d399' },
+    image: { icon: '🖼️', label: 'Send Image', color: '#ec4899' },
+    create_order: { icon: '🛒', label: 'Create Order', color: '#22c55e' },
+    webhook: { icon: '🔗', label: 'Webhook POST', color: '#60a5fa' },
     ai_handoff: { icon: '🤖', label: 'AI Handoff', color: '#fbbf24' },
     human_handoff: { icon: '👤', label: 'Human Handoff', color: '#f87171' }
   };
@@ -423,6 +426,9 @@
                   <button type="button" class="fs-btn fs-btn-danger" data-del-step="${idx}" title="Delete step">🗑</button>
                 </div>
                 <textarea class="fs-ta" data-k="text" placeholder="Message text (use {{name}}, {{store}}, {{var}})">${esc(s.text || '')}</textarea>
+                ${s.type === 'image' ? `<div style="margin-top:6px;"><label style="font-size:0.68rem;color:#f472b6;">Image HTTPS URL</label><input class="fs-inp" data-k="mediaUrl" value="${esc(s.mediaUrl || '')}" placeholder="https://example.com/product.jpg"></div>` : ''}
+                ${s.type === 'webhook' ? `<div style="margin-top:6px;"><label style="font-size:0.68rem;color:#60a5fa;">Webhook HTTPS URL (POST captured vars)</label><input class="fs-inp" data-k="webhookUrl" value="${esc(s.webhookUrl || '')}" placeholder="https://hooks.example.com/flow"></div>` : ''}
+                ${s.type === 'create_order' ? `<div style="margin-top:6px;font-size:0.71rem;color:#4ade80;">Creates a Pending Order automatically using captured <code>{{item}}</code>, <code>{{address}}</code>, <code>{{amount}}</code>, and <code>{{name}}</code>.</div>` : ''}
                 ${s.type === 'buttons' ? `
                   <div style="margin-top:8px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -607,6 +613,13 @@
           if (r.cancelled) state.simLog.push({ role: 'sys', text: 'Flow cancelled — returned to AI.' });
           else if (r.handled && r.reply) {
             state.simLog.push({ role: 'bot', text: r.reply });
+            if (Array.isArray(r.sideEffects)) {
+              for (const fx of r.sideEffects) {
+                if (fx.type === 'image') state.simLog.push({ role: 'sys', text: `🖼️ Sends Image: ${fx.mediaUrl}` });
+                if (fx.type === 'create_order') state.simLog.push({ role: 'sys', text: `🛒 Creates Order (item="${fx.vars?.item || fx.vars?.input || 'Flow Order'}")` });
+                if (fx.type === 'webhook') state.simLog.push({ role: 'sys', text: `🔗 Fires Webhook POST: ${fx.webhookUrl}` });
+              }
+            }
             if (r.action === 'mute_for_human') state.simLog.push({ role: 'sys', text: 'Action: Muted AI for Human Handoff' });
             if (r.action === 'ai_handoff') state.simLog.push({ role: 'sys', text: 'Action: Handed off to Gemini AI with captured vars' });
             if (r.completed && !r.action) state.simLog.push({ role: 'sys', text: 'Flow completed ✅' });

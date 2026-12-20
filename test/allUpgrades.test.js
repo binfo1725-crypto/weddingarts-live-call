@@ -369,7 +369,10 @@ test('SaaS Monthly AI Quota Metering, White-Label Branding PDF & Public Endpoint
       logoUrl: '/api/media/med_brand_logo'
     });
 
-    // 1. Unlimited Monthly AI Replies + Accurate Metering
+    // 1. Unlimited Monthly AI Replies + Accurate Metering (reset for idempotency)
+    const realBiz = db.getBusiness(biz.id);
+    if (realBiz) realBiz.usageStats = null;
+    biz.usageStats = null;
     const qInitial = db.checkAiQuota(biz.id);
     assert.equal(qInitial.limit, null);
     assert.equal(qInitial.unlimited, true);

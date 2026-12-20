@@ -206,3 +206,40 @@ test('Continuous Flows #3: sanitizeSteps bounds sizes & admin/portal load flows-
   assert.ok(adminHtml.includes('/flows-studio.js'), 'admin.html must load flows-studio.js');
   assert.ok(portalHtml.includes('/flows-studio.js'), 'portal.html must load flows-studio.js');
 });
+
+test('Continuous Flows #4: image, create_order, and webhook steps sanitize HTTPS URLs and emit sideEffects', () => {
+  const cleaned = sanitizeSteps([
+    { id: 'i1', type: 'image', text: 'Product Photo', mediaUrl: 'https://cdn.example.com/a.jpg' },
+    { id: 'o1', type: 'create_order', text: 'Order saved!' },
+    { id: 'w1', type: 'webhook', text: '', webhookUrl: 'http://insecure.local/hook' },
+    { id: 'w2', type: 'webhook', text: '', webhookUrl: 'https://hooks.example.com/order' }
+  ]);
+  assert.equal(cleaned[0].mediaUrl, 'https://cdn.example.com/a.jpg');
+  assert.equal(cleaned[2].webhookUrl, '', 'Insecure HTTP webhook must be stripped');
+  assert.equal(cleaned[3].webhookUrl, 'https://hooks.example.com/order');
+
+  const db = makeMockDb([
+    {
+      id: 'FLOW-FX',
+      businessId: 'biz_fx',
+      trigger: 'buynow',
+      matchType: 'contains',
+      isActive: true,
+      steps: cleaned
+    }
+  ]);
+
+  const out = processContinuousFlow({
+    db,
+    businessId: 'biz_fx',
+    customerPhone: '94779990001',
+    customerName: 'Amal',
+    messageText: 'buynow'
+  });
+  assert.equal(out.handled, true);
+  assert.equal(out.completed, true);
+  assert.equal(out.sideEffects.length, 3);
+  assert.equal(out.sideEffects[0].type, 'image');
+  assert.equal(out.sideEffects[1].type, 'create_order');
+  assert.equal(out.sideEffects[2].type, 'webhook');
+});
