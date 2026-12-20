@@ -3655,6 +3655,43 @@ table tr:hover td {
             </div>
           </div>
 
+          <!-- 1C. Live Engine & WhatsApp Resilience Telemetry Card -->
+          <div id="overview-wa-health-card" style="background:#10121b;border:1px solid rgba(59,130,246,0.3);border-radius:16px;padding:16px 18px;box-shadow:0 1px 3px rgba(0,0,0,0.05);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span style="width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 8px rgba(16,185,129,0.7);display:inline-block;" id="wa-health-dot"></span>
+                <h4 style="margin:0;font-size:0.92rem;font-weight:800;color:#f8fafc;">Engine Health</h4>
+              </div>
+              <span id="wa-health-version" style="font-size:0.7rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(59,130,246,0.16);color:#93c5fd;border:1px solid rgba(59,130,246,0.3);">—</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:0.75rem;">
+              <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:8px;">
+                <div style="color:#94a3b8;font-size:0.68rem;">Uptime</div>
+                <div id="wa-health-uptime" style="color:#f8fafc;font-weight:800;margin-top:2px;">—</div>
+              </div>
+              <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:8px;">
+                <div style="color:#94a3b8;font-size:0.68rem;">RAM</div>
+                <div id="wa-health-ram" style="color:#f8fafc;font-weight:800;margin-top:2px;">—</div>
+              </div>
+              <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:8px;">
+                <div style="color:#94a3b8;font-size:0.68rem;">WA Lines</div>
+                <div id="wa-health-lines" style="color:#34d399;font-weight:800;margin-top:2px;">—</div>
+              </div>
+              <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:8px;">
+                <div style="color:#94a3b8;font-size:0.68rem;">Queue / TO</div>
+                <div id="wa-health-queue" style="color:#f8fafc;font-weight:800;margin-top:2px;">—</div>
+              </div>
+              <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:8px;">
+                <div style="color:#94a3b8;font-size:0.68rem;">Ciphertext</div>
+                <div id="wa-health-cipher" style="color:#f8fafc;font-weight:800;margin-top:2px;">—</div>
+              </div>
+              <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:8px;">
+                <div style="color:#94a3b8;font-size:0.68rem;">Reconnects</div>
+                <div id="wa-health-reconn" style="color:#f8fafc;font-weight:800;margin-top:2px;">—</div>
+              </div>
+            </div>
+          </div>
+
           <!-- 2. Smart Quick Actions Grid -->
           <div style="background: #10121b;border: 1px solid rgba(255, 255, 255, 0.08);border-radius:16px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,0.05);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
@@ -15374,5 +15411,61 @@ async function logoutAllAdminDevices() {
 <script src="/mobile-app-ui.js?v=6"></script>
 <script src="/whatsapp-inbox.js?v=5"></script>
 <script src="/nextgen-lab.js?v=1"></script>
+<script>
+(function () {
+  function fmtUptime(sec) {
+    const s = Number(sec) || 0;
+    if (s >= 3600) return (s / 3600).toFixed(1) + 'h';
+    if (s >= 60) return Math.round(s / 60) + 'm';
+    return s + 's';
+  }
+  async function refreshEngineHealthCard() {
+    const card = document.getElementById('overview-wa-health-card');
+    if (!card) return;
+    try {
+      const res = await fetch('/health', { cache: 'no-store' });
+      if (!res.ok) return;
+      const d = await res.json();
+      const wh = d && d.waHealth ? d.waHealth : {};
+      const el = (id) => document.getElementById(id);
+      if (el('wa-health-version')) el('wa-health-version').textContent = d.version || '—';
+      if (el('wa-health-uptime')) el('wa-health-uptime').textContent = fmtUptime(d.uptimeSeconds);
+      if (el('wa-health-ram')) el('wa-health-ram').textContent = (d.rssMb || 0) + ' MB';
+      if (el('wa-health-lines')) {
+        const conn = Number(wh.connectedAccounts || 0);
+        const tot = Number(wh.totalAccounts || 0);
+        el('wa-health-lines').textContent = conn + ' / ' + tot;
+        el('wa-health-lines').style.color = (tot > 0 && conn === tot) ? '#34d399' : '#fbbf24';
+      }
+      if (el('wa-health-queue')) {
+        const to = Number(wh.semaphoreTimeouts || 0);
+        el('wa-health-queue').textContent = (wh.semaphoreActive || 0) + '/' + (wh.semaphoreQueued || 0) + ' · ' + to;
+        el('wa-health-queue').style.color = to > 0 ? '#f87171' : '#f8fafc';
+      }
+      if (el('wa-health-cipher')) {
+        const c = Number(wh.ciphertextStubs || 0);
+        el('wa-health-cipher').textContent = String(c);
+        el('wa-health-cipher').style.color = c >= 10 ? '#f87171' : '#f8fafc';
+      }
+      if (el('wa-health-reconn')) {
+        const rc = Number(wh.watchdogReconnects || 0);
+        el('wa-health-reconn').textContent = String(rc);
+        el('wa-health-reconn').style.color = rc > 0 ? '#fbbf24' : '#f8fafc';
+      }
+      const dot = el('wa-health-dot');
+      if (dot) {
+        const healthy = (d.status === 'ok') && Number(wh.semaphoreTimeouts || 0) === 0;
+        dot.style.background = healthy ? '#10b981' : '#f59e0b';
+      }
+    } catch (_) {}
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', refreshEngineHealthCard);
+  } else {
+    refreshEngineHealthCard();
+  }
+  setInterval(refreshEngineHealthCard, 30000);
+})();
+</script>
 </body>
 </html>
